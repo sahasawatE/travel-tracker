@@ -1,5 +1,5 @@
 // Writes src/data/provinces.ts: one hex tile per province. Run with `pnpm tiles`; same input, same output.
-// Method ported from design/source/assign_check.py, grid and islands from design/source/c_b.py.
+// Method ported from design/source/assign_check.py, grid from design/source/c_b.py.
 // Names, ISO 3166-2:TH codes and capital coordinates (2 decimals): Wikidata properties P300, P36 and P625,
 // via https://query.wikidata.org/sparql, checked 2026-12-24. Bangkok has no capital there, so its own point is used.
 // Koh Samui is Wikidata Q270375, Koh Chang (Trat) is Q941265.
@@ -95,14 +95,17 @@ const LAND = `4:12 4:13 4:14 3:14 3:15 7:9 10:9 4:9 5:9 6:9 8:9 12:9 3:16 4:6 6:
 
 // Same grid as c_b.py: origin and tile radius in degrees.
 const RR = 0.47, LO0 = 96.6, LA0 = 5.1357
-// Islands drawn off the grid, nudged offshore so they read as separate tiles.
+// Islands drawn off the grid, placed beside their real neighbours on the board (not at their true lon/lat),
+// at least 1.9 tile radii from any other tile.
 const ISLANDS: Record<string, [lon: number, lat: number]> = {
-  'TH-83': [97.72, 7.55],
-  'TH-84-samui': [100.72, 9.62],
+  'TH-83': [97.91, 9.2],
+  'TH-84-samui': [100.23, 10.41],
   'TH-23-chang': [101.75, 11.45],
 }
-// Pairs of province ids whose cells are swapped after matching, for when a direction test fails.
-const OVERRIDES: [string, string][] = []
+// Pairs of province ids whose cells are swapped after matching, where the result reads wrong.
+const OVERRIDES: [string, string][] = [
+  ['TH-10', 'TH-11'], // Bangkok must touch Nonthaburi, Pathum Thani and Samut Prakan
+]
 
 const provinces = PROVINCES.trim().split('\n').map(line => {
   const [code, name, lon, lat, landmark] = line.split(' ')

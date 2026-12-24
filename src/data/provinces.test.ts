@@ -38,3 +38,26 @@ test.each([['เชียงใหม่', 'น่าน', 'west'], ['เชี�
 
 test('no province on the grid drifts more than 1.8 degrees', () =>
   TILES.filter(t => t.cell).forEach(t => expect(drift(t)).toBeLessThan(1.8)))
+
+// distance on the untilted board at r = 1; touching tiles are sqrt(3) apart
+const gap = (a: Tile, b: Tile) => Math.hypot(a.pos.x - b.pos.x, (a.pos.y - b.pos.y) / TILT)
+const nearest = (name: string) =>
+  TILES.filter(t => t.cell).sort((a, b) => gap(a, tile(name)) - gap(b, tile(name))).map(t => t.name)
+
+test('Phuket sits between Phang Nga and Krabi', () =>
+  expect(nearest('ภูเก็ต').slice(0, 2).sort()).toEqual(['กระบี่', 'พังงา'].sort()))
+
+test('Koh Samui sits east of Surat Thani', () => {
+  expect(nearest('เกาะสมุย')[0]).toBe('สุราษฎร์ธานี')
+  expect(tile('เกาะสมุย').pos.x).toBeGreaterThan(tile('สุราษฎร์ธานี').pos.x)
+})
+
+test('Koh Chang sits off Trat or Chanthaburi', () =>
+  expect(['ตราด', 'จันทบุรี']).toContain(nearest('เกาะช้าง')[0]))
+
+test('islands stand apart from every other tile', () =>
+  TILES.filter(t => !t.cell).forEach(i =>
+    TILES.filter(t => t !== i).forEach(t => expect(gap(i, t)).toBeGreaterThanOrEqual(1.9))))
+
+test.each(['นนทบุรี', 'ปทุมธานี', 'สมุทรปราการ'])('Bangkok touches %s', name =>
+  expect(gap(tile('กรุงเทพมหานคร'), tile(name))).toBeCloseTo(Math.sqrt(3)))

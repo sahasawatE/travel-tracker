@@ -6,8 +6,8 @@ export type Tile = { id: string; name: string; provinceId: string; lon: number; 
   cell: Cell | null // null: island placed off the grid
   pos: Point } // centre at r = 1; multiply by r before use, never derive it from cell
 export const TILES: Tile[] = [
-  {"id":"TH-10","name":"กรุงเทพมหานคร","provinceId":"TH-10","lon":100.52,"lat":13.75,"landmark":"bangkok","cell":{"col":7,"row":9},"pos":{"x":10.5,"y":9.8726896031426}},
-  {"id":"TH-11","name":"สมุทรปราการ","provinceId":"TH-11","lon":100.6,"lat":13.6,"landmark":"city","cell":{"col":6,"row":10},"pos":{"x":9,"y":10.392304845413262}},
+  {"id":"TH-10","name":"กรุงเทพมหานคร","provinceId":"TH-10","lon":100.52,"lat":13.75,"landmark":"bangkok","cell":{"col":6,"row":10},"pos":{"x":9,"y":10.392304845413262}},
+  {"id":"TH-11","name":"สมุทรปราการ","provinceId":"TH-11","lon":100.6,"lat":13.6,"landmark":"city","cell":{"col":7,"row":9},"pos":{"x":10.5,"y":9.8726896031426}},
   {"id":"TH-12","name":"นนทบุรี","provinceId":"TH-12","lon":100.52,"lat":13.87,"landmark":"city","cell":{"col":5,"row":9},"pos":{"x":7.5,"y":9.8726896031426}},
   {"id":"TH-13","name":"ปทุมธานี","provinceId":"TH-13","lon":100.48,"lat":14.05,"landmark":"city","cell":{"col":6,"row":9},"pos":{"x":9,"y":9.353074360871936}},
   {"id":"TH-14","name":"พระนครศรีอยุธยา","provinceId":"TH-14","lon":100.58,"lat":14.36,"landmark":"ayutthaya","cell":{"col":5,"row":8},"pos":{"x":7.5,"y":8.833459118601274}},
@@ -72,7 +72,7 @@ export const TILES: Tile[] = [
   {"id":"TH-80","name":"นครศรีธรรมราช","provinceId":"TH-80","lon":99.96,"lat":8.44,"landmark":"temple","cell":{"col":4,"row":16},"pos":{"x":6,"y":16.62768775266122}},
   {"id":"TH-81","name":"กระบี่","provinceId":"TH-81","lon":98.92,"lat":8.06,"landmark":"krabi","cell":{"col":3,"row":16},"pos":{"x":4.5,"y":17.147302994931884}},
   {"id":"TH-82","name":"พังงา","provinceId":"TH-82","lon":98.53,"lat":8.46,"landmark":"beach","cell":{"col":3,"row":15},"pos":{"x":4.5,"y":16.108072510390556}},
-  {"id":"TH-83","name":"ภูเก็ต","provinceId":"TH-83","lon":98.4,"lat":7.89,"landmark":"phuket","cell":null,"pos":{"x":2.382978723404265,"y":18.741755068984876}},
+  {"id":"TH-83","name":"ภูเก็ต","provinceId":"TH-83","lon":98.4,"lat":7.89,"landmark":"phuket","cell":null,"pos":{"x":2.7872340425531963,"y":16.635372090261473}},
   {"id":"TH-84","name":"สุราษฎร์ธานี","provinceId":"TH-84","lon":99.33,"lat":9.14,"landmark":"forest","cell":{"col":4,"row":14},"pos":{"x":6,"y":14.549226783578568}},
   {"id":"TH-85","name":"ระนอง","provinceId":"TH-85","lon":98.64,"lat":9.96,"landmark":"forest","cell":{"col":3,"row":14},"pos":{"x":4.5,"y":15.06884202584923}},
   {"id":"TH-86","name":"ชุมพร","provinceId":"TH-86","lon":99.18,"lat":10.49,"landmark":"beach","cell":{"col":4,"row":13},"pos":{"x":6,"y":13.509996299037242}},
@@ -83,7 +83,7 @@ export const TILES: Tile[] = [
   {"id":"TH-94","name":"ปัตตานี","provinceId":"TH-94","lon":101.25,"lat":6.87,"landmark":"temple","cell":{"col":5,"row":18},"pos":{"x":7.5,"y":19.225763964014536}},
   {"id":"TH-95","name":"ยะลา","provinceId":"TH-95","lon":101.28,"lat":6.54,"landmark":"mountain","cell":{"col":6,"row":19},"pos":{"x":9,"y":19.7453792062852}},
   {"id":"TH-96","name":"นราธิวาส","provinceId":"TH-96","lon":101.82,"lat":6.43,"landmark":"beach","cell":{"col":7,"row":19},"pos":{"x":10.5,"y":20.264994448555864}},
-  {"id":"TH-84-samui","name":"เกาะสมุย","provinceId":"TH-84","lon":100,"lat":9.5,"landmark":"beach","cell":null,"pos":{"x":8.765957446808521,"y":16.099201877495513}},
+  {"id":"TH-84-samui","name":"เกาะสมุย","provinceId":"TH-84","lon":100,"lat":9.5,"landmark":"beach","cell":null,"pos":{"x":7.72340425531917,"y":15.09069123919764}},
   {"id":"TH-23-chang","name":"เกาะช้าง","provinceId":"TH-23","lon":102.35,"lat":12.1,"landmark":"kohchang","cell":null,"pos":{"x":10.957446808510651,"y":13.763031664729555}},
 ]
 export const PROVINCE_COUNT = 77
