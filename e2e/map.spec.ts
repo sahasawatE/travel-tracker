@@ -46,11 +46,19 @@ test('tapping Chiang Mai reports TH-50 and brings it to the middle', async ({ pa
 test('the focus move jumps under prefers-reduced-motion', async ({ page, hasTouch }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await camera(page)
-  const before = Number(await attribute(page, 'data-frames'))
+  // Notes the frame that shows the target. Later frames may follow: they only sharpen the picture.
+  await page.evaluate(`{
+    const { dataset } = document.querySelector('canvas'), before = dataset.frames
+    new MutationObserver((_, watch) => {
+      if (JSON.parse(dataset.camera).zoom !== 3) return
+      dataset.arrivedAfter = dataset.frames - before
+      watch.disconnect()
+    }).observe(document.querySelector('canvas'), { attributeFilter: ['data-camera'] })
+  }`)
   await tapTile(page, 'TH-50', hasTouch)
   await expect(map(page)).toHaveAttribute('data-tapped', 'TH-50')
   expect((await camera(page)).zoom).toBe(3)
-  expect(Number(await attribute(page, 'data-frames')) - before).toBeLessThanOrEqual(3)
+  expect(Number(await attribute(page, 'data-arrived-after'))).toBeLessThanOrEqual(3)
 })
 
 test('the + and - buttons zoom', async ({ page }) => {
@@ -242,20 +250,25 @@ test('moving to a screen with another pixel density redraws at that density', as
   }
 })
 
+/** Colour on the canvas, at an offset in tile radii from the ground centre of a tile. */
+async function colorAt(page: Page, id: string, dx: number, dy: number) {
+  const p = await tilePoint(page, id), c = await camera(page), r = c.r * c.zoom
+  return page.evaluate(`(() => {
+    const canvas = document.querySelector('canvas'), k = canvas.width / canvas.clientWidth
+    const d = canvas.getContext('2d').getImageData(${p.x + dx * r} * k, ${p.y + dy * r} * k, 1, 1).data
+    return '#' + [...d].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('')
+  })()`)
+}
+
 test('the canvas shows the stack, the empty tile and the sea where they belong', async ({ page, hasTouch }) => {
+  await page.route('**/landmarks/*', route => route.abort()) // without toys the whole top face can be read
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  const color = async (id: string, dx: number, dy: number) => { // offset from the ground centre in tile radii
-    const p = await tilePoint(page, id), c = await camera(page), r = c.r * c.zoom
-    return page.evaluate(`(() => {
-      const canvas = document.querySelector('canvas'), k = canvas.width / canvas.clientWidth
-      const d = canvas.getContext('2d').getImageData(${p.x + dx * r} * k, ${p.y + dy * r} * k, 1, 1).data
-      return '#' + [...d].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('')
-    })()`)
-  }
+  await page.reload()
+  const color = (id: string, dx: number, dy: number) => colorAt(page, id, dx, dy)
   const check = async () => {
     expect(await color('TH-50', 0, -1.32)).toBe('#ff5c9a') // three layers: 0.3 + 3 * 0.34 high
     expect(await color('TH-58', 0, -0.3)).toBe('#f3f5ff')
-    expect(await color('TH-50', -0.9, -1.8)).toMatch(/^#(2444c4|2a4bcd|3a60e2)$/) // just above the left shoulder
+    expect(await color('TH-50', -0.95, -1.5)).toMatch(/^#(2444c4|2a4bcd|3a60e2)$/) // just above the left corner, below the head of the pin
   }
   await check()
   await tapTile(page, 'TH-50', hasTouch) // zooms to 3
@@ -263,4 +276,28 @@ test('the canvas shows the stack, the empty tile and the sea where they belong',
   await check()
   for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'ซูมเข้า' }).click()
   await check() // close enough for tiles to be drawn without cached images
+})
+
+test('every toy the map asks for is a real file', async ({ page }) => {
+  const asked = new Set<string>()
+  page.on('response', r => { if (r.url().includes('/landmarks/')) asked.add(r.url()) })
+  await page.reload()
+  await expect.poll(() => asked.size).toBe(new Set(TILES.map(t => t.landmark)).size + 6) // and the six white ones
+  for (const { landmark } of TILES) expect([...asked].some(url => url.endsWith(`/landmarks/${landmark}.svg`)), landmark).toBe(true)
+  for (const url of asked) {
+    const file = await page.request.get(url)
+    expect(file.headers()['content-type'], url).toContain('image/svg+xml') // a missing file is answered with the page itself
+    expect(await file.text(), url).toContain('width="64" height="68" viewBox="-32 -48 64 68"') // TOY in render.ts
+  }
+})
+
+test('one toy that fails to load leaves only its own tile bare', async ({ page }) => {
+  const middle = () => Promise.all(['TH-34', 'TH-77'].map(id => colorAt(page, id, 0.08, -0.7))) // a temple and a beach, one layer each
+  const solo = '#22cf9d'
+  await expect.poll(async () => (await middle())[0]).not.toBe(solo)
+  const [, beach] = await middle()
+  await page.route('**/landmarks/temple.svg', route => route.abort())
+  await page.reload()
+  await expect.poll(async () => (await middle())[1]).toBe(beach) // the others arrived
+  expect((await middle())[0]).toBe(solo)
 })

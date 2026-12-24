@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { TILES } from '../data/provinces.ts'
 import { type Camera, centerOn, clampCamera, fit, freeCenter, type Insets, panBy, type Rect, zoomAt } from './camera.ts'
 import { type Point } from './geometry.ts'
-import { drawMap, loadLabelFont, mapBounds, type Scene, tileAt, type View } from './render.ts'
+import { drawMap, loadLabelFont, mapBounds, type Scene, tileAt, type Toys, type View } from './render.ts'
+import { loadSprites } from './sprites.ts'
 
 type Props = {
   scene: Scene
@@ -25,28 +26,31 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   let tiles: Point[]
   let cam: Camera
   let touched = false // false: still at the opening fit, so a layout change may refit
+  let toys: Toys | undefined // until they have loaded the map shows bare tiles
   let frames = 0
   let raf = 0
   let focusMove: { from: Camera; start: number } | null = null
   let speed = { x: 0, y: 0 } // of the finger, px per ms
   let flungAt = 0 // time of the last inertia step, 0 when the map is not gliding
 
+  const density = () => Math.min(devicePixelRatio, 2)
+
   // ---------- drawing
   function frame(now: number) {
     raf = 0
     if (!view) return
     const moving = step(now)
-    const dpr = Math.min(devicePixelRatio, 2)
+    const dpr = density()
     const width = Math.round(view.width * dpr), height = Math.round(view.height * dpr)
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width
       canvas.height = height
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    const more = drawMap(ctx, props.scene, cam, view, now)
+    const more = drawMap(ctx, props.scene, cam, view, now, toys)
     canvas.dataset.frames = String(++frames)
     if (moving || more) request()
-    else canvas.dataset.camera = JSON.stringify({ ...cam, r: view.r }) // where the map rests, for e2e tests
+    if (!moving) canvas.dataset.camera = JSON.stringify({ ...cam, r: view.r }) // where the map rests, for e2e tests
   }
   function request() {
     raf ||= requestAnimationFrame(frame)
@@ -226,6 +230,11 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   }
   watchDensity()
   void loadLabelFont().then(request)
+  // shortcut: made for the screen the page opened on, load again in watchDensity if toys look soft after moving to a denser one
+  void loadSprites(density()).then(loaded => {
+    toys = loaded
+    request()
+  })
 
   return {
     update,

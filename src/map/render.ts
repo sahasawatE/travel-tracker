@@ -7,21 +7,30 @@ export type TileState = { layers: GroupId[]; count: number; landmark: LandmarkId
 export type Scene = { tiles: Record<string, TileState>; selected: string | null }
 export type View = Size & { r: number; pad: Insets } // r: tile radius in px at zoom 1
 
+/** White toys for tiles not visited yet; the palm stands on islands. */
+export const GHOSTS = ['ghost-0', 'ghost-1', 'ghost-2', 'ghost-3', 'ghost-4', 'ghost-palm'] as const
+export type ToyId = LandmarkId | (typeof GHOSTS)[number]
+export type Toys = Map<ToyId, ImageBitmap> // a missing toy is left out, its tile is still drawn
+/** The box of every toy file, from scripts/export_landmarks.py. foot: from the standing point down to the bottom edge. */
+export const TOY = { width: 64, height: 68, foot: 20, scale: 1.12 / 34 } // scale: tile radii per unit
+
 const MAX_LAYERS = 5
 const HALF = (Math.sqrt(3) / 2) * TILT // centre to top or bottom edge of a hexagon at r = 1
 const LABEL = { size: 13, height: 25, font: '600 13px "IBM Plex Sans Thai", sans-serif' }
+const TOY_TOP = 1.5 // of the tallest toy above the top face, in tile radii
+const IMAGE_MS = 1 // spent per frame on new cached images; a zoom needs dozens at once
 const SPRITE_MAX_R = 180 // device px; beyond this only a few tiles are on screen and cached images would eat memory
 
 /** On-screen height of a tile. The only height formula: drawing, taps and bounds all use it. */
 export const tileHeight = (layers: number, r: number) => r * (0.3 + 0.34 * Math.min(layers, MAX_LAYERS))
 
-/** World rect of the whole map for tile radius r, with room for the tallest stack anywhere. */
+/** World rect of the whole map for tile radius r, with room for the tallest stack and toy anywhere. */
 export function mapBounds(r: number): Rect {
   const xs = TILES.map(t => t.pos.x * r), ys = TILES.map(t => t.pos.y * r)
   return {
     left: Math.min(...xs) - r,
     right: Math.max(...xs) + r,
-    top: Math.min(...ys) - HALF * r - tileHeight(MAX_LAYERS, r),
+    top: Math.min(...ys) - tileHeight(MAX_LAYERS, r) - TOY_TOP * r,
     bottom: Math.max(...ys) + HALF * r,
   }
 }
@@ -62,7 +71,14 @@ const NORTH_TO_SOUTH = [...TILES].sort((a, b) => a.pos.y - b.pos.y || a.pos.x - 
   nw: at(tile.pos.x - 1.5, tile.pos.y - HALF)?.id,
 }))
 
-type Look = { tile: Tile; state?: TileState; layers: GroupId[]; height: number; shadeN: boolean; shadeNW: boolean; key: string }
+/** As in board() of the design: columns with and without toys, the kind changing from tile to tile. */
+function ghostOf({ cell }: Tile): ToyId | null {
+  if (!cell) return 'ghost-palm'
+  const { col, row } = cell, fromSouth = 21 - row - (col & 1)
+  return (col * 2) % 5 < 3 ? GHOSTS[(col * 3 + fromSouth) % 5] : null
+}
+
+type Look = { tile: Tile; state?: TileState; layers: GroupId[]; height: number; shadeN: boolean; shadeNW: boolean; key: string; toy: ToyId | null }
 let looksOf: Scene['tiles'] | null = null
 let looks: Look[] = []
 
@@ -70,12 +86,16 @@ function lookUp(tiles: Scene['tiles']): Look[] {
   if (tiles === looksOf) return looks
   const heightOf = (id?: string) => tileHeight((id && tiles[id]?.layers.length) || 0, 1)
   looksOf = tiles
-  return looks = NORTH_TO_SOUTH.map(({ tile, n, nw }) => {
+  looks = NORTH_TO_SOUTH.map(({ tile, n, nw }) => {
     const state = tiles[tile.id] as TileState | undefined
     const layers = state?.layers ?? []
     const height = heightOf(tile.id), shadeN = heightOf(n) > height, shadeNW = heightOf(nw) > height
-    return { tile, state, layers, height, shadeN, shadeNW, key: `${tile.cell ? '' : 'i'}${+shadeN}${+shadeNW}${layers}` }
+    const toy = layers.length ? state!.landmark : ghostOf(tile)
+    return { tile, state, layers, height, shadeN, shadeNW, toy, key: `${tile.cell ? '' : 'i'}${+shadeN}${+shadeNW}${layers}` }
   })
+  const used = new Set<string | null>(looks.flatMap(l => [l.key, l.toy]))
+  for (const key of images.keys()) if (!used.has(key)) images.delete(key)
+  return looks
 }
 
 // ---------- one tile
@@ -147,12 +167,12 @@ function paintTile(ctx: CanvasRenderingContext2D, look: Look, x: number, y: numb
 }
 
 // ---------- cached images: tiles that look alike share one, so a frame is mostly drawImage
-type Sprite = { image: HTMLCanvasElement; x: number; y: number } // x, y: ground centre inside the image
-const sprites = new Map<string, Sprite>()
-let spriteR = 0
+type Cached = { image: HTMLCanvasElement; r: number; x: number; y: number } // r: tile radius it was made for; x, y: standing point inside it
+const images = new Map<string, Cached>()
 let sea: { r: number; image: HTMLCanvasElement } | null = null
+let deadline = 0, made = 0, outdated = false // of the running frame
 
-// Next half power of two, so a pinch redraws the images a few times instead of every frame and only ever shrinks them.
+// Next half power of two, so a pinch redraws the images a few times instead of every frame and, once it rests, only ever shrinks them.
 const imageRadius = (deviceR: number) => 2 ** (Math.ceil(2 * Math.log2(deviceR)) / 2)
 
 function newImage(width: number, height: number) {
@@ -162,19 +182,46 @@ function newImage(width: number, height: number) {
   return { image, ctx: image.getContext('2d')! }
 }
 
-function drawSprite(ctx: CanvasRenderingContext2D, look: Look, x: number, y: number, r: number, dpr: number) {
+/** Draws the image of key, made for radius R. Out of time for a new one, it stretches the old one, or paints without one. */
+function drawCached(ctx: CanvasRenderingContext2D, key: string, x: number, y: number, r: number, R: number, make: () => Cached, paint: () => void) {
+  let c = images.get(key)
+  if (c?.r !== R) {
+    if (!made++ || performance.now() < deadline) images.set(key, (c = make())) // one per frame at least, or it never ends
+    else outdated = true
+  }
+  if (!c) return paint()
+  const k = r / c.r
+  ctx.drawImage(c.image, x - c.x * k, y - c.y * k, c.image.width * k, c.image.height * k)
+}
+
+function drawTile(ctx: CanvasRenderingContext2D, look: Look, x: number, y: number, r: number, dpr: number) {
+  const paint = () => paintTile(ctx, look, x, y, r, 1)
+  if (r * dpr > SPRITE_MAX_R) return paint()
   const R = imageRadius(r * dpr)
-  if (R !== spriteR) sprites.clear()
-  spriteR = R
-  let s = sprites.get(look.key)
-  if (!s) {
+  drawCached(ctx, look.key, x, y, r, R, () => {
     const pad = 2, cx = R + pad, cy = pad + (HALF + look.height) * R
     const { image, ctx: c } = newImage(2 * cx, cy + HALF * R + pad)
     paintTile(c, look, cx, cy, R, dpr)
-    sprites.set(look.key, (s = { image, x: cx, y: cy }))
+    return { image, r: R, x: cx, y: cy }
+  }, paint)
+}
+
+/** x, y: where it stands. */
+function drawToy(ctx: CanvasRenderingContext2D, id: ToyId, toy: ImageBitmap, x: number, y: number, r: number, dpr: number) {
+  const box = (r: number) => {
+    const k = TOY.scale * r
+    return { width: TOY.width * k, height: TOY.height * k, x: (TOY.width / 2) * k, y: (TOY.height - TOY.foot) * k }
   }
-  const k = r / R
-  ctx.drawImage(s.image, x - s.x * k, y - s.y * k, s.image.width * k, s.image.height * k)
+  const paint = () => { const b = box(r); ctx.drawImage(toy, x - b.x, y - b.y, b.width, b.height) }
+  const R = imageRadius(r * dpr), small = box(R)
+  if (small.width >= toy.width) return paint()
+  // shrunk once with good filtering: a plain drawImage from far larger pixels flickers while the map moves
+  drawCached(ctx, id, x, y, r, R, () => {
+    const { image, ctx: c } = newImage(small.width, small.height)
+    c.imageSmoothingQuality = 'high'
+    c.drawImage(toy, 0, 0, image.width, image.height)
+    return { image, r: R, x: small.x, y: small.y }
+  }, paint)
 }
 
 function drawSea(ctx: CanvasRenderingContext2D, view: Size, o: Point, r: number, dpr: number) {
@@ -210,33 +257,57 @@ function groundPaths() {
   return ground = { shallow, shadow }
 }
 
-// ---------- labels
-type Spot = { id: string; text: string; x: number; y: number; foot: number; width: number } // x, y: centre of the top face; foot: from there down to the ground edge
-type Obstacle = Point & { foot: number; weight: number } // a tile, placed like a Spot, and how bad it is to cover it
-type Box = { id: string; text: string; x: number; y: number; width: number; height: number }
+// ---------- labels and their pins
+type Spot = { id: string; text: string; x: number; y: number; foot: number; width: number; pin: number } // x, y: centre of the top face; foot: from there down to the ground edge; pin: its scale
+type Obstacle = Point & { foot: number; weight: number; rise?: number } // a tile, placed like a Spot, and how bad it is to cover it; rise: what stands on it, in tile radii
+type Area = { x: number; y: number; width: number; height: number }
+type Box = Area & { id: string; text: string; pin?: Point & { scale: number } } // pin: its tip
 
-const cross = (a: Box, b: Omit<Box, 'id' | 'text'>) =>
+const cross = (a: Area, b: Area) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+/** 0 when apart, 1 when the smaller one is hidden. */
+const overlap = (a: Area, b: Area) =>
+  Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+  * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
+  / Math.min(a.width * a.height, b.width * b.height)
+const contains = (a: Area, x: number, y: number) => x >= a.x && x <= a.x + a.width && y >= a.y && y <= a.y + a.height
+
+const PIN = { half: 18.5, height: 50.5, head: 32 } // at scale 1; head: its middle above the tip
+const pinArea = ({ x, y, scale: s }: NonNullable<Box['pin']>): Area =>
+  ({ x: x - PIN.half * s, y: y - PIN.height * s, width: 2 * PIN.half * s, height: PIN.height * s })
+/** Everything a box covers. */
+const areas = (b: Box): Area[] => (b.pin ? [b, pinArea(b.pin)] : [b])
 
 const EVERYWHERE: Rect = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
 
-/** Picks the side of each tile where its label hides least, nearest tile first. A label with no free side inside room is left out. */
+/** Picks the side of each tile where its label and pin hide least, nearest tile first. A label with no free side inside room is left out. */
 export function labelBoxes(spots: Spot[], r: number, tiles: Obstacle[], taken: Box[] = [], room = EVERYWHERE): Box[] {
   const placed: Box[] = []
-  for (const { id, text, x, y, foot, width } of [...spots].sort((a, b) => b.y + b.foot - a.y - a.foot)) {
-    const cost = (b: Box) => tiles.reduce((sum, t) => sum + ((t.x !== x || t.y !== y)
-      && cross(b, { x: t.x - 0.7 * r, y: t.y - HALF * r, width: 1.4 * r, height: HALF * r + t.foot }) ? t.weight : 0), 0)
-    const { height } = LABEL, beside = r + 4, middle = y - height / 2
-    const centred = Math.max(room.left, Math.min(x - width / 2, room.right - width))
+  const covers = tiles.map(t => {
+    const rise = Math.max(HALF, t.rise ?? 0) * r
+    return { t, area: { x: t.x - 0.7 * r, y: t.y - rise, width: 1.4 * r, height: rise + t.foot } }
+  })
+  for (const { id, text, x, y, foot, width, pin: scale } of [...spots].sort((a, b) => b.y + b.foot - a.y - a.foot)) {
+    const others = covers.filter(({ t }) => t.x !== x || t.y !== y)
+    const cost = (b: Box) => {
+      const parts = areas(b)
+      return others.reduce((sum, { t, area }) => sum + t.weight * parts.reduce((s, a) => s + overlap(a, area), 0), 0)
+    }
+    const { height } = LABEL
+    const out = Math.max(0.62 * r, 0.95 * r - PIN.half * scale) // of a pin at the side: at the edge once the tile is large, clear of the toy
+    const beside = PIN.half * scale + 2, middle = y - PIN.head * scale - height / 2
+    const centred = (x: number) => Math.max(room.left, Math.min(x - width / 2, room.right - width))
+    const right = { x: x + out, y, scale }, left = { x: x - out, y, scale }
+    const front = { x: x + 0.45 * r, y: y + 0.36 * r, scale }, back = { x: x - 0.55 * r, y: y + 0.05 * r, scale }
     const best = [
-      { x: x + beside, y: middle },
-      { x: x - beside - width, y: middle },
-      { x: centred, y: y + foot + 2 },
-      { x: centred, y: y - HALF * r - height - 2 },
+      { x: right.x + beside, y: middle, pin: right },
+      { x: left.x - beside - width, y: middle, pin: left },
+      { x: centred(back.x), y: Math.min(back.y - PIN.height * scale, y - TOY_TOP * r) - height - 2, pin: back },
+      { x: centred(front.x), y: y + foot + 2, pin: front },
     ].map(p => ({ id, text, ...p, width, height }))
       .map((box, i) => ({ box, cost: cost(box) + i })) // i: prefer the earlier side when little is gained
       .filter(({ box: b }) => b.x >= room.left && b.x + width <= room.right && b.y >= room.top && b.y + height <= room.bottom)
-      .filter(({ box }) => ![...placed, ...taken].some(p => cross(box, p)))
+      .filter(({ box }) => ![...placed, ...taken].some(p => areas(p).some(a => areas(box).some(b => cross(a, b)))))
       .sort((a, b) => a.cost - b.cost)[0]
     if (best) placed.push(best.box)
   }
@@ -251,17 +322,18 @@ export async function loadLabelFont() {
 }
 
 // Laid out from the zoom alone, never from the pan: tags do not jump while the map is dragged and a drag costs no layout.
-let layout: { looks: Look[]; r: number; free: string; boxes: Box[] } | null = null
+let layout: { looks: Look[]; r: number; selected: string | null; free: string; boxes: Box[] } | null = null
 
-/** Trip counts above five and labels, relative to worldOrigin. */
-function tags(ctx: CanvasRenderingContext2D, all: Look[], zoom: number, view: View): Box[] {
+/** Trip counts above five and labels with pins, relative to worldOrigin. */
+function tags(ctx: CanvasRenderingContext2D, all: Look[], selected: string | null, zoom: number, view: View): Box[] {
   const r = view.r * zoom
   const width = view.width - view.pad.left - view.pad.right, height = view.height - view.pad.top - view.pad.bottom
   const free = `${width} ${height}`
-  if (layout?.looks === all && layout.r === r && layout.free === free) return layout.boxes
+  if (layout?.looks === all && layout.r === r && layout.selected === selected && layout.free === free) return layout.boxes
   const spot = (l: Look, text: string, space: number): Spot => ({
     id: l.tile.id, text, x: l.tile.pos.x * r, y: (l.tile.pos.y - l.height) * r, foot: (l.height + HALF) * r,
     width: ctx.measureText(text).width + space,
+    pin: Math.min(0.68, 0.37 + 0.0087 * r) * (l.tile.id === selected ? 1.2 : 1),
   })
   // on the left corner of the top face: a landmark stands in the middle, labels go right first
   const badges = all.filter(l => (l.state?.count ?? 0) > MAX_LAYERS).map(l => spot(l, String(l.state!.count), 14))
@@ -271,16 +343,18 @@ function tags(ctx: CanvasRenderingContext2D, all: Look[], zoom: number, view: Vi
   const x = (map.left + map.right) / 2, y = (map.top + map.bottom) / 2
   const room = { left: x - width * k, right: x + width * k, top: y - height * k, bottom: y + height * k }
   const labels = labelBoxes(all.filter(l => l.state?.label).map(l => spot(l, l.state!.label!, 18)), r,
-    all.map(l => ({ ...spot(l, '', 0), weight: l.layers.length ? 10 : 1 })), badges, room)
-  layout = { looks: all, r, free, boxes: [...badges, ...labels] }
+    all.flatMap(l => {
+      const whole = { ...spot(l, '', 0), weight: 0.5 } // white tiles and side faces may be covered, toys and the faces under them not
+      return l.layers.length ? [whole, { ...whole, foot: HALF * r, rise: 1.3, weight: 10 }] : [whole]
+    }), badges, room)
+  layout = { looks: all, r, selected, free, boxes: [...badges, ...labels] }
   return layout.boxes
 }
 
-/** The tile a tap at p means: a label or count as last drawn, else the tile itself. */
+/** The tile a tap at p means: a label, pin or count as last drawn, else the tile itself. */
 export function tileAt(scene: Scene, p: Point, cam: Camera, view: View): string | null {
   const o = worldOrigin(cam, view)
-  const tag = layout?.boxes.find(b =>
-    p.x >= o.x + b.x && p.x <= o.x + b.x + b.width && p.y >= o.y + b.y && p.y <= o.y + b.y + b.height)
+  const tag = layout?.boxes.find(b => areas(b).some(a => contains(a, p.x - o.x, p.y - o.y)))
   return tag?.id ?? hitTest(p, placeTiles(scene, cam, view), view.r * cam.zoom)
 }
 
@@ -296,8 +370,44 @@ function drawTag(ctx: CanvasRenderingContext2D, b: Box, x: number, y: number) {
   ctx.fillText(b.text, x + b.width / 2, y + b.height / 2 + LABEL.size * 0.35)
 }
 
-/** Draws one frame. ctx must be scaled so that 1 unit = 1 CSS px. Returns true when another frame is needed. */
-export function drawMap(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera, view: View, _now: number): boolean {
+// from pinb() and MP in design/source/c_b.py
+let pinPaths: { body: Path2D; shade: Path2D; meeple: Path2D } | null = null
+function drawPin(ctx: CanvasRenderingContext2D, group: GroupId, x: number, y: number, scale: number) {
+  pinPaths ??= {
+    body: new Path2D('M0 0C-4 -12 -17 -19 -17 -32A17 17 0 1 1 17 -32C17 -19 4 -12 0 0Z'),
+    shade: new Path2D('M5 -48.3A17 17 0 0 1 17 -32C17 -19 4 -12 0 0C6 -16 12 -22 11 -33C10.4 -42 8 -46 5 -48.3Z'),
+    meeple: new Path2D('M0 -1C.14 -1 .2 -.9 .19 -.8C.19 -.72 .16 -.68 .13 -.65C.3 -.6 .5 -.51 .5 -.42C.5 -.33 .4 -.33 .24 -.34C.26 -.24 .38 -.1 .42 -.04C.44 0 .42 0 .4 0L.14 0C.1 0 .04 -.12 0 -.17C-.04 -.12 -.1 0 -.14 0L-.4 0C-.42 0 -.44 0 -.42 -.04C-.38 -.1 -.26 -.24 -.24 -.34C-.4 -.33 -.5 -.33 -.5 -.42C-.5 -.51 -.3 -.6 -.13 -.65C-.16 -.68 -.19 -.72 -.19 -.8C-.2 -.9 -.14 -1 0 -1Z'),
+  }
+  const c = COLORS[group]
+  const ellipse = (y: number, rx: number, ry: number, color: string) => {
+    ctx.beginPath()
+    ctx.ellipse(0, y, rx, ry, 0, 0, 2 * Math.PI)
+    ctx.fillStyle = color
+    ctx.fill()
+  }
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.scale(scale, scale)
+  ellipse(0, 9, 4, `${INK}59`)
+  ctx.fillStyle = c.top
+  ctx.fill(pinPaths.body)
+  ctx.strokeStyle = '#ffffff'
+  ctx.lineWidth = 3
+  ctx.lineJoin = 'round'
+  ctx.stroke(pinPaths.body)
+  ctx.fillStyle = c.sides[1]
+  ctx.fill(pinPaths.shade)
+  ellipse(-PIN.head, 11, 11, '#ffffff')
+  ctx.transform(16, 0, 0, 16, 0, -24.4)
+  ctx.fillStyle = c.sides[0]
+  ctx.fill(pinPaths.meeple)
+  ctx.restore()
+}
+
+const NO_TOYS: Toys = new Map()
+
+/** Draws one frame. ctx must be scaled so that 1 unit = 1 CSS px. Returns true when another frame is needed, here because images are still being sharpened after a zoom. */
+export function drawMap(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera, view: View, _now: number, toys: Toys = NO_TOYS): boolean {
   const r = view.r * cam.zoom, o = worldOrigin(cam, view), dpr = ctx.getTransform().a
   const all = lookUp(scene.tiles)
   drawSea(ctx, view, o, r, dpr)
@@ -314,11 +424,13 @@ export function drawMap(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera
 
   ctx.font = LABEL.font
   ctx.textAlign = 'center'
+  deadline = performance.now() + IMAGE_MS
+  made = 0
+  outdated = false
   for (const look of all) {
     const x = o.x + look.tile.pos.x * r, y = o.y + look.tile.pos.y * r
-    if (x < -r || x > view.width + r || y < -HALF * r || y > view.height + (HALF + look.height) * r) continue
-    if (r * dpr > SPRITE_MAX_R) paintTile(ctx, look, x, y, r, 1)
-    else drawSprite(ctx, look, x, y, r, dpr)
+    if (x < -r || x > view.width + r || y < -HALF * r || y > view.height + (TOY_TOP + look.height) * r) continue
+    drawTile(ctx, look, x, y, r, dpr)
     if (look.tile.id === scene.selected) {
       ctx.beginPath()
       hexagon(ctx, x, y - look.height * r, r * faceRadius(look.tile))
@@ -327,11 +439,16 @@ export function drawMap(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera
       ctx.lineJoin = 'round'
       ctx.stroke()
     }
+    const toy = look.toy && toys.get(look.toy)
+    if (toy) drawToy(ctx, look.toy!, toy, x, y - look.height * r, r, dpr)
   }
-  if (fontReady)
-    for (const b of tags(ctx, all, cam.zoom, view)) {
-      const x = o.x + b.x, y = o.y + b.y
-      if (x < view.width && x + b.width > 0 && y < view.height && y + b.height > 0) drawTag(ctx, b, x, y)
+  if (fontReady) {
+    const screen = { x: -o.x, y: -o.y, width: view.width, height: view.height }
+    for (const b of tags(ctx, all, scene.selected, cam.zoom, view)) {
+      if (!areas(b).some(a => cross(a, screen))) continue
+      if (b.pin) drawPin(ctx, scene.tiles[b.id].layers.at(-1)!, o.x + b.pin.x, o.y + b.pin.y, b.pin.scale)
+      drawTag(ctx, b, o.x + b.x, o.y + b.y)
     }
-  return false
+  }
+  return outdated
 }
