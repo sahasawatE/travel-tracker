@@ -5,17 +5,20 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "vitest run",
+    "test": "vitest run --dir src",
     "build": "tsc -b && vite build",
+    "e2e": "playwright test",
     "lint": "oxlint",
     "preview": "vite preview",
     "tiles": "node scripts/assign-tiles.ts"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-sans-thai": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

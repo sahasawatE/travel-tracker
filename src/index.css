@@ -1,0 +1,74 @@
+@import '@fontsource/ibm-plex-sans-thai/thai-400.css';
+@import '@fontsource/ibm-plex-sans-thai/thai-600.css';
+@import '@fontsource/ibm-plex-sans-thai/thai-700.css';
+@import '@fontsource/ibm-plex-sans-thai/latin-400.css';
+@import '@fontsource/ibm-plex-sans-thai/latin-600.css';
+@import '@fontsource/ibm-plex-sans-thai/latin-700.css';
+
+body {
+  margin: 0;
+  background: #2444c4;
+  color: #101a4d;
+  font-family: 'IBM Plex Sans Thai', sans-serif;
+}
+
+.map {
+  position: fixed;
+  inset: 0;
+}
+
+.map canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.zoom {
+  position: absolute;
+  right: calc(var(--right) + 8px);
+  bottom: calc(var(--bottom) + 8px);
+  display: grid;
+  width: 48px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 6px #b9c4ee;
+}
+
+.zoom button {
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.zoom button + button {
+  background: linear-gradient(#e1e6f8, #e1e6f8) top / 24px 1.5px no-repeat;
+}
+
+.zoom button:focus-visible {
+  outline: 3px solid #101a4d;
+  outline-offset: -4px;
+}
+
+.zoom svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+}
+
+@media (min-width: 900px) {
+  .zoom {
+    top: calc(var(--top) + 8px);
+    bottom: auto;
+  }
+}
