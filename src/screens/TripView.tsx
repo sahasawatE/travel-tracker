@@ -1,7 +1,7 @@
 import { placeAndDates, type Trip } from '../data/trips.ts'
 import { back } from '../nav.ts'
 import { NAMES } from './groups.ts'
-import { Back, Face, Meeple, Stack, WholeMap } from './pieces.tsx'
+import { Back, Close, Face, Meeple, Stack, WholeMap } from './pieces.tsx'
 
 export function TripView({ trip }: { trip: Trip }) {
   const { title, group, note, stops, people } = trip
@@ -11,9 +11,7 @@ export function TripView({ trip }: { trip: Trip }) {
       <WholeMap />
       <div className="free" />
       <article className="sheet">
-        <button type="button" className="close" aria-label="ปิด" onClick={back}>
-          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="m2 2 14 14M16 2 2 16" /></svg>
-        </button>
+        <Close onClick={back} />
         <h1 tabIndex={-1}>{title}</h1>
         <p className="muted">{placeAndDates(trip)}</p>
         <p className={`badge ${group}`}><Meeple group={group} size={20} />{NAMES[group]}</p>

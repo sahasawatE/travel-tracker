@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react'
 import { formatDates, placeAndDates, placeName, type Trip, visitedCount } from '../data/trips.ts'
 import type { Scene } from '../map/render.ts'
 import { go, tripPath } from '../nav.ts'
@@ -6,7 +7,7 @@ import { Add, Faces, type Filter, Filtered, Groups, Link, Stack } from './pieces
 
 const RECENT = 5
 
-type Props = Filter & { shown: Trip[]; tiles: Scene['tiles']; damaged: boolean; onAdd: () => void; covered: boolean }
+type Props = Filter & { shown: Trip[]; tiles: Scene['tiles']; damaged: boolean; onAdd: (e: MouseEvent) => void; covered: boolean }
 
 /** covered: another screen lies over it. It still takes its place, which says where the map belongs. */
 export function Home({ shown, tiles, damaged, onAdd, covered, ...filter }: Props) {

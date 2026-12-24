@@ -170,7 +170,7 @@ test('the first open is an empty map that invites, and the demo is never saved',
   await open(page, '/')
   await expect(page.getByText('แผนที่นี้รอสีจากคุณ')).toBeVisible()
   await expect(page.getByText('0 จาก 77 จังหวัด')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'เพิ่มทริปแรก' })).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.getByRole('button', { name: 'เพิ่มทริปแรก' })).toBeEnabled()
   await tapTile(page, 'TH-55', hasTouch)
   await expect(heading(page)).toHaveText('น่าน')
   await expect(page.getByText('ยังไม่เคยไป')).toBeVisible()

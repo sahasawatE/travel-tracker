@@ -2,7 +2,8 @@ import { TILES } from '../data/provinces.ts'
 import { SAMPLE } from '../data/sample.ts'
 import { buildScene, type Trip } from '../data/trips.ts'
 import { type Camera, fit, MAX_ZOOM, MIN_ZOOM } from './camera.ts'
-import { drawMap, type GroupId, loadLabelFont, mapBounds, type Scene, type Toys, type View } from './render.ts'
+import { drawMap, type GroupId, loadLabelFont, mapBounds, type Scene, STILL, type Toys, type View } from './render.ts'
+import { createStage, DROP_MS, FILTER_MS } from './motion.ts'
 import { loadSprites } from './sprites.ts'
 
 const IDLE_MS = 500, RUN_MS = 2500, LIMIT_MS = 17
@@ -22,11 +23,23 @@ function pan(t: number, home: Camera, view: View): Camera {
 function pinch(t: number, home: Camera): Camera {
   return { ...home, zoom: MIN_ZOOM * (MAX_ZOOM / MIN_ZOOM) ** (1 - Math.abs(2 * t - 1)) }
 }
-const RUNS = [
+const rest = (_t: number, home: Camera) => home
+
+type Change = { visible: Set<GroupId>; lands?: string } // lands: the tile a trip is added to
+const ALL = new Set(GROUPS)
+/** One group off, all on, the next one off. */
+const filter = (n: number): Change => ({ visible: n % 2 ? ALL : new Set(GROUPS.filter((_, i) => i !== (n / 2) % 3)) })
+const add = (n: number): Change => ({ visible: ALL, lands: TILES[(n * 13) % TILES.length].id })
+
+type Run = { name: string; trips: Trip[]; move: typeof pan; change?: (n: number) => Change; every?: number; names?: boolean }
+const RUNS: Run[] = [
   { name: 'ตัวอย่าง เลื่อน', trips: SAMPLE, move: pan },
   { name: 'ตัวอย่าง ซูม', trips: SAMPLE, move: pinch },
   { name: 'ครบทุกที่ เลื่อน', trips: everywhere, move: pan },
   { name: 'ครบทุกที่ ซูม', trips: everywhere, move: pinch },
+  { name: 'ชื่อจังหวัด เลื่อน', trips: [], move: pan, names: true },
+  { name: 'สลับกลุ่ม', trips: everywhere, move: rest, change: filter, every: FILTER_MS },
+  { name: 'เพิ่มทริป', trips: everywhere, move: rest, change: add, every: DROP_MS },
 ]
 
 const nextFrame = () => new Promise<number>(requestAnimationFrame)
@@ -46,7 +59,7 @@ export function verdict({ idle, runs, hidden }: Measured): Verdict {
   return { kind: runs.every(run => percentile(run.frames, 0.95) <= limit) ? 'pass' : 'fail', limit }
 }
 
-/** Moves the map by itself for ten seconds, then shows how long the frames took. Opened with /?perf. */
+/** Moves the map by itself for a quarter of a minute, then shows how long the frames took. Opened with /?perf. */
 export async function runPerf(root: HTMLElement) {
   root.innerHTML = '<div class="map"><canvas></canvas></div><div role="status" style="position:fixed;inset:16px 16px auto;'
     + 'box-sizing:border-box;max-width:420px;padding:16px;border-radius:14px;background:#fff;font-size:15px;line-height:1.6"></div>'
@@ -83,17 +96,27 @@ export async function runPerf(root: HTMLElement) {
   }
 
   say('กำลังเตรียมวัด')
-  drawMap(ctx, { tiles: buildScene(SAMPLE, new Set(GROUPS)), selected: 'TH-50' }, home, view, 0, toys) // a picture to look at, then nothing more to draw
+  drawMap(ctx, { tiles: buildScene(SAMPLE, ALL), selected: 'TH-50' }, home, view, STILL, toys) // a picture to look at, then nothing more to draw
   const idle = await time(IDLE_MS)
   const runs: { name: string; frames: number[]; draws: number[] }[] = []
-  for (const { name, trips, move } of RUNS) {
+  for (const { name, trips, move, change, every, names } of RUNS) {
     if (['interrupted', 'limited'].includes(verdict({ idle, runs, hidden }).kind)) break
     say(`กำลังวัด ${runs.length + 1} จาก ${RUNS.length}`)
-    const scene: Scene = { tiles: buildScene(trips, new Set(GROUPS)), selected: 'TH-50' }
-    const draw = (t: number, now: number) => drawMap(ctx, scene, move(t, home, view), view, now, toys)
+    let scene: Scene = { tiles: buildScene(trips, ALL), selected: 'TH-50', names }, changes = 0
+    const stage = createStage()
+    const draw = (t: number, now: number) => {
+      stage.step(now, false)
+      return drawMap(ctx, scene, move(t, home, view), view, stage.acts, toys)
+    }
     while (draw(0, await nextFrame())); // start from a map at rest
     const draws: number[] = []
     const frames = await time(RUN_MS, (t, now) => {
+      if (change && t * RUN_MS >= changes * every!) {
+        const { visible, lands } = change(changes++), before = scene.tiles
+        scene = { ...scene, tiles: buildScene(trips, visible) }
+        const from = lands && { ...before[lands], layers: before[lands].layers.slice(0, -1) }
+        stage.change(before, scene.tiles, from ? { id: lands, group: 'friends', from } : undefined)
+      }
       const before = performance.now()
       draw(t, now)
       draws.push(performance.now() - before)
@@ -102,7 +125,7 @@ export async function runPerf(root: HTMLElement) {
   }
 
   const { kind, limit } = verdict({ idle, runs, hidden })
-  if (kind === 'interrupted') return askAgain('วัดไม่ครบ ต้องวัดใหม่', 'หน้าจอดับหรือสลับไปแอปอื่นระหว่างวัด ผลรอบนี้จึงใช้ไม่ได้ เปิดหน้านี้ค้างไว้จนวัดเสร็จ ราว 11 วินาที')
+  if (kind === 'interrupted') return askAgain('วัดไม่ครบ ต้องวัดใหม่', 'หน้าจอดับหรือสลับไปแอปอื่นระหว่างวัด ผลรอบนี้จึงใช้ไม่ได้ เปิดหน้านี้ค้างไว้จนวัดเสร็จ ราว 20 วินาที')
   if (kind === 'limited') return askAgain('ยังวัดไม่ได้: เครื่องจำกัดเฟรมอยู่', `ถึงไม่มีอะไรให้วาด หน้าจอก็ใช้เวลาเฟรมละ ${percentile(idle, 0.5).toFixed(0)} ms ปิดโหมดประหยัดแบตเตอรี่แล้ววัดใหม่`)
 
   const results = runs.map(({ name, frames, draws }) => ({

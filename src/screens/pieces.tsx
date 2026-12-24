@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import type { Trip } from '../data/trips.ts'
 import { hexCorners } from '../map/geometry.ts'
 import { COLORS, type GroupId, HALF, MEEPLE, SIDES } from '../map/render.ts'
@@ -68,13 +68,14 @@ export function Link({ to, className, children }: { to: string; className?: stri
 
 const Arrow = () => <svg width="12" height="20" viewBox="0 0 12 20" aria-hidden="true"><path d="M10 2 2 10l8 8" /></svg>
 export const Back = () => <button type="button" className="back" aria-label="ย้อนกลับ" onClick={back}><Arrow /></button>
+const Cross = () => <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="m2 2 14 14M16 2 2 16" /></svg>
+export const Close = ({ onClick }: { onClick: () => void }) => <button type="button" className="close" aria-label="ปิด" onClick={onClick}><Cross /></button>
 export const WholeMap = () => <Link to="/" className="whole-map"><Arrow />แผนที่ทั้งหมด</Link>
 export const Chevron = () => <svg className="chevron" width="11" height="18" viewBox="0 0 11 18" aria-hidden="true"><path d="m2 2 7 7-7 7" /></svg>
 
-/** onAdd comes with Task 7; until then the button says that it does nothing. */
-export function Add({ children, onAdd }: { children: ReactNode; onAdd: () => void }) {
+export function Add({ children, onAdd }: { children: ReactNode; onAdd: (e: MouseEvent) => void }) {
   return (
-    <button type="button" className="primary" aria-disabled="true" onClick={onAdd}>
+    <button type="button" className="primary" onClick={onAdd}>
       <svg width="16" height="16" aria-hidden="true"><path d="M1 8H15M8 1V15" /></svg>
       <span>{children}</span>
     </button>

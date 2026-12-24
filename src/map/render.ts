@@ -1,10 +1,19 @@
 import { type LandmarkId, type Tile, TILES } from '../data/provinces.ts'
+import { placeName } from '../data/trips.ts'
 import { type Camera, type Insets, type Rect, type Size, worldOrigin } from './camera.ts'
 import { hexCorners, hitTest, type Placed, type Point, TILT } from './geometry.ts'
+import type { Pose } from './motion.ts'
 
 export type GroupId = 'friends' | 'family' | 'solo'
 export type TileState = { layers: GroupId[]; count: number; landmark: LandmarkId | null; label?: string }
-export type Scene = { tiles: Record<string, TileState>; selected: string | null; lifted?: boolean } // lifted: the selected stack is shown elsewhere, the map keeps its hole
+export type Scene = {
+  tiles: Record<string, TileState>
+  selected: string | null
+  lifted?: boolean // the selected stack is shown elsewhere, the map keeps its hole
+  pick?: Pick // the tile a new trip goes to, picked up or with the new layer over it
+  names?: boolean // white tiles carry their name where it fits
+}
+type Pick = { id: string; group: GroupId; layer: boolean; label?: string } // layer: the new one shows in the colour of group
 export type View = Size & { r: number; pad: Insets } // r: tile radius in px at zoom 1
 
 /** White toys for tiles not visited yet; the palm stands on islands. */
@@ -13,6 +22,20 @@ export type ToyId = LandmarkId | (typeof GHOSTS)[number]
 export type Toys = Map<ToyId, ImageBitmap> // a missing toy is left out, its tile is still drawn
 /** The box of every toy file, from scripts/export_landmarks.py. foot: from the standing point down to the bottom edge. */
 export const TOY = { width: 64, height: 68, foot: 20, scale: 1.12 / 34 } // scale: tile radii per unit
+
+/** A tile that is moving. Heights in tile radii, sizes as a share of the full one. */
+export type Act = {
+  state?: TileState // drawn instead of the one in the scene; undefined: a white tile
+  height: number
+  parts?: number[] // how much of each layer is there
+  white?: number // how far its colours have faded to white
+  width?: number
+  toy?: number // below 0: that of a white tile
+  pin?: number
+}
+/** Everything that moves in one frame. A tile that is not in here rests as the scene says. */
+export type Acts = { tiles: Map<string, Act>; drop?: { id: string; group: GroupId; ms: number; pose: Pose } }
+export const STILL: Acts = { tiles: new Map() }
 
 const MAX_LAYERS = 5
 export const HALF = (Math.sqrt(3) / 2) * TILT // centre to top or bottom edge of a hexagon at r = 1
@@ -35,17 +58,26 @@ export function mapBounds(r: number): Rect {
   }
 }
 
+// from add_place() and rising() in design/source/c_b2.py
+const PICKED = 0.95 // how far a tile is picked up
+const NEW = { gap: 0.42, height: 0.3 } // of the new layer over its stack
+
+/** Height of the top face of a tile at rest, in tile radii. */
+function topOf({ tiles, pick }: Scene, id: string) {
+  const height = tileHeight(tiles[id]?.layers.length ?? 0, 1)
+  return pick?.id === id ? height + (pick.layer ? NEW.gap + NEW.height : PICKED) : height
+}
+
 /** How far everything drawn on a tile reaches above its centre, in tile radii. */
-export const tileRise = ({ tiles, lifted }: Scene, id: string) =>
-  lifted ? HALF : tileHeight(tiles[id]?.layers.length ?? 0, 1) + TOY_TOP
+export const tileRise = (scene: Scene, id: string) => (scene.lifted ? HALF : topOf(scene, id) + TOY_TOP)
 
 /** Every tile where drawMap puts it. */
-export function placeTiles(scene: Scene, cam: Camera, view: View): Placed[] {
+export function placeTiles(scene: Scene, cam: Camera, view: View, acts = STILL): Placed[] {
   const r = view.r * cam.zoom, o = worldOrigin(cam, view)
   return TILES.map(t => ({
     id: t.id,
     center: { x: o.x + t.pos.x * r, y: o.y + t.pos.y * r },
-    height: tileHeight(scene.tiles[t.id]?.layers.length ?? 0, r),
+    height: (acts.tiles.get(t.id)?.height ?? topOf(scene, t.id)) * r,
   }))
 }
 
@@ -67,6 +99,19 @@ export const COLORS = {
   solo: palette('#22cf9d', '#6ce6c3', '#12b48c', '#0a987c', '#087a6b'),
 }
 
+const FADES = 16
+const fades = new Map<string, ReturnType<typeof palette>>()
+/** The colours of a group on their way to those of a white tile. */
+function faded(g: GroupId, white: number) {
+  const step = Math.round(white * FADES), key = `${g}${step}`
+  let c = fades.get(key)
+  if (!c) {
+    const from = COLORS[g], to = COLORS.none, t = step / FADES
+    fades.set(key, (c = palette(mix(from.top, to.top, t), mix(from.rim, to.rim, t), ...from.sides.map((s, i) => mix(s, to.sides[i], t)))))
+  }
+  return c
+}
+
 // ---------- what each tile looks like; rebuilt only when the scene changes
 const at = (x: number, y: number) => TILES.find(t => Math.hypot(t.pos.x - x, t.pos.y - y) < 0.01)
 const NORTH_TO_SOUTH = [...TILES].sort((a, b) => a.pos.y - b.pos.y || a.pos.x - b.pos.x).map(tile => ({
@@ -83,6 +128,7 @@ function ghostOf({ cell }: Tile): ToyId | null {
 }
 
 type Look = { tile: Tile; state?: TileState; layers: GroupId[]; height: number; shadeN: boolean; shadeNW: boolean; key: string; toy: ToyId | null }
+const keyOf = (tile: Tile, layers: GroupId[], shadeN: boolean, shadeNW: boolean) => `${tile.cell ? '' : 'i'}${+shadeN}${+shadeNW}${layers}`
 let looksOf: Scene['tiles'] | null = null
 let looks: Look[] = []
 
@@ -95,7 +141,7 @@ function lookUp(tiles: Scene['tiles']): Look[] {
     const layers = state?.layers ?? []
     const height = heightOf(tile.id), shadeN = heightOf(n) > height, shadeNW = heightOf(nw) > height
     const toy = layers.length ? state!.landmark : ghostOf(tile)
-    return { tile, state, layers, height, shadeN, shadeNW, toy, key: `${tile.cell ? '' : 'i'}${+shadeN}${+shadeNW}${layers}` }
+    return { tile, state, layers, height, shadeN, shadeNW, toy, key: keyOf(tile, layers, shadeN, shadeNW) }
   })
   const used = new Set<string | null>(looks.flatMap(l => [l.key, l.toy]))
   for (const key of images.keys()) if (!used.has(key)) images.delete(key)
@@ -121,10 +167,14 @@ function fillHexagon(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
 }
 
 /** x, y: ground centre. px: size of one CSS px in the units of ctx. */
-function paintTile(ctx: CanvasRenderingContext2D, look: Look, x: number, y: number, r: number, px: number) {
-  const rr = r * faceRadius(look.tile), h = look.height * r
+function paintTile(ctx: CanvasRenderingContext2D, look: Look, x: number, y: number, r: number, px: number, { parts, white, width = 1 }: Partial<Act> = {}) {
+  const rr = r * faceRadius(look.tile) * width, h = look.height * r
   const layers = look.layers.length ? look.layers : ['none' as const]
+  const colors = layers.map(g => (white && g !== 'none' ? faded(g, white) : COLORS[g]))
   const step = h / layers.length
+  const sum = parts?.reduce((a, b) => a + b, 0) ?? layers.length
+  const floor = [0] // of each layer, then the top
+  layers.forEach((_, n) => floor.push(floor[n] + (h * (parts?.[n] ?? 1)) / sum))
   const groove = Math.max(px, Math.min(r * 0.03, step * 0.12))
   const band = ([a, b]: number[], from: number, to: number, color: string, seam: boolean) => {
     const A = CORNERS[a], B = CORNERS[b]
@@ -143,16 +193,17 @@ function paintTile(ctx: CanvasRenderingContext2D, look: Look, x: number, y: numb
   }
   ctx.lineWidth = 0.6 * px
   ctx.lineJoin = 'round'
-  layers.forEach((g, n) => SIDES.forEach((s, i) => band(s, step * n, step * (n + 1), COLORS[g].sides[i], true)))
-  layers.forEach((g, n) => {
+  const plain = white !== undefined && r < 40 // dozens may sink at once: nobody sees the finest lines then, and they cost half the time
+  colors.forEach((c, n) => SIDES.forEach((s, i) => band(s, floor[n], floor[n + 1], c.sides[i], !plain)))
+  colors.forEach((c, n) => {
     if (!n) return
-    const below = COLORS[layers[n - 1]], z = step * n
+    const below = colors[n - 1], z = floor[n]
     SIDES.forEach((s, i) => {
-      band(s, z, z + groove, COLORS[g].groove, false)
-      band(s, z - groove, z, below.edge[i], false)
+      band(s, z, z + groove, c.groove, false)
+      if (!plain) band(s, z - groove, z, below.edge[i], false)
     })
   })
-  const c = COLORS[layers[layers.length - 1]], top = y - h
+  const c = colors[colors.length - 1], top = y - h
   fillHexagon(ctx, x, top, rr, c.rim)
   fillHexagon(ctx, x, top + rr * 0.015, rr * 0.9, c.top)
   // shadow that a taller neighbour throws on this top face
@@ -211,17 +262,17 @@ function drawTile(ctx: CanvasRenderingContext2D, look: Look, x: number, y: numbe
   }, paint)
 }
 
-/** x, y: where it stands. */
-function drawToy(ctx: CanvasRenderingContext2D, id: ToyId, toy: ImageBitmap, x: number, y: number, r: number, dpr: number) {
+/** x, y: where it stands. size: of the toy for tile radius r. */
+function drawToy(ctx: CanvasRenderingContext2D, id: ToyId, toy: ImageBitmap, x: number, y: number, r: number, dpr: number, size = 1) {
   const box = (r: number) => {
     const k = TOY.scale * r
     return { width: TOY.width * k, height: TOY.height * k, x: (TOY.width / 2) * k, y: (TOY.height - TOY.foot) * k }
   }
-  const paint = () => { const b = box(r); ctx.drawImage(toy, x - b.x, y - b.y, b.width, b.height) }
+  const paint = () => { const b = box(r * size); ctx.drawImage(toy, x - b.x, y - b.y, b.width, b.height) }
   const R = imageRadius(r * dpr), small = box(R)
   if (small.width >= toy.width) return paint()
   // shrunk once with good filtering: a plain drawImage from far larger pixels flickers while the map moves
-  drawCached(ctx, id, x, y, r, R, () => {
+  drawCached(ctx, id, x, y, r * size, R, () => {
     const { image, ctx: c } = newImage(small.width, small.height)
     c.imageSmoothingQuality = 'high'
     c.drawImage(toy, 0, 0, image.width, image.height)
@@ -361,11 +412,26 @@ function tags(ctx: CanvasRenderingContext2D, all: Look[], selected: string | nul
   return layout.boxes
 }
 
-/** The tile a tap at p means: a label, pin or count as last drawn, else the tile itself. */
-export function tileAt(scene: Scene, p: Point, cam: Camera, view: View): string | null {
-  const o = worldOrigin(cam, view), at = { x: p.x - o.x, y: p.y - o.y }
-  const tag = layout?.boxes.find(b => contains(b, at) || (b.pin && onPin(b.pin, at)))
-  return tag?.id ?? hitTest(p, placeTiles(scene, cam, view), view.r * cam.zoom)
+/** How much lower than at rest the tag of a tile is, in tile radii: it stands on a moving tile. null: it is not there. */
+function sag(id: string, scene: Scene, acts: Acts): number | null {
+  const act = acts.tiles.get(id)
+  if (!act) return 0
+  return act.pin === undefined || act.pin === 1 ? topOf(scene, id) - act.height : null
+}
+
+/** The tile a tap at p means: a label, pin or count as last drawn, else the tile itself. acts: as last drawn too. */
+export function tileAt(scene: Scene, p: Point, cam: Camera, view: View, acts = STILL): string | null {
+  const o = worldOrigin(cam, view), r = view.r * cam.zoom
+  const hit = (b: Box, down: number) => {
+    const at = { x: p.x - o.x, y: p.y - o.y - down * r }
+    return contains(b, at) || (b.pin && onPin(b.pin, at))
+  }
+  if (scene.pick && pickTag && hit(pickTag, 0)) return pickTag.id
+  const tag = layout?.boxes.find(b => {
+    const down = sag(b.id, scene, acts)
+    return down !== null && hit(b, down)
+  })
+  return tag?.id ?? hitTest(p, placeTiles(scene, cam, view, acts), r)
 }
 
 function drawTag(ctx: CanvasRenderingContext2D, b: Box, x: number, y: number) {
@@ -383,12 +449,11 @@ function drawTag(ctx: CanvasRenderingContext2D, b: Box, x: number, y: number) {
 // MP and pinb() in design/source/c_b.py
 /** A playing piece, 1 high, standing at 0,0. */
 export const MEEPLE = 'M0 -1C.14 -1 .2 -.9 .19 -.8C.19 -.72 .16 -.68 .13 -.65C.3 -.6 .5 -.51 .5 -.42C.5 -.33 .4 -.33 .24 -.34C.26 -.24 .38 -.1 .42 -.04C.44 0 .42 0 .4 0L.14 0C.1 0 .04 -.12 0 -.17C-.04 -.12 -.1 0 -.14 0L-.4 0C-.42 0 -.44 0 -.42 -.04C-.38 -.1 -.26 -.24 -.24 -.34C-.4 -.33 -.5 -.33 -.5 -.42C-.5 -.51 -.3 -.6 -.13 -.65C-.16 -.68 -.19 -.72 -.19 -.8C-.2 -.9 -.14 -1 0 -1Z'
-let pinPaths: { body: Path2D; shade: Path2D; meeple: Path2D } | null = null
+let pinPaths: { body: Path2D; shade: Path2D } | null = null, meeplePath: Path2D | null = null
 function drawPin(ctx: CanvasRenderingContext2D, group: GroupId, x: number, y: number, scale: number) {
   pinPaths ??= {
     body: new Path2D('M0 0C-4 -12 -17 -19 -17 -32A17 17 0 1 1 17 -32C17 -19 4 -12 0 0Z'),
     shade: new Path2D('M5 -48.3A17 17 0 0 1 17 -32C17 -19 4 -12 0 0C6 -16 12 -22 11 -33C10.4 -42 8 -46 5 -48.3Z'),
-    meeple: new Path2D(MEEPLE),
   }
   const c = COLORS[group]
   const ellipse = (y: number, rx: number, ry: number, color: string) => {
@@ -412,14 +477,145 @@ function drawPin(ctx: CanvasRenderingContext2D, group: GroupId, x: number, y: nu
   ellipse(-PIN.head, 11, 11, '#ffffff')
   ctx.transform(16, 0, 0, 16, 0, -24.4)
   ctx.fillStyle = c.sides[0]
-  ctx.fill(pinPaths.meeple)
+  ctx.fill(meeplePath ??= new Path2D(MEEPLE))
   ctx.restore()
+}
+
+/** A playing piece standing at x, y. */
+function drawMeeple(ctx: CanvasRenderingContext2D, group: GroupId, x: number, y: number, width: number, height: number) {
+  const body = (meeplePath ??= new Path2D(MEEPLE))
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.scale(width, height)
+  ctx.translate(0.1, -0.02)
+  ctx.fillStyle = COLORS[group].sides[2]
+  ctx.fill(body)
+  ctx.translate(-0.1, 0.02)
+  ctx.fillStyle = COLORS[group].top
+  ctx.fill(body)
+  ctx.restore()
+}
+
+/** Strokes from pairs of points, in tile radii around x, y. */
+function drawLines(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, lines: number[][], color: string, width: number, dash: number[] = []) {
+  ctx.beginPath()
+  for (const [x1, y1, x2, y2] of lines) {
+    ctx.moveTo(x + x1 * r, y + y1 * r)
+    ctx.lineTo(x + x2 * r, y + y2 * r)
+  }
+  ctx.strokeStyle = color
+  ctx.lineWidth = width
+  ctx.lineCap = 'round'
+  ctx.setLineDash(dash)
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.lineCap = 'butt'
+}
+
+// ---------- the drop, from motion() in design/source/c_b.py. Lengths in tile radii
+const CONFETTI: [x: number, y: number, turn: number, group: GroupId][] = [
+  [-1.2, -0.55, 0.3, 'family'], [1.15, -0.65, 0.9, 'friends'], [-0.9, -1.15, 1.2, 'solo'],
+  [0.95, -1.2, 0.2, 'family'], [-0.6, -1.55, 0.6, 'friends'], [1.45, -0.2, 0, 'solo'],
+]
+const bothSides = (...lines: number[][]) => lines.flatMap(([a, b, c, d]) => [[a, b, c, d], [-a, b, -c, d]])
+const HANGING = [[-0.17, -0.3, -0.17, -0.13], [0.17, -0.3, 0.17, -0.13], [0, -0.35, 0, -0.18]]
+const IMPACT = bothSides([0.63, -0.18, 0.85, -0.35], [0.69, -0.02, 0.94, -0.06], [0.44, -0.37, 0.57, -0.57])
+const RISE = bothSides([1.15, 0.1, 1.15, 0.5], [1.3, 0.33, 1.3, 0.74])
+
+/** What flies around the tile x, y (its top face) while a trip lands on it. */
+function drawDrop(ctx: CanvasRenderingContext2D, { group, ms, pose }: NonNullable<Acts['drop']>, x: number, y: number, r: number) {
+  const { meepleY, squash } = pose, thick = Math.max(1.5, 0.05 * r)
+  const fade = (from: number, peak: number, to: number) => Math.max(0, Math.min((ms - from) / (peak - from), (to - ms) / (to - peak), 1))
+  const strokes = (lines: number[][], color: string, alpha: number) => {
+    if (!alpha) return
+    ctx.globalAlpha = alpha
+    drawLines(ctx, x, y, r, lines, color, thick)
+  }
+  strokes(HANGING, '#8f9dd2', fade(-1, 0, 120))
+  strokes(IMPACT, INK, fade(160, 190, 290))
+  strokes(RISE, COLORS[group].sides[2], fade(270, 380, 520))
+  if (meepleY !== null) {
+    const falling = ms < 170 ? meepleY : 0, size = 0.68 * r, wide = squash > 1 ? 1 + 6.4 * (squash - 1) : 1 + 2.3 * (squash - 1)
+    for (const [up, alpha] of [[0.5, 0.18], [0.27, 0.35]]) { // where it was a moment ago
+      if (falling < 0.2) break
+      ctx.globalAlpha = alpha
+      drawMeeple(ctx, group, x - up * 0.55 * r, y - (meepleY + up) * r, size, size)
+    }
+    ctx.globalAlpha = Math.max(0, 1 - Math.max(0, ms - 420) / 140)
+    drawMeeple(ctx, group, x, y - (meepleY - 0.05) * r, size * wide, size / wide)
+  }
+  const spread = 1 - (1 - Math.max(0, Math.min(1, (ms - 230) / 300))) ** 2, paper = 0.075 * r
+  ctx.globalAlpha = fade(230, 260, 790)
+  for (const [dx, dy, turn, color] of CONFETTI) {
+    ctx.save()
+    ctx.translate(x + dx * spread * r, y + (dy * spread + (Math.max(0, ms - 400) / 400) ** 2 * 0.5) * r)
+    ctx.rotate(turn + ms / 160)
+    ctx.fillStyle = COLORS[color].top
+    ctx.fillRect(-paper, -0.7 * paper, 2 * paper, 1.4 * paper)
+    ctx.restore()
+  }
+  ctx.globalAlpha = 1
+}
+
+// ---------- the tile a new trip goes to
+let pickTag: Box | null = null // as drawn last, relative to worldOrigin
+const EDGES = [[-1, 0], [1, 0], [-0.5, HALF], [0.5, HALF]] // corners of a hexagon seen from the front
+const rods = (from: number, to: number) => EDGES.map(([x, y]) => [x * GRID_FACE, y * GRID_FACE - from, x * GRID_FACE, y * GRID_FACE - to])
+
+function drawPick(ctx: CanvasRenderingContext2D, look: Look, pick: Pick, x: number, y: number, r: number, dpr: number, toys: Toys) {
+  const face = r * faceRadius(look.tile), top = pick.layer ? look.height + NEW.gap + NEW.height : look.height + PICKED
+  if (pick.layer) {
+    drawTile(ctx, look, x, y, r, dpr)
+    fillHexagon(ctx, x, y - look.height * r, 0.8 * face, COLORS[look.layers.at(-1) ?? 'none'].sides[1])
+    drawLines(ctx, x, y, r, rods(look.height + 0.04, look.height + NEW.gap), INK, 2.2, [1, 6])
+    paintTile(ctx, { ...look, layers: [pick.group], height: NEW.height, shadeN: false, shadeNW: false }, x, y - (look.height + NEW.gap) * r, r, 1)
+  } else {
+    fillHexagon(ctx, x, y, face, '#8f9fdc')
+    fillHexagon(ctx, x, y, 0.72 * face, '#5f73c4')
+    drawLines(ctx, x, y, r, rods(0.05, PICKED - 0.1), '#ffffff', 2, [1, 6])
+    drawTile(ctx, { ...look, key: keyOf(look.tile, look.layers, false, false), shadeN: false, shadeNW: false }, x, y - PICKED * r, r, dpr)
+  }
+  drawRim(ctx, look, x, y - top * r, r)
+  const id = pick.layer ? look.tile.landmark : look.toy, toy = id && toys.get(id)
+  if (toy) drawToy(ctx, id!, toy, x, y - top * r, r, dpr)
+}
+
+/** Names the picked tile, on the side with room for it. */
+function drawPickTag(ctx: CanvasRenderingContext2D, scene: Scene, pick: Pick, o: Point, r: number, view: View) {
+  const { pos } = TILES.find(t => t.id === pick.id)!, text = pick.label!
+  const width = ctx.measureText(text).width + 18, scale = 0.8, half = PIN.half * scale + 2
+  const x = pos.x * r, y = (pos.y - topOf(scene, pick.id)) * r
+  const side = o.x + x + 0.56 * r + half + width > view.width - 8 ? -1 : 1
+  const pin = { x: x + side * 0.56 * r, y, scale }
+  pickTag = { id: pick.id, text, x: side > 0 ? pin.x + half : pin.x - half - width, y: y - PIN.head * scale - LABEL.height / 2, width, height: LABEL.height, pin }
+  drawPin(ctx, pick.group, o.x + pin.x, o.y + pin.y, scale)
+  drawTag(ctx, pickTag, o.x + pickTag.x, o.y + pickTag.y)
+}
+
+function drawRim(ctx: CanvasRenderingContext2D, look: Look, x: number, y: number, r: number) {
+  ctx.beginPath()
+  hexagon(ctx, x, y, r * faceRadius(look.tile))
+  ctx.strokeStyle = '#ffffff'
+  ctx.lineWidth = Math.max(2, r * 0.09)
+  ctx.lineJoin = 'round'
+  ctx.stroke()
+}
+
+const nameWidths = new Map<string, number>()
+/** Writes the name of a white tile on its face. false: it does not fit. */
+function drawName(ctx: CanvasRenderingContext2D, { tile }: Look, x: number, y: number, r: number): boolean {
+  let width = nameWidths.get(tile.id)
+  if (width === undefined) nameWidths.set(tile.id, (width = ctx.measureText(placeName(tile.id)).width))
+  if (r < 28 || width > 1.8 * r) return false // on smaller tiles they run into each other
+  ctx.fillStyle = INK
+  ctx.fillText(placeName(tile.id), x, y + 5)
+  return true
 }
 
 const NO_TOYS: Toys = new Map()
 
-/** Draws one frame. ctx must be scaled so that 1 unit = 1 CSS px. Returns true when another frame is needed, here because images are still being sharpened after a zoom. */
-export function drawMap(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera, view: View, _now: number, toys: Toys = NO_TOYS): boolean {
+/** Draws one frame. ctx must be scaled so that 1 unit = 1 CSS px. Returns true when another frame is needed because images are still being sharpened after a zoom. */
+export function drawMap(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera, view: View, acts = STILL, toys: Toys = NO_TOYS): boolean {
   const r = view.r * cam.zoom, o = worldOrigin(cam, view), dpr = ctx.getTransform().a
   const all = lookUp(scene.tiles)
   drawSea(ctx, view, o, r, dpr)
@@ -439,33 +635,54 @@ export function drawMap(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera
   deadline = performance.now() + IMAGE_MS
   made = 0
   outdated = false
+  pickTag = null
   for (const look of all) {
-    const x = o.x + look.tile.pos.x * r, y = o.y + look.tile.pos.y * r
-    if (x < -r || x > view.width + r || y < -HALF * r || y > view.height + (TOY_TOP + look.height) * r) continue
-    if (scene.lifted && look.tile.id === scene.selected) { // from province() in design/source/c_b2.py
+    const { id } = look.tile, x = o.x + look.tile.pos.x * r, y = o.y + look.tile.pos.y * r
+    const act = acts.tiles.get(id), height = act?.height ?? topOf(scene, id)
+    if (x < -r || x > view.width + r || y < -HALF * r || y > view.height + (TOY_TOP + height) * r) continue
+    if (scene.lifted && id === scene.selected) { // from province() in design/source/c_b2.py
       fillHexagon(ctx, x, y, r * GRID_FACE, '#8f9fdc') // on islands too: as wide as the layers shown above it
       fillHexagon(ctx, x, y + 0.05 * r, 0.86 * r * GRID_FACE, '#6d80cf')
       continue
     }
-    drawTile(ctx, look, x, y, r, dpr)
-    if (look.tile.id === scene.selected) {
-      ctx.beginPath()
-      hexagon(ctx, x, y - look.height * r, r * faceRadius(look.tile))
-      ctx.strokeStyle = '#ffffff'
-      ctx.lineWidth = Math.max(2, r * 0.09)
-      ctx.lineJoin = 'round'
-      ctx.stroke()
+    if (act) {
+      drawActing(ctx, look, act, x, y, r, dpr, toys)
+      continue
     }
+    if (scene.pick?.id === id) {
+      drawPick(ctx, look, scene.pick, x, y, r, dpr, toys)
+      continue
+    }
+    drawTile(ctx, look, x, y, r, dpr)
+    if (id === scene.selected) drawRim(ctx, look, x, y - height * r, r)
+    if (scene.names && fontReady && !look.state && drawName(ctx, look, x, y - height * r, r)) continue
     const toy = look.toy && toys.get(look.toy)
-    if (toy) drawToy(ctx, look.toy!, toy, x, y - look.height * r, r, dpr)
+    if (toy) drawToy(ctx, look.toy!, toy, x, y - height * r, r, dpr)
   }
   if (fontReady) {
     const screen = { x: -o.x, y: -o.y, width: view.width, height: view.height }
     for (const b of tags(ctx, all, scene.selected, cam.zoom, view)) {
       if (!areas(b).some(a => cross(a, screen))) continue
-      if (b.pin) drawPin(ctx, scene.tiles[b.id].layers.at(-1)!, o.x + b.pin.x, o.y + b.pin.y, b.pin.scale)
-      drawTag(ctx, b, o.x + b.x, o.y + b.y)
+      const landing = acts.tiles.get(b.id)?.pin ?? 1 // the pin comes down with its label
+      if (!landing) continue
+      const down = (sag(b.id, scene, acts) ?? landing - 1) * r
+      ctx.globalAlpha = landing
+      if (b.pin) drawPin(ctx, scene.tiles[b.id].layers.at(-1)!, o.x + b.pin.x, o.y + b.pin.y + down, b.pin.scale)
+      drawTag(ctx, b, o.x + b.x, o.y + b.y + down)
+      ctx.globalAlpha = 1
     }
+    if (scene.pick?.label) drawPickTag(ctx, scene, scene.pick, o, r, view)
+  }
+  if (acts.drop) {
+    const { pos } = TILES.find(t => t.id === acts.drop!.id)!
+    drawDrop(ctx, acts.drop, o.x + pos.x * r, o.y + (pos.y - acts.tiles.get(acts.drop.id)!.height) * r, r)
   }
   return outdated
+}
+
+function drawActing(ctx: CanvasRenderingContext2D, look: Look, act: Act, x: number, y: number, r: number, dpr: number, toys: Toys) {
+  const { state, height, toy: size = 1 } = act
+  paintTile(ctx, { ...look, layers: state?.layers ?? [], height }, x, y, r, 1, act)
+  const id = state && size > 0 ? state.landmark : ghostOf(look.tile), toy = id && toys.get(id)
+  if (toy && size) drawToy(ctx, id!, toy, x, y - height * r, r, dpr, Math.abs(size))
 }

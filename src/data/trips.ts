@@ -36,8 +36,8 @@ export function placeName(tileId: string): string {
 
 export const placeAndDates = (t: Trip) => `${placeName(t.tileId)} · ${formatDates(t.start, t.end)}`
 
-/** Map state of every tile that has a visible trip. */
-export function buildScene(trips: Trip[], visible: Set<GroupId>): Record<string, TileState> {
+/** Map state of every tile that has a visible trip. named: a tile that has its label however old its trips are. */
+export function buildScene(trips: Trip[], visible: Set<GroupId>, named?: string): Record<string, TileState> {
   const byTile = new Map<string, Trip[]>() // newest tile first, each list newest trip first
   for (const t of newestFirst(trips, visible)) {
     const list = byTile.get(t.tileId)
@@ -48,7 +48,7 @@ export function buildScene(trips: Trip[], visible: Set<GroupId>): Record<string,
     layers: list.slice(0, MAX_LAYERS).map(t => t.group).reverse(),
     count: list.length,
     landmark: TILE.get(id)!.landmark,
-    label: i < MAX_LABELS ? placeName(id) : undefined,
+    label: i < MAX_LABELS || id === named ? placeName(id) : undefined,
   }]))
 }
 
@@ -58,7 +58,7 @@ export const visitedCount = (trips: Trip[], visible: Set<GroupId>): number =>
 // ---------- storage
 const isText = (v: unknown) => typeof v === 'string'
 const isList = (v: unknown) => Array.isArray(v) && v.every(isText)
-const isDate = (v: unknown) => {
+export const isDate = (v: unknown): v is string => {
   if (typeof v !== 'string') return false
   const time = Date.parse(v)
   // the round trip rejects other formats and days like 30 February, which parse rolls over
@@ -146,4 +146,21 @@ export function saveTrips(s: Storage, trips: Trip[]): boolean {
   } catch {
     return false
   }
+}
+
+/** Random hex. Not crypto.randomUUID: a page opened over plain http, such as on a phone in the same Wi-Fi, has none. */
+export const newId = (): string =>
+  Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')
+
+/** Adds to what is stored now, never to a list read earlier: that one may be older, or empty because reading it failed. In words: why nothing was written. */
+export function addTrip(s: Storage, trip: Trip): ReturnType<typeof loadTrips> | 'unreadable' | 'full' {
+  let raw: string | null
+  try {
+    raw = s.getItem(KEY)
+  } catch {
+    return 'unreadable'
+  }
+  const { trips, clean } = raw === null ? { trips: [], clean: true } : parseTrips(raw)
+  const next = [...trips, trip]
+  return saveTrips(s, next) ? { trips: next, damaged: !clean } : 'full'
 }

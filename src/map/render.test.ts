@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest'
 import { TILES } from '../data/provinces.ts'
 import { type Camera, fit, type Insets, worldOrigin } from './camera.ts'
 import { hitTest, type Point } from './geometry.ts'
-import { drawMap, GHOSTS, labelBoxes, loadLabelFont, mapBounds, placeTiles, type Scene, tileAt, type TileState, tileHeight, type ToyId, type Toys, type View } from './render.ts'
+import { type Acts, drawMap, GHOSTS, labelBoxes, loadLabelFont, mapBounds, placeTiles, type Scene, tileAt, type TileState, tileHeight, type ToyId, type Toys, type View } from './render.ts'
 
 const PAD: Insets = { top: 16, right: 16, bottom: 16, left: 16 }
 
@@ -81,12 +81,12 @@ vi.stubGlobal('document', {
 const visited = (count: number, label?: string): TileState =>
   ({ layers: Array(Math.min(5, count)).fill('friends'), count, landmark: null, label })
 
-async function draw(tiles: Scene['tiles'], pad = PAD, width = 390, toys?: Toys) {
+async function draw(tiles: Scene['tiles'], pad = PAD, width = 390, toys?: Toys, acts?: Acts, extra?: Partial<Scene>) {
   await loadLabelFont()
   const size = { width, height: 844 }, r = fit(size, mapBounds(1), pad).zoom
   const view: View = { ...size, r, pad }, cam: Camera = fit(size, mapBounds(r), pad)
-  const scene = { tiles, selected: null }, seen = recorder()
-  const more = drawMap(seen.ctx, scene, cam, view, 0, toys)
+  const scene: Scene = { tiles, selected: null, ...extra }, seen = recorder()
+  const more = drawMap(seen.ctx, scene, cam, view, acts, toys)
   const o = worldOrigin(cam, view)
   const top = (id: string): Point => {
     const { pos } = TILES.find(t => t.id === id)!
@@ -204,4 +204,41 @@ test('a frame makes few new images; until all are ready it draws the old ones an
   clock.mockReturnValue(0)
   expect(seen[0]).toBe(true)
   expect(seen.at(-1)).toBe(false) // one image per frame is guaranteed, so it always ends
+})
+
+// ---------- tiles that move, and the tile a new trip goes to
+test('taps follow a moving tile: its face, its label and its pin are where they are drawn', async () => {
+  const tiles = { 'TH-40': visited(5, 'ขอนแก่น') }, still = await draw(tiles)
+  const low = tileHeight(1, 1), acts: Acts = { tiles: new Map([['TH-40', { state: tiles['TH-40'], height: low }]]) }
+  const f = await draw(tiles, PAD, 390, undefined, acts)
+  const down = tileHeight(4, f.r) - tileHeight(0, f.r)
+  expect(f.textAt('ขอนแก่น').y - still.textAt('ขอนแก่น').y).toBeCloseTo(down)
+  expect(tileAt(f.scene, f.textAt('ขอนแก่น'), f.cam, f.view, acts)).toBe('TH-40')
+  expect(tileAt(f.scene, still.textAt('ขอนแก่น'), f.cam, f.view, acts)).not.toBe('TH-40')
+  expect(tileAt(f.scene, f.top('TH-40'), f.cam, f.view)).toBe('TH-40')
+  expect(tileAt(f.scene, f.top('TH-40'), f.cam, f.view, acts)).not.toBe('TH-40') // it has sunk below that
+})
+
+test('while a trip lands its label is hidden, and what lies there takes the tap', async () => {
+  const tiles = { 'TH-40': visited(1, 'ขอนแก่น') }, still = await draw(tiles)
+  const acts: Acts = { tiles: new Map([['TH-40', { state: tiles['TH-40'], height: 0.64, pin: 0 }]]) }
+  const f = await draw(tiles, PAD, 390, undefined, acts)
+  expect(f.text('ขอนแก่น')).toBe(-1)
+  expect(tileAt(f.scene, still.textAt('ขอนแก่น'), f.cam, f.view, acts)).not.toBe('TH-40')
+})
+
+test('a picked tile is tapped where it floats, and names itself', async () => {
+  const f = await draw({}, PAD, 390, undefined, undefined, { selected: 'TH-40', pick: { id: 'TH-40', group: 'solo', layer: false, label: 'ขอนแก่น' } })
+  const top = f.top('TH-40')
+  expect(tileAt(f.scene, { x: top.x, y: top.y - 0.95 * f.r }, f.cam, f.view)).toBe('TH-40')
+  expect(tileAt(f.scene, f.textAt('ขอนแก่น'), f.cam, f.view)).toBe('TH-40')
+})
+
+test('names stand only on white tiles that are wide enough for them', async () => {
+  const near = await draw({ 'TH-40': visited(1) }, PAD, 390, undefined, undefined, { names: true })
+  expect(near.text('เลย')).toBe(-1) // 40 px of text on tiles this small
+  const far = await draw({ 'TH-40': visited(1) }, PAD, 1000, undefined, undefined, { names: true })
+  expect(far.text('เลย')).toBeGreaterThan(0)
+  expect(far.text('ขอนแก่น')).toBe(-1)
+  expect((await draw({}, PAD, 1000)).text('เลย')).toBe(-1)
 })

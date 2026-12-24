@@ -2,18 +2,18 @@ import { expect, type Page, test } from '@playwright/test'
 
 type Result = { name: string; frames: number; draw95: number; slow: number }
 
-test('a slow phone keeps up while the map is panned and pinched', async ({ page }, { project }) => {
+test('a slow phone keeps up while the map is panned and pinched, groups are switched and trips land', async ({ page }, { project }) => {
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
   await page.goto('/?perf')
   const status = page.getByRole('status')
   await expect(status).toHaveAttribute('data-results', /./, { timeout: 40_000 })
   await expect(status.getByRole('heading')).toHaveText(/^(ผ่าน: ลื่นพอ|ไม่ผ่าน: ยังกระตุก)$/)
-  await expect(status.getByRole('row')).toHaveCount(5)
+  await expect(status.getByRole('row')).toHaveCount(8)
   await expect(status.getByRole('columnheader', { name: 'วาด p95' })).toBeVisible()
   const results: Result[] = JSON.parse((await status.getAttribute('data-results'))!)
   console.table(results)
-  expect(results).toHaveLength(4)
+  expect(results).toHaveLength(7)
   for (const { name, frames, draw95, slow } of results) {
     expect(frames, name).toBeGreaterThan(20) // enough of them for a p95
     expect(draw95, name).toBeLessThanOrEqual(10)
@@ -36,7 +36,7 @@ async function expectRetry(page: Page, heading: string) {
 
 test('switching apps while it measures gives no verdict', async ({ page }) => {
   await page.goto('/?perf')
-  await expect(page.getByRole('status')).toContainText('กำลังวัด 1 จาก 4')
+  await expect(page.getByRole('status')).toContainText('กำลังวัด 1 จาก 7')
   await page.evaluate(`{
     Object.defineProperty(document, 'hidden', { value: true, configurable: true })
     document.dispatchEvent(new Event('visibilitychange'))

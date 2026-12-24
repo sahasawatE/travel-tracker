@@ -1,7 +1,7 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import type { GroupId } from '../map/render.ts'
 import { SAMPLE } from './sample.ts'
-import { buildScene, formatDates, loadTrips, newestFirst, placeName, saveTrips, type Trip, visitedCount } from './trips.ts'
+import { addTrip, buildScene, formatDates, loadTrips, newestFirst, newId, placeName, saveTrips, type Trip, visitedCount } from './trips.ts'
 
 const ALL = new Set<GroupId>(['friends', 'family', 'solo'])
 
@@ -208,4 +208,59 @@ test('places are named as on the map', () => {
   expect(placeName('TH-10')).toBe('กรุงเทพฯ')
   expect(placeName('TH-50')).toBe('เชียงใหม่')
   expect(placeName('TH-23-chang')).toBe('เกาะช้าง')
+})
+
+// ---------- adding a trip
+const stored = (s: { map: Map<string, string> }) => (JSON.parse(s.map.get('trips')!) as Trip[]).map(t => t.id)
+
+test('a trip is added to what is stored now, also what another tab put there', () => {
+  const s = storage({ trips: JSON.stringify([trip('a')]) })
+  loadTrips(s)
+  s.setItem('trips', JSON.stringify([trip('a'), trip('other tab')]))
+  expect(addTrip(s, trip('new'))).toMatchObject({ trips: [{ id: 'a' }, { id: 'other tab' }, { id: 'new' }], damaged: false })
+  expect(stored(s)).toEqual(['a', 'other tab', 'new'])
+  const first = storage()
+  addTrip(first, trip('first'))
+  expect(stored(first)).toEqual(['first'])
+})
+
+test('trips that could not be read when the app opened are still there after adding one', () => {
+  const fail = { get: true }, s = storage({ trips: JSON.stringify([trip('a'), trip('b')]) }, fail)
+  expect(loadTrips(s).trips).toEqual([])
+  expect(addTrip(s, trip('new'))).toBe('unreadable')
+  expect(stored(s)).toEqual(['a', 'b'])
+  fail.get = false
+  addTrip(s, trip('new'))
+  expect(stored(s)).toEqual(['a', 'b', 'new'])
+})
+
+test('adding to damaged data keeps a copy of the original, or writes nothing', () => {
+  const raw = JSON.stringify([trip('a'), { id: 'broken' }]), s = storage({ trips: raw })
+  expect(addTrip(s, trip('new'))).toMatchObject({ damaged: true })
+  expect(stored(s)).toEqual(['a', 'new'])
+  expect(s.map.get('trips.damaged')).toBe(raw)
+  const noRoom = storage({ trips: raw }, { copy: true })
+  expect(addTrip(noRoom, trip('new'))).toBe('full')
+  expect([...noRoom.map]).toEqual([['trips', raw]])
+})
+
+test('a full storage reports it and keeps what is there', () => {
+  const raw = JSON.stringify([trip('a')]), s = storage({ trips: raw }, { set: true })
+  expect(addTrip(s, trip('new'))).toBe('full')
+  expect(s.map.get('trips')).toBe(raw)
+})
+
+test('a new id needs no secure page, fits an address and does not repeat', () => {
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) }) // all that http over Wi-Fi offers
+  const ids = Array.from({ length: 1000 }, newId)
+  vi.unstubAllGlobals()
+  expect(new Set(ids).size).toBe(1000)
+  for (const id of ids) expect(encodeURIComponent(id)).toBe(id)
+  expect(ids[0].length).toBeGreaterThan(12)
+})
+
+test('only the eight newest places have labels, and the one just added', () => {
+  const trips = ['TH-10', 'TH-11', 'TH-12', 'TH-13', 'TH-14', 'TH-15', 'TH-16', 'TH-17', 'TH-55'].map((tileId, i) => trip(tileId, { tileId, start: `20${20 - i}-01-01`, end: `20${20 - i}-01-01` }))
+  expect(buildScene(trips, ALL)['TH-55'].label).toBeUndefined()
+  expect(buildScene(trips, ALL, 'TH-55')['TH-55'].label).toBe('น่าน')
 })

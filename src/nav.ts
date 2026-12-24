@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
-// Paths: / , /p/:tileId , /t/:tripId. The list has no path of its own: it is an entry of the browser history on /.
-type Entry = { depth: number; list?: boolean; opener?: string } // depth: entries of this app before it; opener: selector of what was pressed to leave it
+// Paths: / , /p/:tileId , /t/:tripId , /add (choose a province) , /add/:tileId (the form). The list has no path of its own: it is an entry of the browser history on /.
+type Entry = { depth: number; from?: string; list?: boolean; opener?: string } // depth: entries of this app before it; from: the path of the one before; opener: selector of what was pressed to leave it
 
 const entry = (): Entry => history.state ?? { depth: 0 }
 const changed = () => dispatchEvent(new PopStateEvent('popstate'))
@@ -14,6 +14,7 @@ function subscribe(listener: () => void) {
 
 export const tilePath = (id: string) => `/p/${encodeURIComponent(id)}`
 export const tripPath = (id: string) => `/t/${encodeURIComponent(id)}`
+export const addPath = (tileId?: string) => (tileId ? `/add/${encodeURIComponent(tileId)}` : '/add')
 export const href = (path: string) => path + location.search // keeps ?demo
 
 /** The path shown, LIST for the list. */
@@ -24,7 +25,7 @@ export function go(path: string, opener?: string, list?: boolean) {
   if (current() === (list ? LIST : path)) return
   const { depth } = entry()
   history.replaceState({ ...entry(), opener }, '')
-  history.pushState({ depth: depth + 1, list }, '', href(path))
+  history.pushState({ depth: depth + 1, from: current(), list }, '', href(path))
   changed()
 }
 
@@ -33,6 +34,28 @@ export function back() {
   if (entry().depth) return history.back()
   history.replaceState(null, '', href('/'))
   changed()
+}
+
+/** From the form to choosing another province: the step before it, also when the form was opened without that step. */
+export function choosePlace() {
+  if (entry().from === addPath()) return history.back()
+  history.replaceState({ ...entry(), opener: undefined }, '', href(addPath()))
+  changed()
+}
+
+/** To the map as the first entry of the app, so that back never leads into what is finished. arrived runs before the map is shown. */
+export function leaveForMap(arrived?: () => void) {
+  const land = () => {
+    history.replaceState(null, '', href('/'))
+    arrived?.()
+  }
+  const steps = Math.min(entry().depth, history.length - 1) // a browser keeps only so many entries
+  if (!steps) {
+    land()
+    return changed()
+  }
+  addEventListener('popstate', land, { once: true, capture: true }) // before the app hears of it
+  history.go(-steps)
 }
 
 /** Moves the focus into the screen now shown: to what opened the last one when coming back, else to its title. */

@@ -1,0 +1,247 @@
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { check, dayOf, type Draft, type Errors, findTiles, FIRST_DAY, knownPeople, withEnd, withName, withStart } from '../data/draft.ts'
+import { formatDates, isDate, placeName, type Trip } from '../data/trips.ts'
+import type { GroupId, TileState } from '../map/render.ts'
+import { GROUPS, NAMES } from './groups.ts'
+import { Back, Close, Face, Meeple, Stack } from './pieces.tsx'
+
+const MAX = { title: 80, name: 40, stop: 60, note: 1000 }
+const MAX_LAYERS = 5
+
+type Common = { trips: Trip[]; state?: TileState; onClose: () => void }
+
+const Step = ({ n }: { n: number }) => <p className="step">{n} จาก 2</p>
+const Place = ({ state, r, h }: { state?: TileState; r: number; h: number }) => <Stack layers={state?.layers.slice(-1) ?? ['none']} r={r} h={h} />
+
+/** Step 1: which province. A tap on the map chooses too. */
+export function ChoosePlace({ tileId, trips, state, onChoose, onUse, onClose }: Common & { tileId?: string; onChoose: (tileId: string) => void; onUse: () => void }) {
+  const [query, setQuery] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const screen = useKeyboard()
+  const found = findTiles(query)
+  const visits = trips.filter(t => t.tileId === tileId).length
+  const choose = (id: string) => {
+    setQuery('')
+    input.current!.blur() // the keyboard hides the button that comes next
+    onChoose(id)
+  }
+  return (
+    <div className="screen add choose" ref={screen}>
+      <header>
+        <Back />
+        <h1 tabIndex={-1}>ไปจังหวัดไหนมา</h1>
+        <Step n={1} />
+        <Close onClick={onClose} />
+      </header>
+      <form role="search" className="search" onSubmit={e => {
+        e.preventDefault()
+        if (found.length) choose(found[0].id)
+      }}>
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M13 13 18 18M14 8A6 6 0 1 1 2 8 6 6 0 0 1 14 8Z" /></svg>
+        <input ref={input} type="search" aria-label="ค้นหาจังหวัด" placeholder="ค้นหาจังหวัด" autoComplete="off" enterKeyHint="search" maxLength={40} value={query} onChange={e => setQuery(e.target.value)} />
+        {query.trim() && (
+          <div className="found">
+            <p role="status">{found.length ? `พบ ${found.length} จังหวัด` : `ไม่พบจังหวัดที่ชื่อ “${query.trim()}”`}</p>
+            <ul>
+              {found.map(t => <li key={t.id}><button type="button" onClick={() => choose(t.id)}>{t.name}</button></li>)}
+            </ul>
+          </div>
+        )}
+      </form>
+      <div className="free" />
+      <div className="sheet">
+        <div className="what" role="status">
+          <Place state={state} r={22} h={14} />
+          <div>
+            <h2>{tileId ? placeName(tileId) : 'ยังไม่ได้เลือกจังหวัด'}</h2>
+            <p>
+              {!tileId ? 'แตะบนแผนที่ หรือพิมพ์ค้นหา'
+                : !visits ? 'ยังไม่เคยไป ทริปนี้จะเป็นชั้นแรก'
+                  : visits < MAX_LAYERS ? `เคยไปแล้ว ${visits} ทริป ทริปนี้จะเป็นชั้นที่ ${visits + 1}` : `เคยไปแล้ว ${visits} ทริป`}
+            </p>
+          </div>
+        </div>
+        <button type="button" id="use-place" className="primary" disabled={!tileId} onClick={onUse}>ใช้จังหวัดนี้</button>
+      </div>
+    </div>
+  )
+}
+
+type FormProps = Common & {
+  tileId: string
+  draft: Draft
+  group: GroupId
+  onChange: (draft: Draft) => void
+  onPlace: () => void
+  onSave: () => string | null // why it was not saved
+}
+
+/** Step 2: everything else. */
+export function TripForm({ tileId, trips, state, draft, group, onChange, onPlace, onSave, onClose }: FormProps) {
+  const [tried, setTried] = useState(false) // from then on errors come and go while typing
+  const [failure, setFailure] = useState<string | null>(null)
+  const saved = useRef(false)
+  const form = useRef<HTMLFormElement>(null)
+  const screen = useKeyboard()
+  const [today] = useState(() => dayOf(new Date()))
+  const id = useId()
+  const errors: Errors = tried ? check(draft, today) : {}
+  const name = placeName(tileId), nth = trips.filter(t => t.tileId === tileId).length + 1
+  const set = (part: Partial<Draft>) => onChange({ ...draft, ...part })
+  const { start, end } = draft
+
+  function save(e: FormEvent) {
+    e.preventDefault()
+    if (saved.current) return // the second tap of two
+    setTried(true)
+    const [first] = Object.keys(check(draft, dayOf(new Date())))
+    if (first) {
+      setFailure(null)
+      return form.current!.querySelector<HTMLElement>(`[name=${first}]`)!.focus()
+    }
+    const why = onSave()
+    if (why) setFailure(why)
+    else saved.current = true
+  }
+  /** Return on a phone keyboard means "done with this field", never "save a half filled form". */
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault()
+  }
+  const field = (key: keyof Errors) => ({ name: key, id: id + key, 'aria-invalid': !!errors[key], 'aria-describedby': errors[key] && `${id}${key}-error`, required: true })
+  const error = (key: keyof Errors) => errors[key] && <p className="error" id={`${id}${key}-error`}>{errors[key]}</p>
+
+  return (
+    <div className="screen add form" ref={screen}>
+      <header>
+        <Back />
+        <h1 tabIndex={-1}><span>เพิ่มทริป<i>ที่</i></span><b>{name}</b></h1>
+        <Step n={2} />
+        <Close onClick={onClose} />
+      </header>
+      <div className="free" />
+      <form ref={form} className="sheet" noValidate onSubmit={save} onKeyDown={onKeyDown}>
+        <div className="fields">
+          <div className="place">
+            <Place state={{ layers: [group], count: 1, landmark: state?.landmark ?? null }} r={15} h={10} />
+            <p><strong>{name}</strong><small>{nth > MAX_LAYERS ? `ทริปที่ ${nth}` : `ชั้นที่ ${nth}`} ของจังหวัดนี้</small></p>
+            <button type="button" onClick={onPlace}>เปลี่ยน</button>
+          </div>
+
+          <div className="field">
+            <label htmlFor={`${id}title`}>ชื่อทริป</label>
+            <input {...field('title')} type="text" autoComplete="off" enterKeyHint="done" maxLength={MAX.title} value={draft.title} onChange={e => set({ title: e.target.value })} />
+            {error('title')}
+          </div>
+
+          <div className="dates">
+            <div className="field">
+              <label htmlFor={`${id}start`}>วันไป</label>
+              <input {...field('start')} type="date" min={FIRST_DAY} max={today} value={start} onChange={e => onChange(withStart(draft, e.target.value))} />
+              {error('start')}
+            </div>
+            <div className="field">
+              <label htmlFor={`${id}end`}>วันกลับ</label>
+              <input {...field('end')} type="date" min={start || FIRST_DAY} max="9999-12-31" value={end} onChange={e => onChange(withEnd(draft, e.target.value))} />
+              {error('end')}
+            </div>
+            {isDate(start) && isDate(end) && start <= end && <p className="chosen" role="status">{formatDates(start, end)}</p>}
+          </div>
+
+          <fieldset className="field">
+            <legend>กลุ่ม</legend>
+            <div className="group-cards">
+              {GROUPS.map(g => (
+                <label key={g} className={g}>
+                  <input type="radio" name="group" checked={g === group} onChange={() => set({ group: g })} />
+                  <Meeple group={g === group ? 'none' : g} size={24} />
+                  {NAMES[g]}
+                  {g === 'solo' && <svg className="lock" width="13" height="15" viewBox="0 0 16 18" aria-hidden="true"><path d="M4 8V5.5A4 4 0 0 1 12 5.5V8" /><rect x="1.5" y="8" width="13" height="9.5" rx="2.5" /></svg>}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <Names title="ไปกับใคร" one="คน" hint="พิมพ์ชื่อคนที่ไปด้วย" limit={MAX.name} known={knownPeople(trips)} chosen={draft.people} text={draft.person}
+            onChange={(people, person) => set({ people, person })}>{n => <Face name={n} />}</Names>
+          <Names title="จุดแวะ" one="จุดแวะ" hint="พิมพ์ชื่อที่เที่ยวหรือร้าน" limit={MAX.stop} known={[]} chosen={draft.stops} text={draft.stop}
+            onChange={(stops, stop) => set({ stops, stop })} />
+
+          <div className="field">
+            <label htmlFor={`${id}note`}>บันทึก</label>
+            <textarea id={`${id}note`} rows={2} maxLength={MAX.note} value={draft.note} onChange={e => set({ note: e.target.value })} />
+          </div>
+        </div>
+        <div className="save">
+          {failure && <p className="error" role="alert">{failure}</p>}
+          <button className="primary">วางหมุด</button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+type NamesProps = {
+  title: string
+  one: string // what the box adds
+  hint: string
+  limit: number
+  known: string[]
+  chosen: string[]
+  text: string // typed, not added yet
+  onChange: (chosen: string[], text: string) => void
+  children?: (name: string) => ReactNode
+}
+
+/** Names to switch on and off, and a box for new ones. */
+function Names({ title, one, hint, limit, known, chosen, text, onChange, children }: NamesProps) {
+  const add = () => onChange(withName(chosen, text), '')
+  return (
+    <fieldset className="field names">
+      <legend>{title}</legend>
+      {[...new Set([...known, ...chosen])].map(n => (
+        <label key={n}>
+          <input type="checkbox" checked={chosen.includes(n)} onChange={e => onChange(e.target.checked ? [...chosen, n] : chosen.filter(c => c !== n), text)} />
+          {children?.(n)}
+          <span>{n}</span>
+        </label>
+      ))}
+      <div className="new">
+        <input type="text" aria-label={hint} placeholder={hint} autoComplete="off" enterKeyHint="done" maxLength={limit} value={text}
+          onChange={e => onChange(chosen, e.target.value)} onKeyDown={e => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) add()
+          }} />
+        <button type="button" aria-label={`เพิ่ม${one}`} onClick={add}><svg width="16" height="16" aria-hidden="true"><path d="M1 8H15M8 1V15" /></svg></button>
+      </div>
+    </fieldset>
+  )
+}
+
+/**
+ * Fits a screen into what an on-screen keyboard leaves free: it covers the page without telling the layout.
+ * The screen gets --top and --height of that area, and the class typing while a keyboard is up.
+ */
+function useKeyboard() {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const view = window.visualViewport, screen = ref.current!
+    if (!view) return
+    let height = 0
+    const fit = () => {
+      if (Math.abs(view.scale - 1) > 0.01) return // the page is zoomed: that is not a keyboard
+      const typing = innerHeight - view.height > 120 // less is a browser bar
+      screen.style.setProperty('--seen-top', `${view.offsetTop}px`)
+      screen.style.setProperty('--seen-height', `${view.height}px`)
+      screen.classList.toggle('typing', typing)
+      if (typing && height !== view.height && screen.contains(document.activeElement)) document.activeElement!.scrollIntoView({ block: 'nearest' })
+      height = view.height
+    }
+    fit()
+    view.addEventListener('resize', fit)
+    view.addEventListener('scroll', fit)
+    return () => {
+      view.removeEventListener('resize', fit)
+      view.removeEventListener('scroll', fit)
+    }
+  }, [])
+  return ref
+}

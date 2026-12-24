@@ -1,17 +1,59 @@
+import { type MouseEvent, useLayoutEffect, useRef } from 'react'
 import { formatDates, placeName, type Trip } from '../data/trips.ts'
 import { TILES } from '../data/provinces.ts'
-import { TOY } from '../map/render.ts'
+import type { MapHandle } from '../map/MapView.tsx'
+import { OPEN_MS } from '../map/motion.ts'
+import { HALF, tileHeight, TOY } from '../map/render.ts'
 import { tripPath } from '../nav.ts'
 import { Add, Back, Chevron, Faces, type Filter, Link, Meeple, SmallSheet, Stack } from './pieces.tsx'
 
 const R = 78, LAYER = 26 // of the layers taken apart, from province() in design/source/c_b2.py
 
-type Props = Pick<Filter, 'trips' | 'onShowAll'> & { tileId: string; shown: Trip[]; onAdd: (tileId: string) => void }
+type Props = Pick<Filter, 'trips' | 'onShowAll'> & { tileId: string; shown: Trip[]; onAdd: (e: MouseEvent, tileId: string) => void; locate: MapHandle['locate'] }
 
-export function ProvinceSheet({ tileId, trips, shown, onShowAll, onAdd }: Props) {
+/**
+ * Lets the layers fly from their stack on the map, r wide at x, y, to their places in the list.
+ * What flies are copies in the box sky: the list itself would cut them off, and has to scroll from the first frame.
+ */
+function separate(list: HTMLElement, sky: HTMLElement, { x, y, r }: { x: number; y: number; r: number }): () => void {
+  const options = { duration: OPEN_MS, easing: 'cubic-bezier(.215, .61, .355, 1)' } // close to the way of the camera
+  const rows = [...list.children], layers = Math.min(5, rows.length), box = sky.getBoundingClientRect()
+  const top = { x: R + 1, y: HALF * R + 1 }, transformOrigin = `${top.x}px ${top.y}px` // centre of the top face inside the picture
+  const moves = rows.flatMap((row, i) => {
+    const stack = row.querySelector('.stack')!, end = stack.getBoundingClientRect(), copy = stack.cloneNode(true) as SVGElement
+    copy.style.left = `${end.left - box.left}px`
+    copy.style.top = `${end.top - box.top}px`
+    sky.prepend(copy) // the newest lies on top
+    const rise = (tileHeight(layers, r) / layers) * Math.max(1, layers - i)
+    const start = `translate(${x - end.left - top.x}px, ${y - rise - end.top - top.y}px) scale(${r / R})`
+    return [
+      copy.animate([{ transform: start, transformOrigin }, { transform: 'none', transformOrigin }], options),
+      stack.animate([{ opacity: 0 }, { opacity: 0 }], options),
+      row.animate([{ backgroundSize: '2px 0%' }, { backgroundSize: '2px 100%' }], options),
+      ...[...row.querySelectorAll('a, .meeple')].map(e => e.animate([{ opacity: 0 }, { opacity: 0, offset: 0.3 }, { opacity: 1 }], options)),
+      ...['::before', '::after'].map(pseudoElement => row.animate([{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }], { ...options, pseudoElement })),
+    ]
+  })
+  const land = () => {
+    list.removeEventListener('scroll', land)
+    moves.forEach(m => m.cancel())
+    sky.replaceChildren()
+  }
+  list.addEventListener('scroll', land) // the copies would not follow
+  moves[0].onfinish = land
+  return land
+}
+
+export function ProvinceSheet({ tileId, trips, shown, onShowAll, onAdd, locate }: Props) {
+  const list = useRef<HTMLOListElement>(null), sky = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const from = locate(tileId) // before the camera sets off
+    if (!list.current || !from || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    return separate(list.current, sky.current!, from)
+  }, [locate, tileId])
   const here = shown.filter(t => t.tileId === tileId)
   const name = placeName(tileId)
-  const add = <Add onAdd={() => onAdd(tileId)}>เพิ่มทริปที่{name}</Add>
+  const add = <Add onAdd={e => onAdd(e, tileId)}>เพิ่มทริปที่{name}</Add>
   const hidden = trips.filter(t => t.tileId === tileId).length - here.length
   if (!here.length) {
     return (
@@ -33,7 +75,7 @@ export function ProvinceSheet({ tileId, trips, shown, onShowAll, onAdd }: Props)
       </header>
       <div className="layers">
         <div className="free" />
-        <ol>
+        <ol ref={list}>
           {here.map((t, i) => (
             <li key={t.id}>
               <Stack layers={[t.group]} r={R} h={LAYER}>
@@ -49,6 +91,7 @@ export function ProvinceSheet({ tileId, trips, shown, onShowAll, onAdd }: Props)
             </li>
           ))}
         </ol>
+        <div className="sky" ref={sky} aria-hidden="true" />
       </div>
       <div className="bar">{add}</div>
     </div>
