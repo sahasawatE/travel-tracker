@@ -1,0 +1,137 @@
+import { expect, test } from 'vitest'
+import type { GroupId } from '../map/render.ts'
+import { SAMPLE } from './sample.ts'
+import { buildScene, formatDates, loadTrips, saveTrips, type Trip, visitedCount } from './trips.ts'
+
+const ALL = new Set<GroupId>(['friends', 'family', 'solo'])
+
+const trip = (id: string, over: Partial<Trip> = {}): Trip =>
+  ({ id, title: id, tileId: 'TH-50', group: 'friends', start: '2025-01-01', end: '2025-01-02', people: [], stops: [], note: '', ...over })
+
+function storage(entries: Record<string, string> = {}, fail: { get?: boolean; set?: boolean } = {}) {
+  const map = new Map(Object.entries(entries))
+  return {
+    map,
+    getItem(k: string) {
+      if (fail.get) throw new DOMException('blocked', 'SecurityError')
+      return map.get(k) ?? null
+    },
+    setItem(k: string, v: string) {
+      if (fail.set) throw new DOMException('full', 'QuotaExceededError')
+      map.set(k, v)
+    },
+  } as unknown as Storage & { map: Map<string, string> }
+}
+
+test('dates read as Thai with the Buddhist year', () => {
+  expect(formatDates('2025-12-12', '2025-12-15')).toBe('12-15 ธ.ค. 2568')
+  expect(formatDates('2025-12-12', '2025-12-12')).toBe('12 ธ.ค. 2568')
+  expect(formatDates('2025-04-29', '2025-05-02')).toBe('29 เม.ย. - 2 พ.ค. 2568')
+  expect(formatDates('2025-12-30', '2026-01-02')).toBe('30 ธ.ค. 2568 - 2 ม.ค. 2569')
+  expect(formatDates('2024-12-05', '2025-12-07')).toBe('5 ธ.ค. 2567 - 7 ธ.ค. 2568')
+})
+
+test('a tile keeps the newest five layers, oldest at the bottom, and counts every trip', () => {
+  const groups: GroupId[] = ['solo', 'solo', 'family', 'friends', 'family', 'solo', 'friends']
+  const trips = groups.map((group, i) => trip(`t${i}`, { group, start: `202${i}-01-01`, end: `202${i}-01-02` }))
+  const scene = buildScene([...trips].reverse(), ALL)
+  expect(scene['TH-50']).toMatchObject({ layers: groups.slice(2), count: 7, landmark: 'chiangmai' })
+})
+
+test('trips of one start date stack by end date, then id', () => {
+  const trips = [
+    trip('b', { group: 'solo' }),
+    trip('c', { group: 'family', end: '2025-01-01' }),
+    trip('a', { group: 'friends' }),
+  ]
+  expect(buildScene(trips, ALL)['TH-50'].layers).toEqual(['family', 'friends', 'solo'])
+})
+
+test('a hidden group leaves no layer, and a tile with nothing visible has no state', () => {
+  const trips = [
+    trip('old', { group: 'family', start: '2024-01-01', end: '2024-01-02' }),
+    trip('new'),
+    trip('only', { tileId: 'TH-83' }),
+  ]
+  const scene = buildScene(trips, new Set<GroupId>(['family', 'solo']))
+  expect(scene).toEqual({ 'TH-50': { layers: ['family'], count: 1, landmark: 'chiangmai', label: 'เชียงใหม่' } })
+})
+
+test('only the eight most recently visited tiles are labelled, with short names', () => {
+  const ids = ['TH-10', 'TH-14', 'TH-30', 'TH-40', 'TH-55', 'TH-42', 'TH-57', 'TH-34', 'TH-50']
+  const trips = ids.map((tileId, i) => trip(`t${i}`, { tileId, start: `2025-0${9 - i}-01`, end: `2025-0${9 - i}-02` }))
+  const scene = buildScene(trips, ALL)
+  expect(ids.map(id => scene[id].label))
+    .toEqual(['กรุงเทพฯ', 'อยุธยา', 'นครราชสีมา', 'ขอนแก่น', 'น่าน', 'เลย', 'เชียงราย', 'อุบลราชธานี', undefined])
+})
+
+test('Ko Chang and Trat are one province', () => {
+  const trips = [trip('a', { tileId: 'TH-23' }), trip('b', { tileId: 'TH-23-chang', group: 'solo' })]
+  expect(visitedCount(trips, ALL)).toBe(1)
+  expect(visitedCount(trips, new Set<GroupId>())).toBe(0)
+})
+
+test('saved trips load again, and a missing key is not damage', () => {
+  const s = storage()
+  expect(loadTrips(s)).toEqual({ trips: [], damaged: false })
+  expect(saveTrips(s, [trip('a')])).toBe(true)
+  expect(loadTrips(s)).toEqual({ trips: [trip('a')], damaged: false })
+  expect(s.map.has('trips.damaged')).toBe(false)
+})
+
+test('unreadable data gives no trips and is copied aside', () => {
+  for (const raw of ['{oops', '{"a":1}', 'null']) {
+    const s = storage({ trips: raw })
+    expect(loadTrips(s)).toEqual({ trips: [], damaged: true })
+    expect(s.map.get('trips.damaged')).toBe(raw)
+  }
+})
+
+test('a bad entry is dropped, the good ones stay, and the original is copied aside', () => {
+  const bad: unknown[] = [
+    null,
+    'trip',
+    { ...trip('x'), title: 1 },
+    { ...trip('x'), note: undefined },
+    { ...trip('x'), people: 'มิน' },
+    { ...trip('x'), stops: [1] },
+    { ...trip('x'), tileId: 'TH-99' },
+    { ...trip('x'), group: 'work' },
+    { ...trip('x'), start: '2025-02-30', end: '2025-03-01' },
+    { ...trip('x'), end: '2025-13-01' },
+    { ...trip('x'), start: '1 Jan 2025' },
+    { ...trip('x'), end: '2024-12-31' },
+  ]
+  for (const entry of bad) {
+    const raw = JSON.stringify([trip('good'), entry])
+    const s = storage({ trips: raw })
+    expect(loadTrips(s), JSON.stringify(entry)).toEqual({ trips: [trip('good')], damaged: true })
+    expect(s.map.get('trips.damaged')).toBe(raw)
+  }
+})
+
+test('an earlier damaged copy is never overwritten', () => {
+  const s = storage({ trips: '{new', 'trips.damaged': '{first' })
+  expect(loadTrips(s).damaged).toBe(true)
+  expect(s.map.get('trips.damaged')).toBe('{first')
+})
+
+test('blocked or full storage does not crash', () => {
+  expect(loadTrips(storage({}, { get: true }))).toEqual({ trips: [], damaged: false })
+  expect(loadTrips(storage({ trips: '{oops' }, { set: true }))).toEqual({ trips: [], damaged: true })
+  expect(saveTrips(storage({}, { set: true }), [trip('a')])).toBe(false)
+})
+
+test('the sample is the 18 trips of the design, and it passes the loader', () => {
+  const s = storage({ trips: JSON.stringify(SAMPLE) })
+  expect(loadTrips(s)).toEqual({ trips: SAMPLE, damaged: false })
+  expect(new Set(SAMPLE.map(t => t.id)).size).toBe(18)
+  expect(SAMPLE).toHaveLength(18)
+  expect(['friends', 'family', 'solo'].map(g => SAMPLE.filter(t => t.group === g).length)).toEqual([8, 6, 4])
+  expect(visitedCount(SAMPLE, ALL)).toBe(14)
+  expect(SAMPLE.every(t => t.end < '2026-12-24')).toBe(true)
+  const scene = buildScene(SAMPLE, ALL)
+  expect(scene['TH-50'].count).toBe(3)
+  expect(Object.values(scene).flatMap(t => t.label ?? []).sort()).toEqual(
+    ['กรุงเทพฯ', 'กระบี่', 'เกาะช้าง', 'เชียงใหม่', 'น่าน', 'นครราชสีมา', 'ภูเก็ต', 'อยุธยา'].sort())
+})
