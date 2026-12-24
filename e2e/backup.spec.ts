@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { expect, type Page, test } from '@playwright/test'
 import { map } from './helpers.ts'
 
@@ -33,6 +33,8 @@ async function pick(page: Page, content: string | Buffer, name = 'trips.json') {
   await button(page, 'นำเข้าจากไฟล์').click()
   await (await chooser).setFiles({ name, mimeType: 'application/json', buffer: Buffer.from(content) })
 }
+const confirm = (page: Page) => button(page, 'ได้ไฟล์แล้ว')
+const marker = (page: Page) => page.evaluate(`localStorage.getItem('trips.downloaded')`)
 async function download(page: Page) {
   const saved = page.waitForEvent('download')
   await button(page, 'ดาวน์โหลดทริป').click()
@@ -58,7 +60,14 @@ test('trips go into a file and come back on a new device, also after a reload', 
   const { name, text } = await download(page)
   expect(name).toMatch(/^trip-tracker-\d{4}-\d\d-\d\d\.json$/)
   expect(JSON.parse(text)).toMatchObject({ app: 'trip-tracker', version: 1, trips, unreadable: [] })
-  await expect(section(page).getByRole('status')).toContainText(`สำรองแล้ว 2 ทริป`)
+  await expect(section(page).getByRole('status')).toHaveText('เริ่มดาวน์โหลด 2 ทริปแล้ว ตรวจว่ามีไฟล์ในเครื่อง')
+  expect(await marker(page)).toBeNull() // a link does not tell whether the file was saved
+  expect((await confirm(page).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await confirm(page).click()
+  await expect(section(page).getByRole('status')).toHaveText('สำรองแล้ว 2 ทริป')
+  await expect(confirm(page)).toHaveCount(0)
+  await expect(section(page).getByRole('heading')).toBeFocused()
+  expect(await marker(page)).toBe('t2')
 
   const other = await (await browser.newContext()).newPage()
   await open(other)
@@ -102,7 +111,6 @@ for (const [what, content, message] of [
   ['no JSON', 'สวัสดี', 'อ่านไฟล์นี้ไม่ได้ ไฟล์อาจเสียหาย'],
   ['another app', '{"trips":[]}', 'ไฟล์นี้ไม่ใช่ไฟล์สำรองของ Trip Tracker'],
   ['a higher version', file([trip(2)], { version: 2 }), 'ไฟล์นี้มาจาก Trip Tracker รุ่นใหม่กว่า'],
-  ['over 10 MB', file([trip(2)]).padEnd(10 * 1024 * 1024 + 1), 'ไฟล์ใหญ่เกิน 10 MB'],
 ]) {
   test(`a file is refused without a change: ${what}`, async ({ page }) => {
     await openWith(page, [trip(1)])
@@ -116,6 +124,19 @@ for (const [what, content, message] of [
     await expect(section(page).getByRole('alert')).toHaveCount(0)
   })
 }
+
+test('a file is read up to 64 MB', async ({ page }, info) => {
+  await openWith(page, [trip(1)])
+  await openList(page)
+  const path = info.outputPath('trips.json')
+  for (const [size, answer] of [[64 * 1024 * 1024 + 1, 'ไฟล์ใหญ่เกิน 64 MB'], [20 * 1024 * 1024, 'เพิ่ม 1 ทริป']] as const) {
+    await writeFile(path, file([trip(2)]).padEnd(size))
+    const chooser = page.waitForEvent('filechooser')
+    await button(page, 'นำเข้าจากไฟล์').click()
+    await (await chooser).setFiles(path)
+    await expect(section(page)).toContainText(answer)
+  }
+})
 
 test('a full storage refuses the whole import', async ({ page }) => {
   await openWith(page, [trip(1)])
@@ -148,6 +169,8 @@ test('the demo can be downloaded, import is off and says why', async ({ page }) 
   await expect(button(page, 'นำเข้าจากไฟล์')).toBeDisabled()
   await expect(section(page)).toContainText('นำเข้าไม่ได้ขณะดูทริปตัวอย่าง')
   expect(JSON.parse((await download(page)).text).trips).toHaveLength(18)
+  await expect(section(page).getByRole('status')).toContainText('เริ่มดาวน์โหลด 18 ทริปแล้ว')
+  await expect(confirm(page)).toHaveCount(0) // nothing to remember
   expect(await page.evaluate('localStorage.length')).toBe(0)
 })
 
@@ -157,7 +180,9 @@ test('on a touch device the file goes to the share sheet, once', async ({ page, 
   await openWith(page, [trip(1)])
   await openList(page)
   await button(page, 'ดาวน์โหลดทริป').click()
-  await expect(section(page).getByRole('status')).toContainText('สำรองแล้ว 1 ทริป')
+  await expect(section(page).getByRole('status')).toHaveText('สำรองแล้ว 1 ทริป')
+  await expect(confirm(page)).toHaveCount(0)
+  expect(await marker(page)).toBe('t1')
   expect(await shared(page)).toEqual([expect.stringMatching(/^trip-tracker-.*\.json$/)])
 })
 
@@ -176,6 +201,8 @@ test('a share sheet that fails is replaced by a download', async ({ page, hasTou
   await openWith(page, [trip(1)])
   await openList(page)
   expect(JSON.parse((await download(page)).text).trips).toHaveLength(1)
+  await expect(confirm(page)).toBeVisible()
+  expect(await marker(page)).toBeNull()
 })
 
 test('storage that lasts is asked for once a trip is saved, whatever the answer', async ({ page }) => {
@@ -220,7 +247,14 @@ test.describe('in Safari', () => {
       await page.evaluate('navigator.share = async () => {}')
       await notice.getByRole('button', { name: 'สำรองข้อมูล' }).click()
       await button(page, 'ดาวน์โหลดทริป').click()
-    } else await download(page)
+    } else {
+      await download(page)
+      await page.goBack() // not confirmed: it may have been refused
+      await expect(notice).toBeVisible()
+      await notice.getByRole('button', { name: 'สำรองข้อมูล' }).click()
+      await download(page)
+      await confirm(page).click()
+    }
     await expect(section(page).getByRole('status')).toContainText('สำรองแล้ว 1 ทริป')
     await page.goBack()
     await expect(heading(page)).toHaveText('Trip Tracker')
@@ -230,6 +264,33 @@ test.describe('in Safari', () => {
     await expect(notice).toHaveCount(0)
     await openWith(page, [trip(1), trip(2)]) // one more since then
     await expect(notice).toContainText(REMINDER)
+  })
+
+  /** As another tab does. */
+  const elsewhere = (page: Page, trips: unknown[]) => page.evaluate(`localStorage.trips = ${JSON.stringify(JSON.stringify(trips))}`)
+
+  test('trips added in another tab before the download are in the file, and no reminder is left', async ({ page }) => {
+    await openWith(page, [trip(1)])
+    await openList(page)
+    await elsewhere(page, [trip(1), trip(2)])
+    expect(JSON.parse((await download(page)).text).trips).toHaveLength(2)
+    await confirm(page).click()
+    await expect(page.getByRole('listitem')).toHaveCount(2)
+    await page.goBack()
+    await expect(heading(page)).toHaveText('Trip Tracker')
+    await expect(page.locator('.notice')).toHaveCount(0)
+  })
+
+  test('a trip added in another tab after the download is not in the file: the reminder stays', async ({ page }) => {
+    await openWith(page, [trip(1)])
+    await openList(page)
+    await download(page)
+    await elsewhere(page, [trip(1), trip(2)])
+    await confirm(page).click()
+    await expect(section(page).getByRole('status')).toHaveText('สำรองแล้ว 1 ทริป')
+    expect(await marker(page)).toBe('t1')
+    await page.goBack()
+    await expect(page.locator('.notice')).toContainText(REMINDER)
   })
 
   test('the reminder can be closed until the next visit', async ({ page }) => {

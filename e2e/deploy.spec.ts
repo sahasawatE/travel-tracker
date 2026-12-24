@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { expect, type Page, test } from '@playwright/test'
 import { map } from './helpers.ts'
 
@@ -106,7 +106,13 @@ test('the headers of a page, a hashed file and a drawing', async ({ request }) =
     expect(h['content-security-policy'], path).toContain("frame-ancestors 'none'")
     expect(h, path).toMatchObject({ 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' })
     expect(h['permissions-policy'], path).toContain('geolocation=()')
-    expect(h['cache-control'], path).toBe(path === asset ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate')
+  }
+})
+
+test('no rule sets how long a file is kept: a missing one could be remembered as missing', async ({ request }) => {
+  expect(readFileSync('vercel.json', 'utf8')).not.toMatch(/cache-control|immutable/i)
+  for (const path of ['/', `/assets/${readdirSync('dist/assets')[0]}`, '/assets/index-old.js']) {
+    expect((await request.get(path)).headers()['cache-control'], path).toBe('public, max-age=0, must-revalidate') // Vercel's own default
   }
 })
 

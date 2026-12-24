@@ -1261,6 +1261,11 @@ legend {
   margin: 10px 0 8px;
 }
 
+.backup .got-it {
+  width: 100%;
+  margin: 8px 0 10px;
+}
+
 .backup .second:disabled {
   box-shadow: 0 5px var(--line);
   background: #f1f3fc;

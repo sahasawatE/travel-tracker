@@ -26,6 +26,7 @@ function fileAt(path: string): string | undefined {
 
 createServer((req, res) => {
   const { pathname } = new URL(req.url!, 'http://localhost')
+  res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate') // Vercel's default
   for (const h of headers) if (h.source.test(pathname)) for (const { key, value } of h.headers) res.setHeader(key, value)
   const rewrite = rewrites.find(r => r.source.test(pathname)), file = fileAt(pathname) ?? (rewrite && fileAt(rewrite.destination))
   if (!file) return void res.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found')

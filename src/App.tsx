@@ -199,6 +199,8 @@ export default function App() {
       if (DEMO) return
       inStorage(s => noteDownload(s, saved), undefined)
       setDownloaded(saved.at(-1)?.id)
+      const now = load() // the file may hold trips added in another tab
+      if (!now.blocked) setStored({ ...now, damaged: damaged || now.damaged })
     },
     onImport(text) {
       const next = inStorage(s => importTrips(s, text), 'unreadable')

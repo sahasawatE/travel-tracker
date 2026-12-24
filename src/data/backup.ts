@@ -2,6 +2,8 @@ import { dayOf } from './draft.ts'
 import { backUp, DAMAGED_KEY, isTrip, KEY, type loadTrips, parseTrips, saveTrips, type Trip, withOwnIds } from './trips.ts'
 
 const APP = 'trip-tracker', VERSION = 1
+/** Above the largest file the app can write: a browser stores up to 5 Mi characters per site, and one of them takes at most 12 bytes here (see the test). */
+export const MAX_BYTES = 64 * 1024 * 1024
 const DOWNLOADED_KEY = 'trips.downloaded'
 
 export type Contents = { trips: Trip[]; unreadable: string[] }
@@ -41,7 +43,7 @@ export function importTrips(s: Storage, text: string): Imported | 'broken' | 'fo
   const { app, version, trips, unreadable } = file
   if (app !== APP || typeof version !== 'number') return 'foreign'
   if (version > VERSION) return 'newer'
-  if (!Array.isArray(trips)) return 'broken'
+  if (!Array.isArray(trips) || !Array.isArray(unreadable)) return 'broken'
 
   let raw: string, copies: string[]
   try {
@@ -50,17 +52,23 @@ export function importTrips(s: Storage, text: string): Imported | 'broken' | 'fo
   } catch {
     return 'unreadable'
   }
-  const { trips: here, clean } = parseTrips(raw), known = new Set(here.map(contentOf))
+  const { trips: here, clean } = parseTrips(raw)
   const good = trips.filter(isTrip), bad = trips.filter(t => !isTrip(t))
-  const fresh = good.filter(t => !known.has(contentOf(t))) // not compared with each other: twins were two trips there too
-  const others = Array.isArray(unreadable) ? unreadable.map(u => (typeof u === 'string' ? u : JSON.stringify(u))) : []
+  let fresh: Trip[], others: string[]
+  try {
+    const known = new Set(here.map(contentOf))
+    fresh = good.filter(t => !known.has(contentOf(t))) // not compared with each other: twins were two trips there too
+    others = [...unreadable, ...(bad.length ? [bad] : [])].map(u => (typeof u === 'string' ? u : JSON.stringify(u)))
+  } catch {
+    return 'broken' // nested deeper than can be written again
+  }
   const next = withOwnIds([...here, ...fresh])
-  const kept = [...others, ...(bad.length ? [JSON.stringify(bad)] : [])].every(value => backUp(s, value))
+  const kept = others.every(value => backUp(s, value))
   if (!kept || (fresh.length && !saveTrips(s, next))) {
     for (const key of damagedKeys(s)) if (!copies.includes(key)) s.removeItem(key) // made just now, from the file or from what is still stored
     return 'full'
   }
-  return { trips: next, damaged: !clean, added: fresh.length, skipped: good.length - fresh.length, unread: bad.length + others.length }
+  return { trips: next, damaged: !clean, added: fresh.length, skipped: good.length - fresh.length, unread: bad.length + unreadable.length }
 }
 
 /** Remembers the newest trip of the last backup file. Trips are only ever added at the end, so another last one means some are not in it. */

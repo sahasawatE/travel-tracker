@@ -1,19 +1,19 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { backupFile, type Contents, type Imported } from '../data/backup.ts'
+import { flushSync } from 'react-dom'
+import { backupFile, type Contents, type Imported, MAX_BYTES } from '../data/backup.ts'
 import type { Trip } from '../data/trips.ts'
 
-const MAX_BYTES = 10 * 1024 * 1024
 const UNCHANGED = 'ทริปในเครื่องนี้ไม่เปลี่ยนแปลง'
 
-/** false: the user closed the share sheet. */
-async function saveFile(file: File): Promise<boolean> {
+/** started: a link does not tell whether the browser saved the file. */
+async function saveFile(file: File): Promise<'saved' | 'cancelled' | 'started'> {
   // The sheet leads to Files on an iPhone. Over plain http there is none, and Chrome's takes no JSON.
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] })
-      return true
+      return 'saved'
     } catch (e) {
-      if ((e as DOMException).name === 'AbortError') return false
+      if ((e as DOMException).name === 'AbortError') return 'cancelled'
     }
   }
   const link = document.createElement('a'), url = URL.createObjectURL(file)
@@ -21,7 +21,7 @@ async function saveFile(file: File): Promise<boolean> {
   link.download = file.name
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 60_000) // at once would be too early for Safari
-  return true
+  return 'started'
 }
 
 export type BackupProps = {
@@ -32,7 +32,7 @@ export type BackupProps = {
 }
 
 export function Backup({ demo, read, onSaved, onImport }: BackupProps) {
-  const [said, setSaid] = useState<{ text: string; failed?: boolean }>()
+  const [said, setSaid] = useState<{ text: string; failed?: boolean; started?: Trip[] }>() // started: the trips in a file that may have arrived
   const section = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     if (said) section.current!.scrollIntoView({ block: 'nearest' }) // below a list that may just have grown
@@ -49,16 +49,24 @@ export function Backup({ demo, read, onSaved, onImport }: BackupProps) {
     busy.current = true
     const saved = await saveFile(file)
     busy.current = false
-    if (!saved) return setSaid({ text: 'ยังไม่ได้บันทึกไฟล์' })
-    onSaved(contents.trips)
-    setSaid({ text: `สำรองแล้ว ${contents.trips.length} ทริป` })
+    if (saved === 'cancelled') setSaid({ text: 'ยังไม่ได้บันทึกไฟล์' })
+    else if (saved === 'saved') done(contents.trips)
+    else setSaid({ text: `เริ่มดาวน์โหลด ${contents.trips.length} ทริปแล้ว ตรวจว่ามีไฟล์ในเครื่อง`, started: contents.trips })
+  }
+  function done(trips: Trip[]) {
+    onSaved(trips)
+    setSaid({ text: `สำรองแล้ว ${trips.length} ทริป` })
+  }
+  function confirm(trips: Trip[]) {
+    flushSync(() => done(trips))
+    section.current!.querySelector('h2')!.focus() // the button that had it is gone
   }
 
   async function pick() {
     const file = input.current!.files?.[0]
     if (!file) return
     let result: Imported | string
-    if (file.size > MAX_BYTES) result = 'ไฟล์ใหญ่เกิน 10 MB'
+    if (file.size > MAX_BYTES) result = `ไฟล์ใหญ่เกิน ${MAX_BYTES / 1024 ** 2} MB`
     else {
       try {
         result = onImport(await file.text())
@@ -83,6 +91,7 @@ export function Backup({ demo, read, onSaved, onImport }: BackupProps) {
       </div>
       {demo && <p className="muted">นำเข้าไม่ได้ขณะดูทริปตัวอย่าง</p>}
       <p role="status">{!said?.failed && said?.text}</p>
+      {said?.started && !demo && <button type="button" className="second got-it" onClick={() => confirm(said.started!)}>ได้ไฟล์แล้ว</button>}
       {said?.failed && <p className="error" role="alert">{said.text}</p>}
     </section>
   )

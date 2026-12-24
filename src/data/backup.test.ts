@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { backupFile, importTrips, lastDownloaded, noteDownload, readAll } from './backup.ts'
+import { backupFile, importTrips, lastDownloaded, MAX_BYTES, noteDownload, readAll } from './backup.ts'
 import { loadTrips, type Trip } from './trips.ts'
 
 const trip = (id: string, over: object = {}): Trip =>
@@ -52,6 +52,19 @@ test('what cannot be read goes into the file as it is: every copy, and the curre
 test('an empty storage gives an empty file, a blocked one none', () => {
   expect(readAll(storage())).toEqual({ trips: [], unreadable: [] })
   expect(readAll(storage({}, { blocked: true }))).toBeNull()
+})
+
+test('the largest file a full storage can give is one the app reads back', async () => {
+  // Browsers keep 5 Mi characters. Half a surrogate pair is the longest to write, 6 bytes, and a damaged list goes into the file twice: its good trips, and as it is.
+  const room = 5 * 1024 * 1024, rest = JSON.stringify([trip('a', { note: '' }), 0]), note = '\ud800'.repeat(room - rest.length - 'trips'.length)
+  const full = storage({}, { room })
+  full.setItem('trips', rest.replace('"note":""', () => `"note":"${note}"`))
+  const made = backupFile(readAll(full)!)
+  expect(made.size).toBeGreaterThan(11.9 * room)
+  expect(made.size).toBeLessThan(MAX_BYTES)
+  const back = storage()
+  expect(importTrips(back, await made.text())).toMatchObject({ added: 1, unread: 1 })
+  expect(stored(back)[0].note === note).toBe(true)
 })
 
 // ---------- import
@@ -131,6 +144,8 @@ test.each([
   ['a higher version', file([trip('b')], { version: 2 }), 'newer'],
   ['a higher version of another shape', file([], { version: 2, trips: { b: trip('b') } }), 'newer'],
   ['no list of trips', file([], { trips: undefined }), 'broken'],
+  ['unreadable entries that are no list', file([trip('b')], { unreadable: '{one' }), 'broken'],
+  ['a trip nested too deep to compare', file([trip('b', { x: 0 })]).replace('"x":0', `"x":${'['.repeat(50_000)}${']'.repeat(50_000)}`), 'broken'],
 ])('refused without a change: %s', (_, text, why) => {
   const s = device(trip('a')), before = all(s)
   expect(importTrips(s, text)).toBe(why)
