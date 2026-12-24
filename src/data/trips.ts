@@ -64,7 +64,36 @@ function isTrip(v: unknown): v is Trip {
     && isDate(t.start) && isDate(t.end) && (t.end as string) >= (t.start as string)
 }
 
-/** damaged: something stored could not be used. The original is then kept under 'trips.damaged'. */
+/** clean: nothing in raw would be lost by saving the trips read from it. */
+function parseTrips(raw: string): { trips: Trip[]; clean: boolean } {
+  let data: unknown
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    // data stays undefined: nothing to keep
+  }
+  const trips = Array.isArray(data) ? data.filter(isTrip) : []
+  return { trips, clean: Array.isArray(data) && trips.length === data.length }
+}
+
+/** Makes sure a copy of raw is stored, never replacing another one. false: there is none. */
+function backUp(s: Storage, raw: string): boolean {
+  try {
+    for (let n = 1; ; n++) {
+      const key = n === 1 ? DAMAGED_KEY : `${DAMAGED_KEY}.${n}`
+      const copy = s.getItem(key)
+      if (copy === raw) return true
+      if (copy === null) {
+        s.setItem(key, raw)
+        return true
+      }
+    }
+  } catch {
+    return false
+  }
+}
+
+/** damaged: something stored could not be used. A copy of the original is then kept under 'trips.damaged'. */
 export function loadTrips(s: Storage): { trips: Trip[]; damaged: boolean } {
   let raw: string | null
   try {
@@ -73,26 +102,17 @@ export function loadTrips(s: Storage): { trips: Trip[]; damaged: boolean } {
     return { trips: [], damaged: false } // storage is blocked
   }
   if (raw === null) return { trips: [], damaged: false }
-  let data: unknown
-  try {
-    data = JSON.parse(raw)
-  } catch {
-    // data stays undefined: nothing to keep
-  }
-  const trips = Array.isArray(data) ? data.filter(isTrip) : []
-  if (Array.isArray(data) && trips.length === data.length) return { trips, damaged: false }
-  try {
-    // the first copy wins: a later one must not replace what was lost first
-    if (s.getItem(DAMAGED_KEY) === null) s.setItem(DAMAGED_KEY, raw)
-  } catch {
-    // no room for the copy; the good trips still load
-  }
-  return { trips, damaged: true }
+  const { trips, clean } = parseTrips(raw)
+  if (!clean) backUp(s, raw) // without room for it the good trips still load; saveTrips tries again
+  return { trips, damaged: !clean }
 }
 
-/** false: not saved. */
+/** false: not saved, and nothing was written over. */
 export function saveTrips(s: Storage, trips: Trip[]): boolean {
   try {
+    // checked here and not only at load: the value may have changed since, or the copy failed then
+    const raw = s.getItem(KEY)
+    if (raw !== null && !parseTrips(raw).clean && !backUp(s, raw)) return false
     s.setItem(KEY, JSON.stringify(trips))
     return true
   } catch {

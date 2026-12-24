@@ -8,7 +8,7 @@ const ALL = new Set<GroupId>(['friends', 'family', 'solo'])
 const trip = (id: string, over: Partial<Trip> = {}): Trip =>
   ({ id, title: id, tileId: 'TH-50', group: 'friends', start: '2025-01-01', end: '2025-01-02', people: [], stops: [], note: '', ...over })
 
-function storage(entries: Record<string, string> = {}, fail: { get?: boolean; set?: boolean } = {}) {
+function storage(entries: Record<string, string> = {}, fail: { get?: boolean; set?: boolean; copy?: boolean } = {}) {
   const map = new Map(Object.entries(entries))
   return {
     map,
@@ -17,7 +17,7 @@ function storage(entries: Record<string, string> = {}, fail: { get?: boolean; se
       return map.get(k) ?? null
     },
     setItem(k: string, v: string) {
-      if (fail.set) throw new DOMException('full', 'QuotaExceededError')
+      if (fail.set || (fail.copy && k !== 'trips')) throw new DOMException('full', 'QuotaExceededError')
       map.set(k, v)
     },
   } as unknown as Storage & { map: Map<string, string> }
@@ -114,6 +114,55 @@ test('an earlier damaged copy is never overwritten', () => {
   const s = storage({ trips: '{new', 'trips.damaged': '{first' })
   expect(loadTrips(s).damaged).toBe(true)
   expect(s.map.get('trips.damaged')).toBe('{first')
+})
+
+const kept = (s: { map: Map<string, string> }, raw: string) => [...s.map.values()].includes(raw)
+
+test('damage is copied to a new slot when the first one holds something else', () => {
+  const s = storage({ trips: '{new', 'trips.damaged': '{first' })
+  const { trips } = loadTrips(s)
+  expect(saveTrips(s, trips)).toBe(true)
+  expect(kept(s, '{new')).toBe(true)
+  expect(s.map.get('trips.damaged.2')).toBe('{new')
+  s.map.set('trips', '{third')
+  expect(saveTrips(s, [])).toBe(true)
+  expect([...s.map.entries()].sort()).toEqual(
+    [['trips', '[]'], ['trips.damaged', '{first'], ['trips.damaged.2', '{new'], ['trips.damaged.3', '{third']])
+})
+
+test('nothing is written when the copy does not fit', () => {
+  const raw = JSON.stringify([trip('good'), { ...trip('x'), group: 'work' }])
+  const s = storage({ trips: raw }, { copy: true })
+  const { trips } = loadTrips(s)
+  expect(trips).toEqual([trip('good')])
+  expect(saveTrips(s, trips)).toBe(false)
+  expect(s.map.get('trips')).toBe(raw)
+})
+
+test('nothing is written when the stored value cannot be read', () => {
+  const fail = { get: true }
+  const raw = JSON.stringify([trip('good')])
+  const s = storage({ trips: raw }, fail)
+  expect(saveTrips(s, loadTrips(s).trips)).toBe(false)
+  expect(s.map.get('trips')).toBe(raw)
+})
+
+test('damage that appears after load is copied before the save', () => {
+  const s = storage({ trips: JSON.stringify([trip('good')]) })
+  const { trips } = loadTrips(s)
+  s.map.set('trips', '{later')
+  expect(saveTrips(s, trips)).toBe(true)
+  expect(kept(s, '{later')).toBe(true)
+})
+
+test('the same damage is copied only once', () => {
+  const s = storage({ trips: '{oops' })
+  for (let i = 0; i < 2; i++) loadTrips(s)
+  expect(saveTrips(s, [])).toBe(true)
+  s.map.set('trips', '{oops')
+  loadTrips(s)
+  expect(saveTrips(s, [])).toBe(true)
+  expect([...s.map.keys()].sort()).toEqual(['trips', 'trips.damaged'])
 })
 
 test('blocked or full storage does not crash', () => {
