@@ -46,23 +46,32 @@ function store(trip: Trip, shown: Trip[]): ReturnType<typeof addTrip> {
 }
 
 const PAIR_MS = 500, PAIR_PX = 40 // two taps closer than this in time and place are a double one
-/** Handlers that drop the second tap of a double one when the first has opened another screen: it is not meant for what lies there now. */
+/** Finds the second tap of a double one when the first has opened another screen: it is not meant for what lies there now. */
 function useSingleTaps(path: string) {
   type Press = { path: string; at: number; x: number; y: number }
   const presses = useRef<Press[]>([]) // the last two
-  return {
+  const now = useRef(path) // not a dependency: a new isSecond would reach the map and redraw it
+  useLayoutEffect(() => {
+    now.current = path
+  }, [path])
+  const isSecond = useCallback((clicks = 1) => { // clicks: as the browser counts them
+    const [first, second] = presses.current
+    if (!second || first.path === now.current) return false
+    if (clicks === 1 && second.at - first.at > PAIR_MS || Math.hypot(second.x - first.x, second.y - first.y) > PAIR_PX) return false
+    second.path = first.path // a third one is not meant either
+    return true
+  }, [])
+  const handlers = {
     onPointerDownCapture({ timeStamp: at, clientX: x, clientY: y }: PointerEvent) {
       presses.current = [...presses.current.slice(-1), { path, at, x, y }]
     },
     onClickCapture(e: MouseEvent) {
-      const [first, second] = presses.current
-      if (!e.detail || !second || first.path === path) return // detail 0: a key
-      if (e.detail === 1 && second.at - first.at > PAIR_MS || Math.hypot(second.x - first.x, second.y - first.y) > PAIR_PX) return
-      second.path = first.path // a third one is not meant either
+      if (!e.detail || !isSecond(e.detail)) return // detail 0: a key
       e.preventDefault()
       e.stopPropagation()
     },
   }
+  return { isSecond, handlers }
 }
 
 export default function App() {
@@ -71,7 +80,7 @@ export default function App() {
   const [added, setAdded] = useState<{ drop: Drop; title: string }>()
   const [visible, setVisible] = useState<Set<GroupId>>(ALL)
   const path = usePath()
-  const root = useRef<HTMLElement>(null), singleTaps = useSingleTaps(path)
+  const root = useRef<HTMLElement>(null), { isSecond, handlers } = useSingleTaps(path)
   const shown = useMemo(() => newestFirst(trips, visible), [trips, visible])
   const landed = added?.drop.id
   const tiles = useMemo(() => buildScene(trips, visible, landed), [trips, visible, landed])
@@ -119,6 +128,7 @@ export default function App() {
   const locate = useCallback<MapHandle['locate']>(id => map.current?.locate(id) ?? null, [])
   const choose = useCallback((tileId: string) => setDraft(d => ({ ...d, tileId })), [])
   const onTapTile = useCallback((id: string) => {
+    if (isSecond()) return
     if (adding) {
       if (id === formTile) return
       choose(id)
@@ -127,7 +137,7 @@ export default function App() {
     }
     const here = shown.filter(t => t.tileId === id)
     go(here.length === 1 ? tripPath(here[0].id) : tilePath(id))
-  }, [shown, adding, formTile, choose])
+  }, [shown, adding, formTile, choose, isSecond])
   const onToggle = (g: GroupId) => setVisible(v => new Set(GROUPS.filter(x => v.has(x) !== (x === g))))
   const onShowAll = () => {
     flushSync(() => setVisible(ALL))
@@ -173,7 +183,7 @@ export default function App() {
   else if (lost) screen = <SmallSheet title={path.startsWith('/t/') ? 'ไม่พบทริปนี้' : 'ไม่พบจังหวัดนี้'} text="ลิงก์อาจไม่ถูกต้อง หรือไม่มีข้อมูลนี้ในเครื่อง" />
 
   return (
-    <main ref={root} {...singleTaps}>
+    <main ref={root} {...handlers}>
       {screen}
       {!tile && <Home {...filter} shown={shown} tiles={tiles} damaged={damaged} onAdd={() => onAdd()} covered={!!screen} />}
       <p className="aside" role="status">{added && `วางทริป ${added.title} ที่${placeName(added.drop.id)}แล้ว`}</p>

@@ -525,6 +525,33 @@ for (const [width, height, left] of [[740, 360, 160], [844, 390, 180], [375, 553
   })
 }
 
+for (const share of [0.25, 0.5, 0.75]) {
+  test(`a double tap on save above the keyboard, at ${share * 100}%, does not reach the map; a later one does`, async ({ page, hasTouch }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await open(page, '/add/TH-39') // land all around
+    await fill(page)
+    await page.getByLabel('ชื่อทริป').focus()
+    await keyboard(page, 500)
+    const box = (await save(page).boundingBox())!, x = box.x + share * box.width, y = box.y + box.height / 2
+    const tap = () => (hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y))
+    await page.clock.install() // the test turns the clock: the map is as far as it says, however busy the machine is
+    await page.clock.pauseAt(Date.now() + 1000)
+    await tap()
+    await expect(heading(page)).toHaveText('Trip Tracker')
+    await page.clock.runFor(150)
+    await tap()
+    expect(await map(page).getAttribute('data-tapped')).toMatch(/TH/) // there was a tile
+    await expect(page).toHaveURL('/')
+
+    await page.clock.runFor(600)
+    const frames = await attribute(page, 'data-frames')
+    await page.clock.runFor(50)
+    expect(await attribute(page, 'data-frames')).not.toBe(frames) // still landing
+    await tap()
+    await expect(page).toHaveURL(/\/[pt]\//)
+  })
+}
+
 test('the on-screen keyboard hides neither the field nor the save button', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'touch only')
   await page.setViewportSize({ width: 360, height: 740 })
