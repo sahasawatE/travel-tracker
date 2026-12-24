@@ -4,10 +4,11 @@ import { GHOSTS, TOY, type ToyId } from './render.ts'
 
 const IDS = [...new Set<ToyId>([...TILES.map(t => t.landmark), ...GHOSTS])]
 const MIN_R = 90 // tile radius in CSS px up to which toys are sharp on any screen
-const PHONE_R = 25 // up to this r at zoom 1 it is enough: an open tile gets about as large as MIN_R there
+// shortcut: an open tile gets a radius of 120 to 130 px on a phone and shows its toy enlarged, raise MIN_R there if that looks soft and memory allows
+const PHONE_R = 25 // r at zoom 1 up to which a screen counts as a phone
 const MAX_BYTES = 32e6 // of all toys together
 
-/** Device px per toy unit: sharp as large as an open tile may get, within the memory cap. r: tile radius at zoom 1. */
+/** Device px per toy unit: on larger screens sharp as large as an open tile may get, within the memory cap. r: tile radius at zoom 1. */
 export const toyScale = (r: number, dpr: number) => Math.min(
   TOY.scale * (r > PHONE_R ? r * MAX_ZOOM : MIN_R) * dpr,
   Math.sqrt(MAX_BYTES / (4 * IDS.length * TOY.width * TOY.height)),

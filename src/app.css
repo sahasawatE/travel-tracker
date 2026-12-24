@@ -1,4 +1,25 @@
 /* Sizes and colours from design/source/c_b.py and c_b2.py. Phone first; wide screens at the end. */
+.friends {
+  --top: #ff5c9a;
+  --side: #ab1c62;
+  --pale: #ffdeeb;
+  --switch: #ee3f84;
+}
+
+.family {
+  --top: #ffc52e;
+  --side: #b96f06;
+  --pale: #fff3d5;
+  --switch: #f2a91a;
+}
+
+.solo {
+  --top: #22cf9d;
+  --side: #087a6b;
+  --pale: #d3f5eb;
+  --switch: #12b48c;
+}
+
 :root {
   --ink: #101a4d;
   --sea: #2444c4;
@@ -9,6 +30,10 @@
   --link: #1c39ab;
   --edge-top: env(safe-area-inset-top, 0px);
   --edge-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.home[inert] { /* only holds its place, see Home.tsx */
+  visibility: hidden;
 }
 
 .screen,
@@ -23,17 +48,16 @@
   display: flex;
   flex-direction: column;
   padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
-  font-size: 16px;
   line-height: 1.4;
   overflow-wrap: anywhere; /* a title may be one long word */
   pointer-events: none; /* the map stays in reach wherever nothing lies over it */
 }
 
-.screen :is(a, button, label, .sheet, ol, .bar, .home, .notice) {
+.screen :is(a, button, label, .sheet, ol, .bar, .notice) {
   pointer-events: auto;
 }
 
-.screen :is(h1, h2, p, ul, ol, fieldset) {
+:where(.screen) :where(h1, h2, p, ul, ol, fieldset) {
   margin: 0;
   padding: 0;
   border: 0;
@@ -200,15 +224,17 @@ legend {
   flex: none;
   gap: 6px;
   min-width: 0;
-  margin: 0 12px 8px !important;
+  margin: 0 12px 8px;
 }
 
 .groups label {
   position: relative;
   display: flex;
   flex: 1 1 auto;
+  flex-wrap: wrap; /* a large number goes below its name */
+  align-content: center;
   align-items: center;
-  gap: 6px;
+  gap: 0 6px;
   min-height: 44px;
   padding: 0 9px;
   border-radius: 12px;
@@ -223,7 +249,7 @@ legend {
 
 @media (max-width: 379px) {
   .groups label {
-    gap: 4px;
+    gap: 0 4px;
     padding: 0 7px;
     font-size: 13px;
   }
@@ -234,6 +260,7 @@ legend {
 }
 
 .groups b {
+  margin-left: auto;
   font-weight: inherit;
 }
 
@@ -243,23 +270,10 @@ legend {
 }
 
 .groups label:has(:checked) {
+  background: var(--top);
+  box-shadow: 0 4px var(--side);
   color: var(--ink);
   font-weight: 700;
-}
-
-.groups .friends:has(:checked) {
-  background: #ff5c9a;
-  box-shadow: 0 4px #ab1c62;
-}
-
-.groups .family:has(:checked) {
-  background: #ffc52e;
-  box-shadow: 0 4px #b96f06;
-}
-
-.groups .solo:has(:checked) {
-  background: #22cf9d;
-  box-shadow: 0 4px #087a6b;
 }
 
 .groups input {
@@ -280,8 +294,8 @@ legend {
 }
 
 .notice {
-  margin: 4px 12px !important;
-  padding: 8px 12px !important;
+  margin: 4px 12px;
+  padding: 8px 12px;
   border-radius: 10px;
   background: var(--ink);
   color: #fff;
@@ -401,8 +415,8 @@ legend {
   position: relative;
   width: max-content;
   max-width: 100%;
-  margin: 0 auto !important;
-  padding: 8px 14px !important;
+  margin: 0 auto;
+  padding: 8px 14px;
   border-radius: 10px;
   background: var(--ink);
   color: #fff;
@@ -432,7 +446,6 @@ legend {
   height: 28px;
   border: 2px solid #fff;
   border-radius: 50%;
-  color: var(--ink);
   font-size: 13px;
   font-weight: 700;
   line-height: 1;
@@ -447,6 +460,16 @@ legend {
 }
 
 /* ---------- province: layers taken apart, each beside its card */
+.province > header p {
+  text-align: right;
+}
+
+.province > header span {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+}
+
 .province .layers {
   position: relative;
   flex: 1;
@@ -578,27 +601,16 @@ legend {
   align-items: center;
   gap: 4px;
   width: max-content;
-  margin: 10px 0 0 !important;
-  padding: 4px 12px 4px 6px !important;
+  margin: 10px 0 0;
+  padding: 4px 12px 4px 6px;
   border-radius: 8px;
+  background: var(--pale);
   font-size: 14px;
   font-weight: 600;
 }
 
-.friends.badge {
-  background: #ffdeeb;
-}
-
-.family.badge {
-  background: #fff3d5;
-}
-
-.solo.badge {
-  background: #d3f5eb;
-}
-
 .note {
-  margin-top: 12px !important;
+  margin-top: 12px;
   line-height: 1.5;
   white-space: pre-line;
 }
@@ -618,7 +630,7 @@ legend {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 0;
-  margin-top: 8px !important;
+  margin-top: 8px;
 }
 
 .stops li {
@@ -658,7 +670,7 @@ legend {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 20px;
-  margin-top: 8px !important;
+  margin-top: 8px;
   font-size: 15px;
 }
 
@@ -787,7 +799,7 @@ main:has(> .province, > .trip, > .small, > .list) .zoom {
   .home .groups {
     display: grid;
     grid-area: 2 / 1;
-    margin: 0 16px !important;
+    margin: 0 16px;
   }
 
   .home legend {
@@ -808,19 +820,8 @@ main:has(> .province, > .trip, > .small, > .list) .zoom {
   }
 
   .home .groups label:has(:checked) {
+    background: var(--pale);
     box-shadow: none;
-  }
-
-  .home .groups .friends:has(:checked) {
-    background: #ffdeeb;
-  }
-
-  .home .groups .family:has(:checked) {
-    background: #fff3d5;
-  }
-
-  .home .groups .solo:has(:checked) {
-    background: #d3f5eb;
   }
 
   .home .groups label:has(input:focus-visible) {
@@ -852,20 +853,12 @@ main:has(> .province, > .trip, > .small, > .list) .zoom {
   }
 
   .home .groups input:checked {
-    background: radial-gradient(circle, #fff 9.5px, transparent 10px) 10px 0 / 46px 26px no-repeat #ee3f84;
-  }
-
-  .home .groups .family input:checked {
-    background-color: #f2a91a;
-  }
-
-  .home .groups .solo input:checked {
-    background-color: #12b48c;
+    background: radial-gradient(circle, #fff 9.5px, transparent 10px) 10px 0 / 46px 26px no-repeat var(--switch);
   }
 
   .home .notice {
     grid-area: 3 / 1;
-    margin: 8px 16px 0 !important;
+    margin: 8px 16px 0;
   }
 
   .home .free {
@@ -918,7 +911,6 @@ main:has(> .province, > .trip, > .small, > .list) .zoom {
     min-height: 0;
     overflow-y: auto;
     margin-bottom: 10px;
-    pointer-events: auto;
   }
 
   .recent h2 {
@@ -944,7 +936,6 @@ main:has(> .province, > .trip, > .small, > .list) .zoom {
   }
 
   .recent li:first-child a {
-    border-radius: 10px;
     background: var(--tint);
   }
 
@@ -953,7 +944,6 @@ main:has(> .province, > .trip, > .small, > .list) .zoom {
     top: 96px;
     left: calc(376px + env(safe-area-inset-left, 0px));
     display: grid;
-    gap: 10px;
     width: 206px;
     margin: 0;
     padding: 14px;
@@ -998,7 +988,7 @@ main:has(> .province, > .trip, > .small, > .list) .zoom {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 14px !important;
+    padding: 8px 14px;
     border-radius: 12px;
     background: #fff;
     box-shadow: 0 6px var(--lip);
@@ -1069,8 +1059,7 @@ main:has(> .province, > .trip, > .small, > .list) .zoom {
     left: calc(24px + env(safe-area-inset-left, 0px));
   }
 
-  .province,
-  .list {
+  .province {
     right: auto;
     width: calc(420px + env(safe-area-inset-left, 0px));
   }

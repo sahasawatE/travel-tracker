@@ -110,6 +110,19 @@ test('a bad entry is dropped, the good ones stay, and the original is copied asi
   }
 })
 
+test('every trip gets an id of its own that fits in an address, the same on every load', () => {
+  const ids = ['x', 'x', 'x~2', 'x', '.', '..', '', '\ud800', 'ok/ไทย']
+  const raw = JSON.stringify(ids.map((id, i) => trip(id, { title: `${i}` })))
+  const s = storage({ trips: raw }), { trips, damaged } = loadTrips(s)
+  expect(damaged).toBe(false)
+  expect(s.map.size).toBe(1)
+  expect(trips.map(t => t.title)).toEqual(ids.map((_, i) => `${i}`))
+  expect(trips.map(t => t.id)).toEqual(['x', 'x~3', 'x~2', 'x~4', 'trip~2', 'trip~3', 'trip~4', 'trip~5', 'ok/ไทย'])
+  expect(loadTrips(s).trips).toEqual(trips)
+  saveTrips(s, trips)
+  expect(loadTrips(s).trips).toEqual(trips)
+})
+
 test('an earlier damaged copy is never overwritten', () => {
   const s = storage({ trips: '{new', 'trips.damaged': '{first' })
   expect(loadTrips(s).damaged).toBe(true)

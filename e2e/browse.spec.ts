@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import type { Camera } from '../src/map/camera.ts'
+import { type Camera, worldOrigin } from '../src/map/camera.ts'
 import { attribute, camera, expectInFreeArea, freeArea, map, riseOf, tapTile, tilePoint } from './helpers.ts'
 
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
@@ -163,7 +163,7 @@ test('the list follows the groups too', async ({ page }) => {
   await openList(page).click()
   await group(page, 'แก๊งเพื่อน').uncheck()
   await expect(page.getByRole('listitem')).toHaveCount(10)
-  await expect(page.getByText('ซ่อนอีก 1 กลุ่มไว้อยู่')).toBeVisible()
+  await expect(page.locator('.list').getByText('ซ่อนอีก 1 กลุ่มไว้อยู่')).toBeVisible()
 })
 
 test('the first open is an empty map that invites, and the demo is never saved', async ({ page, hasTouch }) => {
@@ -246,6 +246,186 @@ test('covering more of the map at runtime moves what must move, and only that', 
   await expectInFreeArea(page, 'TH-55', riseOf(1)) // an open tile moves along
 })
 
+/** Zooms and drags: from here on the view is the user's own. */
+async function moveMap(page: Page) {
+  await page.getByRole('button', { name: 'ซูมเข้า' }).click()
+  await camera(page)
+  const free = await freeArea(page), x = free.x + free.width / 2, y = free.y + free.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 40, y + 50, { steps: 5 })
+  await page.waitForTimeout(100) // held still: no glide after release
+  await page.mouse.up()
+  return camera(page)
+}
+const same = (a: Camera & { r: number }, b: Camera & { r: number }) =>
+  (['r', 'zoom', 'x', 'y'] as const).forEach(k => expect(a[k], k).toBeCloseTo(b[k], 6))
+/** What the user looks at whatever the size of the screen: the point in the middle of the free area, in tile radii, and the zoom. */
+async function look(page: Page) {
+  const c = await camera(page), o = worldOrigin(c, page.viewportSize()!), free = await freeArea(page)
+  return [(free.x + free.width / 2 - o.x) / c.r / c.zoom, (free.y + free.height / 2 - o.y) / c.r / c.zoom, c.zoom]
+}
+const expectLook = async (page: Page, before: number[]) => (await look(page)).forEach((v, i) => expect(v).toBeCloseTo(before[i], 2))
+
+for (const [name, [width, height], [width2, height2]] of [
+  ['a 360px phone', [360, 740], [740, 360]],
+  ['a 390px phone', [390, 844], [844, 390]],
+  ['a 430px phone', [430, 932], [932, 430]],
+  ['a desktop window', [1280, 800], [500, 800]],
+] as const) {
+  test.describe(`${name} turned or resized and back`, () => {
+    const there = (page: Page) => page.setViewportSize({ width: width2, height: height2 })
+    const andBack = (page: Page) => page.setViewportSize({ width, height })
+    test.beforeEach(async ({ page }) => {
+      await andBack(page)
+      await open(page)
+    })
+
+    test('keeps the view on home', async ({ page }) => {
+      const before = await moveMap(page), seen = await look(page)
+      for (let i = 0; i < 2; i++) {
+        await there(page)
+        await expectLook(page, seen)
+        await andBack(page)
+        same(await camera(page), before)
+      }
+    })
+
+    test('keeps the view behind an open trip', async ({ page, hasTouch }) => {
+      const before = await moveMap(page), seen = await look(page)
+      await tapTile(page, 'TH-55', hasTouch)
+      await expect(heading(page)).toHaveText('เดินช้าๆ ที่น่าน')
+      await there(page)
+      await expectInFreeArea(page, 'TH-55', riseOf(1))
+      await andBack(page)
+      await expectInFreeArea(page, 'TH-55', riseOf(1))
+      await page.goBack()
+      same(await camera(page), before)
+
+      await tapTile(page, 'TH-55', hasTouch)
+      await expect(heading(page)).toHaveText('เดินช้าๆ ที่น่าน')
+      await there(page)
+      await page.goBack() // to a home that never had this size
+      await expect(heading(page)).toHaveText('Trip Tracker')
+      await expectLook(page, seen)
+    })
+
+    test('keeps the view behind the list', async ({ page }) => {
+      const before = await moveMap(page), seen = await look(page)
+      await openList(page).click()
+      await there(page)
+      await camera(page)
+      await andBack(page)
+      same(await camera(page), before)
+      await there(page)
+      await page.goBack()
+      await expect(heading(page)).toHaveText('Trip Tracker')
+      await expectLook(page, seen)
+      await andBack(page)
+      same(await camera(page), before)
+    })
+  })
+}
+
+test('the list opened by a reload has the map where home has it', async ({ page }) => {
+  await open(page)
+  const before = await camera(page)
+  await openList(page).click()
+  await page.reload()
+  await expect(heading(page)).toHaveText('ทริปทั้งหมด')
+  await expect(map(page)).toHaveAttribute('data-camera', /zoom/)
+  same(await camera(page), before)
+})
+
+test('on the way back a tap on the sea changes nothing, a drag takes over', async ({ page, hasTouch }) => {
+  await open(page)
+  const before = await moveMap(page)
+  const leave = async () => {
+    await tapTile(page, 'TH-55', hasTouch)
+    await expect(heading(page)).toHaveText('เดินช้าๆ ที่น่าน')
+    await camera(page)
+    await page.evaluate(`new Promise(gone => {
+      addEventListener('popstate', () => requestAnimationFrame(gone), { once: true })
+      history.back()
+    })`)
+  }
+  const free = await freeArea(page), x = free.x + free.width - 12, y = free.y + (hasTouch ? 12 : free.height / 2) // sea, all the way
+  await leave()
+  await page.mouse.click(x, y)
+  await expect(heading(page)).toHaveText('Trip Tracker')
+  same(await camera(page), before)
+
+  await leave()
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - 60, y + 60, { steps: 3 })
+  await page.waitForTimeout(100)
+  const held = await attribute(page, 'data-camera')
+  await page.waitForTimeout(500) // longer than the way back takes
+  expect(await attribute(page, 'data-camera')).toBe(held)
+  await page.mouse.up()
+  expect(Math.abs((await camera(page)).x - before.x)).toBeGreaterThan(5)
+})
+
+test('trips with a repeated or unusual id are all listed, and each opens', async ({ page }) => {
+  const trips = [
+    trip(1, { id: 'x', title: 'หนึ่ง' }), trip(2, { id: 'x', title: 'สอง', group: 'family' }), trip(3, { id: 'x', title: 'สาม' }),
+    trip(4, { id: '..', title: 'สี่' }), trip(5, { id: '\ud800', title: 'ห้า' }), trip(6, { id: '.', title: 'หก', group: 'family' }),
+  ]
+  await openWith(page, trips)
+  await expect(page.getByText('อ่านทริปบางรายการไม่ได้')).toHaveCount(0)
+  await openList(page).click()
+  const rows = page.getByRole('listitem')
+  await expect(rows).toContainText(['หก', 'ห้า', 'สี่', 'สาม', 'สอง', 'หนึ่ง'])
+  await group(page, 'ครอบครัว').uncheck()
+  await expect(rows).toContainText(['ห้า', 'สี่', 'สาม', 'หนึ่ง'])
+  await expect(rows).toHaveCount(4)
+  await group(page, 'ครอบครัว').check()
+  await expect(rows).toHaveCount(6)
+  for (const { title } of trips) {
+    await row(page, title).click()
+    await expect(heading(page)).toHaveText(title)
+    await page.reload()
+    await expect(heading(page)).toHaveText(title)
+    await page.goBack()
+    await expect(rows).toHaveCount(6)
+  }
+})
+
+test('a province says how many of its trips the filter hides', async ({ page, hasTouch }) => {
+  await openWith(page, [trip(1), trip(2), trip(3, { group: 'family' })])
+  await group(page, 'ครอบครัว').uncheck()
+  await tapTile(page, 'TH-50', hasTouch)
+  await expect(page.getByRole('listitem')).toHaveCount(2)
+  await expect(page.getByText('ซ่อนอีก 1 ทริป')).toBeVisible()
+})
+
+/** What does not fit or is too small on the open screen. */
+const faults = (page: Page) => page.evaluate(`(() => {
+  const seen = e => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width > 1
+  const all = [...document.querySelectorAll('main *')].filter(seen), box = e => e.getBoundingClientRect()
+  const name = e => e.tagName + '.' + (e.className.baseVal ?? e.className)
+  const words = all.filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()))
+  return [
+    ...all.filter(e => !e.closest('svg') && (box(e).right > innerWidth + 0.5 || box(e).left < -0.5)).map(e => 'outside ' + name(e)),
+    ...all.filter(e => e.matches('.groups, .groups label, .sheet, header') && [...e.children].some(c => seen(c) && getComputedStyle(c).position !== 'absolute' && box(c).right > box(e).right + 0.5)).map(e => 'overflowing ' + name(e)),
+    ...words.filter(e => !e.closest('svg') && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' && getComputedStyle(e).overflow !== 'hidden').map(e => 'cut ' + name(e)),
+    ...words.filter(e => parseFloat(getComputedStyle(e).fontSize) < 13).map(e => 'small text ' + name(e)),
+    ...all.filter(e => e.matches('a, button, label') && Math.min(box(e).width, box(e).height) < 44).map(e => 'small target ' + name(e)),
+  ]
+})()`)
+
+for (const [width, height, each] of [[1280, 800, 12], [1280, 800, 100], [390, 844, 100], [360, 740, 100], [320, 640, 12]]) {
+  test(`the group filter fits ${width}px with ${each} trips in each group`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openWith(page, ['friends', 'family', 'solo'].flatMap(g => Array.from({ length: each }, (_, i) => trip(1, { id: `${g}${i}`, group: g }))))
+    expect(await faults(page), 'home').toEqual([])
+    await openList(page).click()
+    await expect(heading(page)).toHaveText('ทริปทั้งหมด')
+    expect(await faults(page), 'list').toEqual([])
+  })
+}
+
 const LONG = 'ก'.repeat(80)
 const SCREENS = ['/', 'list', '/p/TH-50', '/p/TH-55', '/t/t1', '/t/none']
 
@@ -256,20 +436,7 @@ test('a title of 80 letters without a space stays inside a 360px screen, text an
     if (screen === 'list') await openList(page).click()
     else await open(page, screen)
     await expect(heading(page)).toBeVisible()
-    const faults = await page.evaluate(`(() => {
-      const seen = e => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width > 1
-      const all = [...document.querySelectorAll('main *')].filter(seen), box = e => e.getBoundingClientRect()
-      const name = e => e.tagName + '.' + (e.className.baseVal ?? e.className)
-      const words = all.filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()))
-      return [
-        ...all.filter(e => !e.closest('svg') && (box(e).right > innerWidth + 0.5 || box(e).left < -0.5)).map(e => 'outside ' + name(e)),
-        ...all.filter(e => e.matches('.groups, .sheet, header') && [...e.children].some(c => seen(c) && box(c).right > box(e).right + 0.5)).map(e => 'overflowing ' + name(e)),
-        ...words.filter(e => !e.closest('svg') && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' && getComputedStyle(e).overflow !== 'hidden').map(e => 'cut ' + name(e)),
-        ...words.filter(e => parseFloat(getComputedStyle(e).fontSize) < 13).map(e => 'small text ' + name(e)),
-        ...all.filter(e => e.matches('a, button, label') && Math.min(box(e).width, box(e).height) < 44).map(e => 'small target ' + name(e)),
-      ]
-    })()`)
-    expect(faults, screen).toEqual([])
+    expect(await faults(page), screen).toEqual([])
     expect(await page.evaluate('document.documentElement.scrollWidth'), screen).toBeLessThanOrEqual(360)
   }
 })

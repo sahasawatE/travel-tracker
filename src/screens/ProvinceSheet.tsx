@@ -12,8 +12,8 @@ export function ProvinceSheet({ tileId, trips, shown, onShowAll, onAdd }: Props)
   const here = shown.filter(t => t.tileId === tileId)
   const name = placeName(tileId)
   const add = <Add onAdd={() => onAdd(tileId)}>เพิ่มทริปที่{name}</Add>
+  const hidden = trips.filter(t => t.tileId === tileId).length - here.length
   if (!here.length) {
-    const hidden = trips.filter(t => t.tileId === tileId).length
     return (
       <SmallSheet title={name} text={hidden ? `มี ${hidden} ทริปที่ซ่อนอยู่ เพราะปิดกลุ่มไว้` : 'ยังไม่เคยไป'}>
         <div className="actions">
@@ -29,7 +29,7 @@ export function ProvinceSheet({ tileId, trips, shown, onShowAll, onAdd }: Props)
       <header>
         <Back />
         <h1 tabIndex={-1}>{name}</h1>
-        <p>{here.length} ทริป</p>
+        <p>{here.length} ทริป{hidden > 0 && <span>ซ่อนอีก {hidden} ทริป</span>}</p>
       </header>
       <div className="layers">
         <div className="free" />

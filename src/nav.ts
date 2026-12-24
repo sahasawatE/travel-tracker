@@ -38,6 +38,6 @@ export function back() {
 /** Moves the focus into the screen now shown: to what opened the last one when coming back, else to its title. */
 export function focusScreen(root: HTMLElement) {
   const { opener } = entry()
-  const found = opener ? [...root.querySelectorAll<HTMLElement>(opener)].find(e => e.checkVisibility()) : null
+  const found = opener ? [...root.querySelectorAll<HTMLElement>(opener)].find(e => e.checkVisibility({ visibilityProperty: true })) : null
   ;(found ?? root.querySelector('h1'))?.focus()
 }

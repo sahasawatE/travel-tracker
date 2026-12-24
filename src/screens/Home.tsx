@@ -6,14 +6,15 @@ import { Add, Faces, type Filter, Filtered, Groups, Link, Stack } from './pieces
 
 const RECENT = 5
 
-type Props = Filter & { shown: Trip[]; tiles: Scene['tiles']; damaged: boolean; onAdd: () => void }
+type Props = Filter & { shown: Trip[]; tiles: Scene['tiles']; damaged: boolean; onAdd: () => void; covered: boolean }
 
-export function Home({ shown, tiles, damaged, onAdd, ...filter }: Props) {
+/** covered: another screen lies over it. It still takes its place, which says where the map belongs. */
+export function Home({ shown, tiles, damaged, onAdd, covered, ...filter }: Props) {
   const { trips, visible } = filter
   const empty = !trips.length, all = visible.size === GROUPS.length
   const newest = shown[0] as Trip | undefined
   return (
-    <div className="screen home">
+    <div className="screen home" inert={covered}>
       <header>
         <span className="logo"><Stack layers={['none']} r={12.5} h={6.5} /><Stack layers={['solo']} r={12.5} h={12} /><Stack layers={['friends']} r={12.5} h={18.5} /></span>
         <h1 tabIndex={-1}>Trip Tracker</h1>

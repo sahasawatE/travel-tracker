@@ -259,6 +259,9 @@ test('the canvas shows the stack, the empty tile and the sea where they belong',
   await page.goto('/p/TH-50?demo') // its layers are shown apart, beside the cards
   await expectInFreeArea(page, 'TH-50', HOLE)
   expect(await color('TH-50', 0, 0.05)).toBe('#6d80cf')
+  await page.goto('/p/TH-83?demo') // an island's hole is as wide, so that it meets the lines from its layers
+  await expectInFreeArea(page, 'TH-83', HOLE)
+  expect(await color('TH-83', -0.94, 0)).toBe('#8f9fdc')
 })
 
 test('every toy the map asks for is a real file', async ({ page }) => {

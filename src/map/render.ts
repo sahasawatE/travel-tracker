@@ -105,7 +105,8 @@ function lookUp(tiles: Scene['tiles']): Look[] {
 // ---------- one tile
 const CORNERS = hexCorners({ x: 0, y: 0 }, 1)
 export const SIDES = [[2, 3], [1, 2], [0, 1]] // left, front, right
-const faceRadius = (t: Tile) => (t.cell ? 0.965 : 0.9)
+const GRID_FACE = 0.965
+const faceRadius = (t: Tile) => (t.cell ? GRID_FACE : 0.9)
 
 function hexagon(path: CanvasPath, x: number, y: number, r: number) {
   CORNERS.forEach((c, i) => (i ? path.lineTo(x + c.x * r, y + c.y * r) : path.moveTo(x + c.x * r, y + c.y * r)))
@@ -442,8 +443,8 @@ export function drawMap(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera
     const x = o.x + look.tile.pos.x * r, y = o.y + look.tile.pos.y * r
     if (x < -r || x > view.width + r || y < -HALF * r || y > view.height + (TOY_TOP + look.height) * r) continue
     if (scene.lifted && look.tile.id === scene.selected) { // from province() in design/source/c_b2.py
-      fillHexagon(ctx, x, y, r * faceRadius(look.tile), '#8f9fdc')
-      fillHexagon(ctx, x, y + 0.05 * r, 0.86 * r * faceRadius(look.tile), '#6d80cf')
+      fillHexagon(ctx, x, y, r * GRID_FACE, '#8f9fdc') // on islands too: as wide as the layers shown above it
+      fillHexagon(ctx, x, y + 0.05 * r, 0.86 * r * GRID_FACE, '#6d80cf')
       continue
     }
     drawTile(ctx, look, x, y, r, dpr)

@@ -73,6 +73,25 @@ function isTrip(v: unknown): v is Trip {
     && isDate(t.start) && isDate(t.end) && (t.end as string) >= (t.start as string)
 }
 
+const UNFIT = /^\.{0,2}$|\p{Surrogate}/u // no address can hold such an id
+
+/** Every trip keeps an id of its own, for lists and addresses: a repeated or unfit one gets the next free number. */
+function withOwnIds(trips: Trip[]): Trip[] {
+  const taken = new Set(trips.map(t => t.id)), seen = new Set<string>()
+  return trips.map(t => {
+    const fit = !UNFIT.test(t.id)
+    if (fit && !seen.has(t.id)) {
+      seen.add(t.id)
+      return t
+    }
+    let n = 2
+    while (taken.has(`${fit ? t.id : 'trip'}~${n}`)) n++
+    const id = `${fit ? t.id : 'trip'}~${n}`
+    taken.add(id)
+    return { ...t, id }
+  })
+}
+
 /** clean: nothing in raw would be lost by saving the trips read from it. */
 function parseTrips(raw: string): { trips: Trip[]; clean: boolean } {
   let data: unknown
@@ -82,7 +101,7 @@ function parseTrips(raw: string): { trips: Trip[]; clean: boolean } {
     // data stays undefined: nothing to keep
   }
   const trips = Array.isArray(data) ? data.filter(isTrip) : []
-  return { trips, clean: Array.isArray(data) && trips.length === data.length }
+  return { trips: withOwnIds(trips), clean: Array.isArray(data) && trips.length === data.length }
 }
 
 /** Makes sure a copy of raw is stored, never replacing another one. false: there is none. */

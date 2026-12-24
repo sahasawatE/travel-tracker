@@ -4,7 +4,7 @@ import './app.css'
 import { TILES } from './data/provinces.ts'
 import { SAMPLE } from './data/sample.ts'
 import { buildScene, loadTrips, newestFirst } from './data/trips.ts'
-import { type Insets, NO_INSETS } from './map/camera.ts'
+import { type Insets, NO_INSETS, type Size } from './map/camera.ts'
 import { MapView } from './map/MapView.tsx'
 import type { GroupId, Scene } from './map/render.ts'
 import { focusScreen, go, isList, tilePath, tripPath, usePath } from './nav.ts'
@@ -42,27 +42,23 @@ export default function App() {
   const lifted = !trip && !!tile && tile in tiles
   const scene = useMemo<Scene>(() => ({ tiles, selected: tile ?? null, lifted }), [tiles, tile, lifted])
 
-  // Focus and insets reach the map together: apart, it would start a move to the wrong place.
-  const [place, setPlace] = useState<{ insets: Insets; focus?: string }>({ insets: NO_INSETS, focus: tile })
-  const homeInsets = useRef<Insets>(null)
+  // Size, insets and focus reach the map together: apart, it would start a move to the wrong place.
+  const [place, setPlace] = useState<{ size?: Size; insets: Insets; focus?: string }>({ insets: NO_INSETS, focus: tile })
   const lost = !tile && /^\/[pt]\//.test(path)
   useLayoutEffect(() => {
-    if (lost || isList(path)) { // the map as it is on home
-      setPlace(p => (p.focus ? { insets: homeInsets.current ?? p.insets } : p))
-      return
-    }
-    const free = root.current!.querySelector('.free')!
+    const map = root.current!.querySelector('.map')!, free = root.current!.querySelector(tile ? '.free' : '.home .free')!
     const measure = () => {
-      const { top, right, bottom, left } = free.getBoundingClientRect()
-      const insets = { top, right: innerWidth - right, bottom: innerHeight - bottom, left }
-      if (!tile) homeInsets.current = insets
-      setPlace(p => (p.focus === tile && Object.entries(insets).every(([k, v]) => p.insets[k as keyof Insets] === v) ? p : { insets, focus: tile }))
+      const { width, height } = map.getBoundingClientRect(), { top, right, bottom, left } = free.getBoundingClientRect()
+      if (!width || !height) return // hidden: the map keeps its place for when it comes back
+      const next = { size: { width, height }, insets: { top, right: width - right, bottom: height - bottom, left }, focus: tile }
+      setPlace(p => (JSON.stringify(p) === JSON.stringify(next) ? p : next))
     }
     measure()
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(() => flushSync(measure)) // before the browser paints the canvas stretched
+    observer.observe(map)
     observer.observe(free)
     return () => observer.disconnect()
-  }, [path, tile, lost, visible])
+  }, [path, tile, visible])
 
   const focused = useRef(path)
   useEffect(() => {
@@ -82,7 +78,7 @@ export default function App() {
   }
   const filter = { trips, visible, onToggle, onShowAll }
 
-  let screen
+  let screen // stays empty on home
   if (isList(path)) screen = <TripList {...filter} shown={shown} />
   else if (trip && visible.has(trip.group)) screen = <TripView key={trip.id} trip={trip} />
   else if (trip) {
@@ -93,11 +89,11 @@ export default function App() {
     )
   } else if (tile) screen = <ProvinceSheet key={tile} tileId={tile} trips={trips} shown={shown} onShowAll={onShowAll} onAdd={onAdd} />
   else if (lost) screen = <SmallSheet title={path.startsWith('/t/') ? 'ไม่พบทริปนี้' : 'ไม่พบจังหวัดนี้'} text="ลิงก์อาจไม่ถูกต้อง หรือไม่มีข้อมูลนี้ในเครื่อง" />
-  else screen = <Home {...filter} shown={shown} tiles={tiles} damaged={damaged} onAdd={onAdd} />
 
   return (
     <main ref={root}>
       {screen}
+      {!tile && <Home {...filter} shown={shown} tiles={tiles} damaged={damaged} onAdd={onAdd} covered={!!screen} />}
       <MapView scene={scene} onTapTile={onTapTile} {...place} />
     </main>
   )
