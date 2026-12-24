@@ -1,4 +1,4 @@
-export const TILT = 0.6
+export const TILT = 0.72
 export type Point = { x: number; y: number }
 export type Cell = { col: number; row: number } // row grows southwards
 

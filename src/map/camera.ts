@@ -44,7 +44,10 @@ export function zoomAt(c: Camera, factor: number, at: Point, view: Size): Camera
   return { x: c.x + (at.x - view.width / 2) * k, y: c.y + (at.y - view.height / 2) * k, zoom }
 }
 
-/** Keeps the camera on the map after any move: inside world and never so far out at sea that no tile is on screen. */
+/**
+ * Keeps a move inside world and, for a drag, a tile on screen. Zooming in over open sea may still end with sea only,
+ * because the point under the fingers must hold; from there a drag can only come closer to a tile.
+ */
 export function clampCamera(next: Camera, prev: Camera, world: Rect, tiles: Point[], view: Size): Camera {
   const { zoom } = next
   const c = { x: limit(next.x, prev.x, world.left, world.right), y: limit(next.y, prev.y, world.top, world.bottom), zoom }

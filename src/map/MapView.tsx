@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { TILES } from '../data/provinces.ts'
 import { type Camera, centerOn, clampCamera, fit, freeCenter, type Insets, panBy, type Rect, zoomAt } from './camera.ts'
-import { hitTest, type Point } from './geometry.ts'
-import { drawMap, loadLabelFont, mapBounds, placeTiles, type Scene, type View } from './render.ts'
+import { type Point } from './geometry.ts'
+import { drawMap, loadLabelFont, mapBounds, type Scene, tileAt, type View } from './render.ts'
 
 type Props = {
   scene: Scene
@@ -13,7 +13,7 @@ type Props = {
 
 const TAP_SLOP = 8
 const FOCUS_ZOOM = 3, FOCUS_MS = 400
-const FLING_MIN = 0.3, FLING_STOP = 0.02, FLING_DECAY_MS = 120 // speeds in px per ms
+const FLING_MIN = 0.3, FLING_STOP = 0.05, FLING_DECAY_MS = 120 // speeds in px per ms
 const BUTTON_ZOOM = 1.5
 
 /** Owns the camera, the gestures and the draw loop of one canvas. React only hands it new props. */
@@ -99,7 +99,7 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   function measure(width: number, height: number): number {
     const before = view?.r
     const r = fit({ width, height }, mapBounds(1), props.insets).zoom
-    view = { width, height, r }
+    view = { width, height, r, pad: props.insets }
     world = mapBounds(r)
     tiles = TILES.map(t => ({ x: t.pos.x * r, y: t.pos.y * r }))
     return before ? r / before : 1
@@ -150,9 +150,10 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   function down(e: PointerEvent) {
     if (e.button !== 0) return
     canvas.setPointerCapture(e.pointerId)
+    const gliding = flungAt > 0 // this touch only stops the map
     stop()
     pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY })
-    tap = pointers.size === 1 ? { x: e.offsetX, y: e.offsetY } : null
+    tap = pointers.size === 1 && !gliding ? { x: e.offsetX, y: e.offsetY } : null
   }
   function drag(e: PointerEvent) {
     if (!pointers.has(e.pointerId) || !view) return
@@ -180,7 +181,7 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
     request()
     if (!tap) return
     tap = null
-    const id = hitTest({ x: e.offsetX, y: e.offsetY }, placeTiles(props.scene, cam, view), view.r * cam.zoom)
+    const id = tileAt(props.scene, { x: e.offsetX, y: e.offsetY }, cam, view)
     if (!id) return
     canvas.dataset.tapped = id
     props.onTapTile(id)
@@ -213,6 +214,14 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   canvas.addEventListener('wheel', wheel, { passive: false, signal })
   const observer = new ResizeObserver(([e]) => resize(e.contentRect.width, e.contentRect.height))
   observer.observe(canvas)
+  // Moving to a screen with another pixel density changes no size, so the observer stays silent.
+  function watchDensity() {
+    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
+      request()
+      watchDensity()
+    }, { once: true, signal })
+  }
+  watchDensity()
   void loadLabelFont().then(request)
 
   return {

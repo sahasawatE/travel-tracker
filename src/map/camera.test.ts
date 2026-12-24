@@ -50,7 +50,8 @@ describe.each(VIEWS)('$width x $height', view => {
         const c = panBy({ ...home, zoom }, dx * 10_000, dy * 10_000, world)
         const a = onScreen({ x: world.left, y: world.top }, c, view)
         const b = onScreen({ x: world.right, y: world.bottom }, c, view)
-        const seen = (Math.min(b.x, view.width) - Math.max(a.x, 0)) * (Math.min(b.y, view.height) - Math.max(a.y, 0))
+        const seen = Math.max(0, Math.min(b.x, view.width) - Math.max(a.x, 0))
+          * Math.max(0, Math.min(b.y, view.height) - Math.max(a.y, 0))
         const most = Math.min((b.x - a.x) * (b.y - a.y), view.width * view.height)
         expect(seen / most).toBeGreaterThanOrEqual(0.2)
       }

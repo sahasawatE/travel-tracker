@@ -157,22 +157,86 @@ test('two fingers: pinch holds its points, joining and leaving never jump, cance
   await expect(map(page)).toHaveAttribute('data-tapped', 'TH-10')
 })
 
-test('a flick glides on and stops dead at the next touch', async ({ page, isMobile }) => {
+test('a flick glides on, stops dead at the next touch, and that touch is not a tap', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'touch only')
   await page.getByRole('button', { name: 'ซูมเข้า' }).click()
   const cdp = await page.context().newCDPSession(page)
+  const y = (await tilePoint(page, 'TH-30')).y // a row of land, so that a wrong tap would hit a tile
   const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
-    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ id: 1, x, y: 600 }] })
-  await camera(page)
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ id: 1, x, y }] })
+  const now = async () => {
+    await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+    return JSON.parse(await attribute(page, 'data-camera')) as Camera
+  }
+
   await touch('touchStart', 300)
+  const held = await camera(page)
   for (let x = 280; x >= 160; x -= 20) await touch('touchMove', x)
-  const { x: held } = JSON.parse(await attribute(page, 'data-camera'))
   await touch('touchEnd')
   await page.waitForTimeout(60)
   await touch('touchStart', 200)
-  const stopped = await camera(page)
-  expect(stopped.x).toBeGreaterThan(held + 5)
-  await page.waitForTimeout(200)
-  expect(await camera(page)).toEqual(stopped)
+  const stopped = await now()
+  expect(stopped.x).toBeGreaterThan(held.x + 140 / held.zoom + 5) // further than the finger went
+  await page.waitForTimeout(500)
+  expect(await now()).toEqual(stopped)
   await touch('touchEnd')
+  await camera(page)
+  expect(await attribute(page, 'data-tapped')).toBeNull()
+
+  await page.touchscreen.tap(200, y) // the same spot at rest does hit a tile
+  await expect(map(page)).toHaveAttribute('data-tapped', /TH/)
+})
+
+test('a pinch that starts on a button does not zoom the page', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch only')
+  const box = (await page.getByRole('button', { name: 'ซูมเข้า' }).boundingBox())!
+  const x = box.x + box.width / 2, y = box.y + box.height / 2
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...ys: number[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: ys.map((y, id) => ({ id, x, y })) })
+  await touch('touchStart', y, y + 48)
+  for (let i = 1; i <= 8; i++) await touch('touchMove', y - 20 * i, y + 48)
+  await touch('touchEnd')
+  await page.waitForTimeout(200)
+  expect(await page.evaluate('visualViewport.scale')).toBe(1)
+})
+
+test('moving to a screen with another pixel density redraws at that density', async ({ page }) => {
+  // Chromium's emulation changes devicePixelRatio without the change event a real move sends, so the test sends it.
+  await page.addInitScript(`{
+    const real = window.matchMedia.bind(window)
+    window.matchMedia = q => q.includes('resolution') ? (window.density = real(q)) : real(q)
+  }`)
+  await page.reload()
+  await camera(page)
+  const { width, height } = page.viewportSize()!
+  const cdp = await page.context().newCDPSession(page)
+  for (const deviceScaleFactor of [1.5, 1.25]) { // twice: the watch must survive the first change
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: false })
+    await page.evaluate(`density.dispatchEvent(new Event('change'))`)
+    await expect.poll(async () => Number(await attribute(page, 'width'))).toBe(Math.round(width * deviceScaleFactor))
+  }
+})
+
+test('the canvas shows the stack, the empty tile and the sea where they belong', async ({ page, hasTouch }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const color = async (id: string, dx: number, dy: number) => { // offset from the ground centre in tile radii
+    const p = await tilePoint(page, id), c = await camera(page), r = c.r * c.zoom
+    return page.evaluate(`(() => {
+      const canvas = document.querySelector('canvas'), k = canvas.width / canvas.clientWidth
+      const d = canvas.getContext('2d').getImageData(${p.x + dx * r} * k, ${p.y + dy * r} * k, 1, 1).data
+      return '#' + [...d].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('')
+    })()`)
+  }
+  const check = async () => {
+    expect(await color('TH-50', 0, -1.32)).toBe('#ff5c9a') // three layers: 0.3 + 3 * 0.34 high
+    expect(await color('TH-58', 0, -0.3)).toBe('#f3f5ff')
+    expect(await color('TH-50', -0.9, -1.8)).toMatch(/^#(2444c4|2a4bcd|3a60e2)$/) // just above the left shoulder
+  }
+  await check()
+  await tapTile(page, 'TH-50', hasTouch) // zooms to 3
+  await expect(map(page)).toHaveAttribute('data-tapped', 'TH-50')
+  await check()
+  for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'ซูมเข้า' }).click()
+  await check() // close enough for tiles to be drawn without cached images
 })

@@ -1,11 +1,11 @@
 import { type LandmarkId, type Tile, TILES } from '../data/provinces.ts'
-import { type Camera, type Rect, type Size, worldOrigin } from './camera.ts'
-import { hexCorners, type Placed, type Point, TILT } from './geometry.ts'
+import { type Camera, type Insets, type Rect, type Size, worldOrigin } from './camera.ts'
+import { hexCorners, hitTest, type Placed, type Point, TILT } from './geometry.ts'
 
 export type GroupId = 'friends' | 'family' | 'solo'
 export type TileState = { layers: GroupId[]; count: number; landmark: LandmarkId | null; label?: string }
 export type Scene = { tiles: Record<string, TileState>; selected: string | null }
-export type View = Size & { r: number } // r: tile radius in px at zoom 1
+export type View = Size & { r: number; pad: Insets } // r: tile radius in px at zoom 1
 
 const MAX_LAYERS = 5
 const HALF = (Math.sqrt(3) / 2) * TILT // centre to top or bottom edge of a hexagon at r = 1
@@ -26,7 +26,7 @@ export function mapBounds(r: number): Rect {
   }
 }
 
-/** Every tile where drawMap puts it, for hitTest. */
+/** Every tile where drawMap puts it. */
 export function placeTiles(scene: Scene, cam: Camera, view: View): Placed[] {
   const r = view.r * cam.zoom, o = worldOrigin(cam, view)
   return TILES.map(t => ({
@@ -211,28 +211,32 @@ function groundPaths() {
 }
 
 // ---------- labels
-type Spot = { text: string; x: number; y: number; foot: number; width: number } // x, y: centre of the top face; foot: from there down to the ground edge
+type Spot = { id: string; text: string; x: number; y: number; foot: number; width: number } // x, y: centre of the top face; foot: from there down to the ground edge
 type Obstacle = Point & { foot: number; weight: number } // a tile, placed like a Spot, and how bad it is to cover it
-type Box = { text: string; x: number; y: number; width: number; height: number }
+type Box = { id: string; text: string; x: number; y: number; width: number; height: number }
 
-const cross = (a: Box, b: Omit<Box, 'text'>) =>
+const cross = (a: Box, b: Omit<Box, 'id' | 'text'>) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
-/** Picks the side of each tile where its label hides least, nearest tile first. A label with no free side between left and right is left out. */
-export function labelBoxes(spots: Spot[], r: number, tiles: Obstacle[], taken: Box[] = [], left = -Infinity, right = Infinity): Box[] {
+const EVERYWHERE: Rect = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
+
+/** Picks the side of each tile where its label hides least, nearest tile first. A label with no free side inside room is left out. */
+export function labelBoxes(spots: Spot[], r: number, tiles: Obstacle[], taken: Box[] = [], room = EVERYWHERE): Box[] {
   const placed: Box[] = []
-  for (const { text, x, y, foot, width } of [...spots].sort((a, b) => b.y + b.foot - a.y - a.foot)) {
+  for (const { id, text, x, y, foot, width } of [...spots].sort((a, b) => b.y + b.foot - a.y - a.foot)) {
     const cost = (b: Box) => tiles.reduce((sum, t) => sum + ((t.x !== x || t.y !== y)
       && cross(b, { x: t.x - 0.7 * r, y: t.y - HALF * r, width: 1.4 * r, height: HALF * r + t.foot }) ? t.weight : 0), 0)
     const { height } = LABEL, beside = r + 4, middle = y - height / 2
+    const centred = Math.max(room.left, Math.min(x - width / 2, room.right - width))
     const best = [
       { x: x + beside, y: middle },
       { x: x - beside - width, y: middle },
-      { x: x - width / 2, y: y + foot + 2 },
-      { x: x - width / 2, y: y - HALF * r - height - 2 },
-    ].map(p => ({ text, ...p, width, height }))
+      { x: centred, y: y + foot + 2 },
+      { x: centred, y: y - HALF * r - height - 2 },
+    ].map(p => ({ id, text, ...p, width, height }))
       .map((box, i) => ({ box, cost: cost(box) + i })) // i: prefer the earlier side when little is gained
-      .filter(({ box }) => box.x >= left && box.x + width <= right && ![...placed, ...taken].some(p => cross(box, p)))
+      .filter(({ box: b }) => b.x >= room.left && b.x + width <= room.right && b.y >= room.top && b.y + height <= room.bottom)
+      .filter(({ box }) => ![...placed, ...taken].some(p => cross(box, p)))
       .sort((a, b) => a.cost - b.cost)[0]
     if (best) placed.push(best.box)
   }
@@ -246,27 +250,38 @@ export async function loadLabelFont() {
   fontReady = true
 }
 
-const badgeWidth = (count: number) => 14 + 8 * String(count).length
-const badgeBox = (l: Look, x: number, y: number, r: number): Box => { // on the front face, clear of the landmark
-  const width = badgeWidth(l.state!.count)
-  return { text: String(l.state!.count), x: x - width / 2, y: y + (HALF - l.height / 2) * r - 10, width, height: 20 }
-}
-const hasBadge = (l: Look) => fontReady && (l.state?.count ?? 0) > MAX_LAYERS
+// Laid out from the zoom alone, never from the pan: tags do not jump while the map is dragged and a drag costs no layout.
+let layout: { looks: Look[]; r: number; free: string; boxes: Box[] } | null = null
 
-// Laid out from the zoom alone, never from the pan: labels do not jump while the map is dragged and a drag costs no layout.
-let layout: { looks: Look[]; r: number; width: number; boxes: Box[] } | null = null
-function labelLayout(ctx: CanvasRenderingContext2D, all: Look[], r: number, zoom: number, view: Size): Box[] {
-  if (layout?.looks === all && layout.r === r && layout.width === view.width) return layout.boxes
-  const place = (l: Look) => ({ x: l.tile.pos.x * r, y: (l.tile.pos.y - l.height) * r, foot: (l.height + HALF) * r })
-  const spots = all.filter(l => l.state?.label).map(l => {
-    const text = l.state!.label!
-    return { ...place(l), text, width: ctx.measureText(text).width + 18 }
+/** Trip counts above five and labels, relative to worldOrigin. */
+function tags(ctx: CanvasRenderingContext2D, all: Look[], zoom: number, view: View): Box[] {
+  const r = view.r * zoom
+  const width = view.width - view.pad.left - view.pad.right, height = view.height - view.pad.top - view.pad.bottom
+  const free = `${width} ${height}`
+  if (layout?.looks === all && layout.r === r && layout.free === free) return layout.boxes
+  const spot = (l: Look, text: string, space: number): Spot => ({
+    id: l.tile.id, text, x: l.tile.pos.x * r, y: (l.tile.pos.y - l.height) * r, foot: (l.height + HALF) * r,
+    width: ctx.measureText(text).width + space,
   })
-  const { left, right } = mapBounds(r), middle = (left + right) / 2, reach = (view.width / 2) * Math.max(1, zoom)
-  const boxes = labelBoxes(spots, r, all.map(l => ({ ...place(l), weight: l.layers.length ? 10 : 1 })),
-    all.filter(hasBadge).map(l => badgeBox(l, l.tile.pos.x * r, l.tile.pos.y * r, r)), middle - reach, middle + reach)
-  layout = { looks: all, r, width: view.width, boxes }
-  return boxes
+  // on the left corner of the top face: a landmark stands in the middle, labels go right first
+  const badges = all.filter(l => (l.state?.count ?? 0) > MAX_LAYERS).map(l => spot(l, String(l.state!.count), 14))
+    .map(({ id, text, x, y, width }) => ({ id, text, x: x - r - width / 2, y: y - 10, width, height: 20 }))
+  // what fit leaves free around the middle of the map, growing with the zoom
+  const map = mapBounds(r), k = Math.max(1, zoom) / 2
+  const x = (map.left + map.right) / 2, y = (map.top + map.bottom) / 2
+  const room = { left: x - width * k, right: x + width * k, top: y - height * k, bottom: y + height * k }
+  const labels = labelBoxes(all.filter(l => l.state?.label).map(l => spot(l, l.state!.label!, 18)), r,
+    all.map(l => ({ ...spot(l, '', 0), weight: l.layers.length ? 10 : 1 })), badges, room)
+  layout = { looks: all, r, free, boxes: [...badges, ...labels] }
+  return layout.boxes
+}
+
+/** The tile a tap at p means: a label or count as last drawn, else the tile itself. */
+export function tileAt(scene: Scene, p: Point, cam: Camera, view: View): string | null {
+  const o = worldOrigin(cam, view)
+  const tag = layout?.boxes.find(b =>
+    p.x >= o.x + b.x && p.x <= o.x + b.x + b.width && p.y >= o.y + b.y && p.y <= o.y + b.y + b.height)
+  return tag?.id ?? hitTest(p, placeTiles(scene, cam, view), view.r * cam.zoom)
 }
 
 function drawTag(ctx: CanvasRenderingContext2D, b: Box, x: number, y: number) {
@@ -312,13 +327,9 @@ export function drawMap(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera
       ctx.lineJoin = 'round'
       ctx.stroke()
     }
-    if (hasBadge(look)) {
-      const b = badgeBox(look, x, y, r)
-      drawTag(ctx, b, b.x, b.y)
-    }
   }
   if (fontReady)
-    for (const b of labelLayout(ctx, all, r, cam.zoom, view)) {
+    for (const b of tags(ctx, all, cam.zoom, view)) {
       const x = o.x + b.x, y = o.y + b.y
       if (x < view.width && x + b.width > 0 && y < view.height && y + b.height > 0) drawTag(ctx, b, x, y)
     }
