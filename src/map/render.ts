@@ -1,5 +1,5 @@
 import { type LandmarkId, type Tile, TILES } from '../data/provinces.ts'
-import { placeName } from '../data/trips.ts'
+import { MAX_LAYERS, placeName } from '../data/trips.ts'
 import { type Camera, type Insets, type Rect, type Size, worldOrigin } from './camera.ts'
 import { hexCorners, hitTest, type Placed, type Point, TILT } from './geometry.ts'
 import type { Pose } from './motion.ts'
@@ -37,7 +37,6 @@ export type Act = {
 export type Acts = { tiles: Map<string, Act>; drop?: { id: string; group: GroupId; ms: number; pose: Pose } }
 export const STILL: Acts = { tiles: new Map() }
 
-const MAX_LAYERS = 5
 export const HALF = (Math.sqrt(3) / 2) * TILT // centre to top or bottom edge of a hexagon at r = 1
 const LABEL = { size: 13, height: 25, font: '600 13px "IBM Plex Sans Thai", sans-serif' }
 const TOY_TOP = 1.5 // of the tallest toy above the top face, in tile radii
@@ -136,6 +135,7 @@ function lookUp(tiles: Scene['tiles']): Look[] {
   if (tiles === looksOf) return looks
   const heightOf = (id?: string) => tileHeight((id && tiles[id]?.layers.length) || 0, 1)
   looksOf = tiles
+  const last = looks
   looks = NORTH_TO_SOUTH.map(({ tile, n, nw }) => {
     const state = tiles[tile.id] as TileState | undefined
     const layers = state?.layers ?? []
@@ -143,7 +143,7 @@ function lookUp(tiles: Scene['tiles']): Look[] {
     const toy = layers.length ? state!.landmark : ghostOf(tile)
     return { tile, state, layers, height, shadeN, shadeNW, toy, key: keyOf(tile, layers, shadeN, shadeNW) }
   })
-  const used = new Set<string | null>(looks.flatMap(l => [l.key, l.toy]))
+  const used = new Set<string | null>([...last, ...looks].flatMap(l => [l.key, l.toy])) // the last ones too: a group switched off mostly comes back
   for (const key of images.keys()) if (!used.has(key)) images.delete(key)
   return looks
 }
@@ -392,7 +392,7 @@ function tags(ctx: CanvasRenderingContext2D, all: Look[], selected: string | nul
   if (layout?.looks === all && layout.r === r && layout.selected === selected && layout.free === free) return layout.boxes
   const spot = (l: Look, text: string, space: number): Spot => ({
     id: l.tile.id, text, x: l.tile.pos.x * r, y: (l.tile.pos.y - l.height) * r, foot: (l.height + HALF) * r,
-    width: ctx.measureText(text).width + space,
+    width: (text ? ctx.measureText(text).width : 0) + space,
     pin: Math.min(0.68, 0.37 + 0.0087 * r),
   })
   // on the left corner of the top face: a landmark stands in the middle, labels go right first

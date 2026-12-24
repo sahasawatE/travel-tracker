@@ -1,5 +1,5 @@
-import { type MouseEvent, useLayoutEffect, useRef } from 'react'
-import { formatDates, placeName, type Trip } from '../data/trips.ts'
+import { useLayoutEffect, useRef } from 'react'
+import { formatDates, MAX_LAYERS, placeName, type Trip } from '../data/trips.ts'
 import { TILES } from '../data/provinces.ts'
 import type { MapHandle } from '../map/MapView.tsx'
 import { OPEN_MS } from '../map/motion.ts'
@@ -9,7 +9,7 @@ import { Add, Back, Chevron, Faces, type Filter, Link, Meeple, SmallSheet, Stack
 
 const R = 78, LAYER = 26 // of the layers taken apart, from province() in design/source/c_b2.py
 
-type Props = Pick<Filter, 'trips' | 'onShowAll'> & { tileId: string; shown: Trip[]; onAdd: (e: MouseEvent, tileId: string) => void; locate: MapHandle['locate'] }
+type Props = Pick<Filter, 'trips' | 'onShowAll'> & { tileId: string; shown: Trip[]; onAdd: (tileId: string) => void; locate: MapHandle['locate'] }
 
 /**
  * Lets the layers fly from their stack on the map, r wide at x, y, to their places in the list.
@@ -17,7 +17,7 @@ type Props = Pick<Filter, 'trips' | 'onShowAll'> & { tileId: string; shown: Trip
  */
 function separate(list: HTMLElement, sky: HTMLElement, { x, y, r }: { x: number; y: number; r: number }): () => void {
   const options = { duration: OPEN_MS, easing: 'cubic-bezier(.215, .61, .355, 1)' } // close to the way of the camera
-  const rows = [...list.children], layers = Math.min(5, rows.length), box = sky.getBoundingClientRect()
+  const rows = [...list.children], layers = Math.min(MAX_LAYERS, rows.length), box = sky.getBoundingClientRect()
   const top = { x: R + 1, y: HALF * R + 1 }, transformOrigin = `${top.x}px ${top.y}px` // centre of the top face inside the picture
   const moves = rows.flatMap((row, i) => {
     const stack = row.querySelector('.stack')!, end = stack.getBoundingClientRect(), copy = stack.cloneNode(true) as SVGElement
@@ -53,7 +53,7 @@ export function ProvinceSheet({ tileId, trips, shown, onShowAll, onAdd, locate }
   }, [locate, tileId])
   const here = shown.filter(t => t.tileId === tileId)
   const name = placeName(tileId)
-  const add = <Add onAdd={e => onAdd(e, tileId)}>เพิ่มทริปที่{name}</Add>
+  const add = <Add onAdd={() => onAdd(tileId)}>เพิ่มทริปที่{name}</Add>
   const hidden = trips.filter(t => t.tileId === tileId).length - here.length
   if (!here.length) {
     return (

@@ -821,6 +821,33 @@ legend {
   cursor: default;
 }
 
+/* little room above the keyboard: the search box moves over the title, and its results reach down to the keyboard */
+.choose.short > header {
+  visibility: hidden;
+}
+
+.choose.short .search {
+  position: absolute;
+  top: calc(var(--seen-top) + var(--edge-top) + 4px);
+  right: 0;
+  left: 0;
+}
+
+.choose.short .free {
+  margin-top: 64px; /* the box has left its place */
+}
+
+.choose.short .found {
+  top: 54px;
+  max-height: calc(var(--seen-height) - var(--edge-top) - 60px);
+}
+
+.choose.short .found p:not(:only-child) { /* still read out */
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* the form: a look at the tile, then the fields, then the button */
 .form > header {
   position: relative;
@@ -1584,6 +1611,10 @@ main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
     bottom: auto;
   }
 
+  .choose.short {
+    top: 0;
+  }
+
   .choose .sheet {
     border-radius: 16px;
   }
@@ -1623,10 +1654,6 @@ main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
     background: none;
     color: var(--link);
     font-weight: 700;
-  }
-
-  .form.typing {
-    top: var(--seen-top);
   }
 
   .list {

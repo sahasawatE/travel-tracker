@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { check, dayOf, type Draft, EMPTY, findTiles, knownPeople, toTrip, withEnd, withStart } from './draft.ts'
+import { check, christian, dayOf, type Draft, EMPTY, findTiles, knownPeople, toTrip, withEnd, withStart } from './draft.ts'
 import { SAMPLE } from './sample.ts'
 
 const names = (query: string) => findTiles(query).map(t => t.name)
@@ -39,6 +39,31 @@ test('name and dates are required and must make sense', () => {
   expect(Object.keys(check(draft({ end: '2026-01-22' }), today))).toEqual(['end'])
   expect(Object.keys(check(draft({ start: '12024-01-01' }), today))).toEqual(['start']) // could never be read again
   expect(Object.keys(check(draft({ start: '0026-01-01' }), today))).toEqual(['start'])
+})
+
+test('Buddhist years become Christian ones, also when only one of the two dates was corrected', () => {
+  expect(christian('2568-01-23')).toBe('2025-01-23')
+  expect(christian('2400-01-01')).toBe('1857-01-01')
+  expect(christian('2399-12-31')).toBe('2399-12-31')
+  expect(christian('2568-02-29')).toBe('2568-02-29') // 2025 has no such day: left to be refused
+  expect(christian('')).toBe('')
+  const today = '2026-01-25', typed = withStart(withEnd(withStart(EMPTY, '2568-01-23'), '2568-01-25'), '2025-01-23')
+  expect(check({ ...typed, title: 'ปัว' }, today)).toEqual({})
+  expect(toTrip(typed, 'TH-55', 'solo')).toMatchObject({ start: '2025-01-23', end: '2025-01-25' })
+  expect(Object.keys(check(draft({ start: '2568-02-29', end: '2568-02-29' }), today))).toEqual(['start'])
+})
+
+test('a trip lasts at most 365 days, and the end is judged even while the start is wrong', () => {
+  const today = '2026-01-25', start = '2025-01-10'
+  expect(check(draft({ start, end: '2026-01-10' }), today)).toEqual({})
+  expect(check(draft({ start, end: '2026-01-11' }), today)).toEqual({ end: 'วันกลับห่างจากวันไปเกิน 1 ปี' })
+  expect(Object.keys(check(draft({ start: '2026-02-10', end: '2026-02-01' }), today))).toEqual(['start', 'end'])
+  expect(Object.keys(check(draft({ start: '', end: '0026-01-01' }), today))).toEqual(['start', 'end'])
+})
+
+test('invisible characters do not count as a name, and do not split words', () => {
+  expect(Object.keys(check(draft({ title: '\u200b\u200d \u2060\ufe0f\u3164' }), '2026-01-25'))).toEqual(['title'])
+  expect(toTrip(draft({ title: 'ปัว\u200bหน้า\u200bหนาว 👨‍👩‍👧', person: '\u200b' }), 'TH-55', 'solo')).toMatchObject({ title: 'ปัวหน้าหนาว 👨‍👩‍👧', people: [] })
 })
 
 test('the day is the one on the clock here, not in London', () => {

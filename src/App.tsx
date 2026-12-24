@@ -1,4 +1,4 @@
-import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import './app.css'
 import { type Draft, EMPTY, toTrip } from './data/draft.ts'
@@ -45,7 +45,25 @@ function store(trip: Trip, shown: Trip[]): ReturnType<typeof addTrip> {
   }
 }
 
-const DOUBLE_TAP_MS = 350
+const PAIR_MS = 500, PAIR_PX = 40 // two taps closer than this in time and place are a double one
+/** Handlers that drop the second tap of a double one when the first has opened another screen: it is not meant for what lies there now. */
+function useSingleTaps(path: string) {
+  type Press = { path: string; at: number; x: number; y: number }
+  const presses = useRef<Press[]>([]) // the last two
+  return {
+    onPointerDownCapture({ timeStamp: at, clientX: x, clientY: y }: PointerEvent) {
+      presses.current = [...presses.current.slice(-1), { path, at, x, y }]
+    },
+    onClickCapture(e: MouseEvent) {
+      const [first, second] = presses.current
+      if (!e.detail || !second || first.path === path) return // detail 0: a key
+      if (e.detail === 1 && second.at - first.at > PAIR_MS || Math.hypot(second.x - first.x, second.y - first.y) > PAIR_PX) return
+      second.path = first.path // a third one is not meant either
+      e.preventDefault()
+      e.stopPropagation()
+    },
+  }
+}
 
 export default function App() {
   const [{ trips, damaged }, setStored] = useState(load)
@@ -53,7 +71,7 @@ export default function App() {
   const [added, setAdded] = useState<{ drop: Drop; title: string }>()
   const [visible, setVisible] = useState<Set<GroupId>>(ALL)
   const path = usePath()
-  const root = useRef<HTMLElement>(null)
+  const root = useRef<HTMLElement>(null), singleTaps = useSingleTaps(path)
   const shown = useMemo(() => newestFirst(trips, visible), [trips, visible])
   const landed = added?.drop.id
   const tiles = useMemo(() => buildScene(trips, visible, landed), [trips, visible, landed])
@@ -116,10 +134,7 @@ export default function App() {
     root.current!.querySelector('h1')!.focus() // the button that had it is gone
   }
 
-  const savedAt = useRef(-Infinity)
-  function onAdd({ nativeEvent }: MouseEvent, tileId?: string) {
-    // The second of two quick taps on "save" lands here, on the button that has just taken its place.
-    if ((nativeEvent as PointerEvent).pointerType !== 'mouse' && nativeEvent.detail && performance.now() - savedAt.current < DOUBLE_TAP_MS) return
+  function onAdd(tileId?: string) {
     if (tileId) choose(tileId)
     go(addPath(tileId), '.primary')
   }
@@ -127,7 +142,6 @@ export default function App() {
     const trip: Trip = { id: newId(), ...toTrip(draft, formTile!, group) }
     const next = store(trip, trips)
     if (typeof next === 'string') return FAILURES[next]
-    savedAt.current = performance.now()
     leaveForMap(() => {
       const on = new Set([...visible, trip.group])
       setStored({ ...next, damaged: damaged || next.damaged })
@@ -159,9 +173,9 @@ export default function App() {
   else if (lost) screen = <SmallSheet title={path.startsWith('/t/') ? 'ไม่พบทริปนี้' : 'ไม่พบจังหวัดนี้'} text="ลิงก์อาจไม่ถูกต้อง หรือไม่มีข้อมูลนี้ในเครื่อง" />
 
   return (
-    <main ref={root}>
+    <main ref={root} {...singleTaps}>
       {screen}
-      {!tile && <Home {...filter} shown={shown} tiles={tiles} damaged={damaged} onAdd={onAdd} covered={!!screen} />}
+      {!tile && <Home {...filter} shown={shown} tiles={tiles} damaged={damaged} onAdd={() => onAdd()} covered={!!screen} />}
       <p className="aside" role="status">{added && `วางทริป ${added.title} ที่${placeName(added.drop.id)}แล้ว`}</p>
       <MapView ref={map} scene={scene} onTapTile={onTapTile} drop={added?.drop} {...place} />
     </main>

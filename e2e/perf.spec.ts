@@ -13,12 +13,13 @@ test('a slow phone keeps up while the map is panned and pinched, groups are swit
   await expect(status.getByRole('columnheader', { name: 'วาด p95' })).toBeVisible()
   const results: Result[] = JSON.parse((await status.getAttribute('data-results'))!)
   console.table(results)
+  const table = results.map(r => JSON.stringify(r)).join('\n') // in every message: the one row that failed says little
   expect(results).toHaveLength(7)
   for (const { name, frames, draw95, slow } of results) {
-    expect(frames, name).toBeGreaterThan(20) // enough of them for a p95
-    expect(draw95, name).toBeLessThanOrEqual(10)
+    expect(frames, `${name}\n${table}`).toBeGreaterThan(20) // enough of them for a p95
+    expect(draw95, `${name}\n${table}`).toBeLessThanOrEqual(10)
     // Without a GPU even the empty sea takes longer than a frame here, so whole frames count only where there is one.
-    if (project.name === 'perf-gpu') expect(slow, name).toBeLessThanOrEqual(0.05)
+    if (project.name === 'perf-gpu') expect(slow, `${name}\n${table}`).toBeLessThanOrEqual(0.05)
   }
 })
 

@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { Trip } from '../data/trips.ts'
 import { hexCorners } from '../map/geometry.ts'
 import { COLORS, type GroupId, HALF, MEEPLE, SIDES } from '../map/render.ts'
@@ -73,7 +73,7 @@ export const Close = ({ onClick }: { onClick: () => void }) => <button type="but
 export const WholeMap = () => <Link to="/" className="whole-map"><Arrow />แผนที่ทั้งหมด</Link>
 export const Chevron = () => <svg className="chevron" width="11" height="18" viewBox="0 0 11 18" aria-hidden="true"><path d="m2 2 7 7-7 7" /></svg>
 
-export function Add({ children, onAdd }: { children: ReactNode; onAdd: (e: MouseEvent) => void }) {
+export function Add({ children, onAdd }: { children: ReactNode; onAdd: () => void }) {
   return (
     <button type="button" className="primary" onClick={onAdd}>
       <svg width="16" height="16" aria-hidden="true"><path d="M1 8H15M8 1V15" /></svg>

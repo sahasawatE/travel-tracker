@@ -1,12 +1,11 @@
-import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { check, dayOf, type Draft, type Errors, findTiles, FIRST_DAY, knownPeople, withEnd, withName, withStart } from '../data/draft.ts'
-import { formatDates, isDate, placeName, type Trip } from '../data/trips.ts'
+import { type Dispatch, type FormEvent, type KeyboardEvent, type ReactNode, type SetStateAction, useEffect, useId, useRef, useState } from 'react'
+import { check, christian, dayOf, type Draft, type Errors, findTiles, FIRST_DAY, knownPeople, withEnd, withName, withStart } from '../data/draft.ts'
+import { formatDates, isDate, MAX_LAYERS, placeName, type Trip } from '../data/trips.ts'
 import type { GroupId, TileState } from '../map/render.ts'
 import { GROUPS, NAMES } from './groups.ts'
 import { Back, Close, Face, Meeple, Stack } from './pieces.tsx'
 
 const MAX = { title: 80, name: 40, stop: 60, note: 1000 }
-const MAX_LAYERS = 5
 
 type Common = { trips: Trip[]; state?: TileState; onClose: () => void }
 
@@ -42,9 +41,11 @@ export function ChoosePlace({ tileId, trips, state, onChoose, onUse, onClose }: 
         {query.trim() && (
           <div className="found">
             <p role="status">{found.length ? `พบ ${found.length} จังหวัด` : `ไม่พบจังหวัดที่ชื่อ “${query.trim()}”`}</p>
-            <ul>
-              {found.map(t => <li key={t.id}><button type="button" onClick={() => choose(t.id)}>{t.name}</button></li>)}
-            </ul>
+            {found.length > 0 && (
+              <ul>
+                {found.map(t => <li key={t.id}><button type="button" onClick={() => choose(t.id)}>{t.name}</button></li>)}
+              </ul>
+            )}
           </div>
         )}
       </form>
@@ -71,7 +72,7 @@ type FormProps = Common & {
   tileId: string
   draft: Draft
   group: GroupId
-  onChange: (draft: Draft) => void
+  onChange: Dispatch<SetStateAction<Draft>>
   onPlace: () => void
   onSave: () => string | null // why it was not saved
 }
@@ -83,18 +84,17 @@ export function TripForm({ tileId, trips, state, draft, group, onChange, onPlace
   const saved = useRef(false)
   const form = useRef<HTMLFormElement>(null)
   const screen = useKeyboard()
-  const [today] = useState(() => dayOf(new Date()))
-  const id = useId()
+  const id = useId(), today = dayOf()
   const errors: Errors = tried ? check(draft, today) : {}
   const name = placeName(tileId), nth = trips.filter(t => t.tileId === tileId).length + 1
-  const set = (part: Partial<Draft>) => onChange({ ...draft, ...part })
-  const { start, end } = draft
+  const set = (part: Partial<Draft>) => onChange(d => ({ ...d, ...part }))
+  const { start, end } = draft, from = christian(start), to = christian(end)
 
   function save(e: FormEvent) {
     e.preventDefault()
     if (saved.current) return // the second tap of two
     setTried(true)
-    const [first] = Object.keys(check(draft, dayOf(new Date())))
+    const [first] = Object.keys(check(draft, dayOf()))
     if (first) {
       setFailure(null)
       return form.current!.querySelector<HTMLElement>(`[name=${first}]`)!.focus()
@@ -136,15 +136,15 @@ export function TripForm({ tileId, trips, state, draft, group, onChange, onPlace
           <div className="dates">
             <div className="field">
               <label htmlFor={`${id}start`}>วันไป</label>
-              <input {...field('start')} type="date" min={FIRST_DAY} max={today} value={start} onChange={e => onChange(withStart(draft, e.target.value))} />
+              <input {...field('start')} type="date" min={FIRST_DAY} max={today} value={start} onChange={({ target: { value } }) => onChange(d => withStart(d, value))} onBlur={() => from !== start && onChange(d => withStart(d, from))} />
               {error('start')}
             </div>
             <div className="field">
               <label htmlFor={`${id}end`}>วันกลับ</label>
-              <input {...field('end')} type="date" min={start || FIRST_DAY} max="9999-12-31" value={end} onChange={e => onChange(withEnd(draft, e.target.value))} />
+              <input {...field('end')} type="date" min={from || FIRST_DAY} max="9999-12-31" value={end} onChange={({ target: { value } }) => onChange(d => withEnd(d, value))} onBlur={() => to !== end && onChange(d => withEnd(d, to))} />
               {error('end')}
             </div>
-            {isDate(start) && isDate(end) && start <= end && <p className="chosen" role="status">{formatDates(start, end)}</p>}
+            {isDate(from) && isDate(to) && from <= to && <p className="chosen" role="status">{formatDates(from, to)}</p>}
           </div>
 
           <fieldset className="field">
@@ -218,7 +218,7 @@ function Names({ title, one, hint, limit, known, chosen, text, onChange, childre
 
 /**
  * Fits a screen into what an on-screen keyboard leaves free: it covers the page without telling the layout.
- * The screen gets --top and --height of that area, and the class typing while a keyboard is up.
+ * The screen gets --seen-top and --seen-height of that area, the class typing while a keyboard is up, and short when that leaves little.
  */
 function useKeyboard() {
   const ref = useRef<HTMLDivElement>(null)
@@ -232,6 +232,7 @@ function useKeyboard() {
       screen.style.setProperty('--seen-top', `${view.offsetTop}px`)
       screen.style.setProperty('--seen-height', `${view.height}px`)
       screen.classList.toggle('typing', typing)
+      screen.classList.toggle('short', typing && view.height < 360)
       if (typing && height !== view.height && screen.contains(document.activeElement)) document.activeElement!.scrollIntoView({ block: 'nearest' })
       height = view.height
     }

@@ -147,26 +147,32 @@ test('a flick glides on, stops dead at the next touch, and that touch is not a t
   await page.getByRole('button', { name: 'ซูมเข้า' }).click()
   const cdp = await page.context().newCDPSession(page)
   const y = (await tilePoint(page, 'TH-30')).y // a row of land, so that a wrong tap would hit a tile
+  // The test turns the clock of the page, which also stamps the touches: a busy machine changes nothing.
   const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
     cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ id: 1, x, y }] })
-  const now = async () => {
-    await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+  const after = async (ms: number) => {
+    await page.clock.runFor(ms)
     return JSON.parse(await attribute(page, 'data-camera')) as Camera
   }
+  const held = await camera(page)
+  await page.clock.install()
+  await page.clock.pauseAt(Date.now() + 1000)
 
   await touch('touchStart', 300)
-  const held = await camera(page)
-  for (let x = 280; x >= 160; x -= 20) await touch('touchMove', x)
+  for (let x = 280; x >= 160; x -= 20) {
+    await after(30)
+    await touch('touchMove', x)
+  }
   await touch('touchEnd')
-  await page.waitForTimeout(60)
+  await after(60)
   await touch('touchStart', 200)
-  const stopped = await now()
+  const stopped = await after(50)
   expect(stopped.x).toBeGreaterThan(held.x + 140 / held.zoom + 5) // further than the finger went
-  await page.waitForTimeout(500)
-  expect(await now()).toEqual(stopped)
+  expect(await after(500)).toEqual(stopped)
   await touch('touchEnd')
-  await camera(page)
+  await after(50)
   expect(await attribute(page, 'data-tapped')).toBeNull()
+  await page.clock.resume()
 
   await page.touchscreen.tap(200, y) // the same spot at rest does hit a tile
   await expect(map(page)).toHaveAttribute('data-tapped', /TH/)

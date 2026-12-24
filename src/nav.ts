@@ -54,7 +54,16 @@ export function leaveForMap(arrived?: () => void) {
     land()
     return changed()
   }
-  addEventListener('popstate', land, { once: true, capture: true }) // before the app hears of it
+  const landed = () => {
+    clearTimeout(late)
+    land()
+  }
+  addEventListener('popstate', landed, { once: true, capture: true }) // before the app hears of it
+  const late = setTimeout(() => { // a browser says nothing when it has fewer entries behind this one
+    removeEventListener('popstate', landed, { capture: true })
+    land()
+    changed()
+  }, 500)
   history.go(-steps)
 }
 

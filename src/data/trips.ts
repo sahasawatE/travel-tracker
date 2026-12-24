@@ -7,7 +7,8 @@ const KEY = 'trips', DAMAGED_KEY = 'trips.damaged'
 const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
 const SHORT: Record<string, string> = { 'กรุงเทพมหานคร': 'กรุงเทพฯ', 'พระนครศรีอยุธยา': 'อยุธยา' }
 const TILE = new Map(TILES.map(t => [t.id, t]))
-const MAX_LAYERS = 5, MAX_LABELS = 8
+export const MAX_LAYERS = 5 // one per trip; a tile with more shows their number
+const MAX_LABELS = 8
 
 /** Read from the string, not through Date, which would shift the day in some time zones. */
 export function formatDates(start: string, end: string): string {

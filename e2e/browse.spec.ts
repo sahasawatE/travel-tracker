@@ -205,6 +205,7 @@ test('unknown and hidden places never leave a blank screen', async ({ page, hasT
   }
   await page.evaluate(`history.pushState(null, '', '/t/%E0%A4%A?demo'); dispatchEvent(new PopStateEvent('popstate'))`)
   await expect(heading(page)).toHaveText('ไม่พบทริปนี้')
+  await page.waitForTimeout(550) // sooner it would be the second tap of a double one
   await back(page).click()
 
   await row(page, 'หนาวแรกบนดอย').first().click()

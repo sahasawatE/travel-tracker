@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 import { attribute, camera, expectInFreeArea, freeArea, map, riseOf, tapTile, tilePoint } from './helpers.ts'
 
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
@@ -21,10 +21,20 @@ async function open(page: Page, path = '/') {
   await page.goto(path)
   await expect(map(page)).toHaveAttribute('data-camera', /zoom/)
 }
+/** No person is quicker with the next button; the app takes a second tap on one spot for a double one. */
+const pause = (page: Page) => page.waitForTimeout(550)
+/** Step 1 by search. */
+async function choose(page: Page, name: string) {
+  await search(page).fill(name)
+  await page.keyboard.press('Enter')
+  await pause(page)
+  await button(page, 'ใช้จังหวัดนี้').click()
+}
 async function fill(page: Page, title = 'ปัวหน้าหนาว', start = '2025-01-23', end = '2025-01-25') {
   await page.getByLabel('ชื่อทริป').fill(title)
   await page.getByLabel('วันไป').fill(start)
   await page.getByLabel('วันกลับ').fill(end)
+  await pause(page)
 }
 const twoFrames = (page: Page) => page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
 /** The camera shows the tile in the middle of what home leaves free, as large as in screen 14. */
@@ -168,20 +178,110 @@ test('a trip added in another tab meanwhile is kept and shown', async ({ page, c
 test('two quick taps on save add one trip and stay on the map', async ({ page, hasTouch }) => {
   await open(page)
   await page.getByRole('button', { name: 'เพิ่มทริปแรก' }).click()
-  await search(page).fill('น่าน')
-  await page.keyboard.press('Enter')
-  await button(page, 'ใช้จังหวัดนี้').click()
+  await choose(page, 'น่าน')
   await fill(page)
-  if (hasTouch) {
-    const box = (await save(page).boundingBox())!, x = box.x + 0.75 * box.width, y = box.y + box.height / 2 // where home has its add button
-    await page.touchscreen.tap(x, y)
-    await page.waitForTimeout(80)
-    await page.touchscreen.tap(x, y)
-  } else await save(page).dblclick()
+  await tapTwice(page, save(page), 0.5, hasTouch, 0)
   await expect(heading(page)).toHaveText('Trip Tracker')
   await page.waitForTimeout(400)
   await expect(heading(page)).toHaveText('Trip Tracker')
   expect(await stored(page)).toHaveLength(1)
+})
+
+/** Two taps on one spot, at a share of the width of what is there. */
+async function tapTwice(page: Page, target: Locator, share: number, touch: boolean | undefined, gap = 150) {
+  const box = (await target.boundingBox())!, x = box.x + share * box.width, y = box.y + box.height / 2
+  for (const clickCount of [1, 2]) {
+    if (touch) await page.touchscreen.tap(x, y)
+    else { // as a mouse reports a double click
+      await page.mouse.move(x, y)
+      await page.mouse.down({ clickCount })
+      await page.mouse.up({ clickCount })
+    }
+    if (clickCount === 1) await page.waitForTimeout(gap)
+  }
+  await page.waitForTimeout(300) // whatever the second one does
+}
+
+for (const share of [0.25, 0.75]) {
+  test(`the second of two taps at ${share * 100}% of a button does not reach the screen that the first one opened`, async ({ page, hasTouch }) => {
+    await openWith(page, [trip(1), trip(2)], '/add')
+    await search(page).fill('น่าน')
+    await page.keyboard.press('Enter')
+    await tapTwice(page, button(page, 'ใช้จังหวัดนี้'), share, hasTouch) // the form is empty
+    await expect(page).toHaveURL('/add/TH-55')
+    await expect(page.locator('.error')).toHaveCount(0)
+
+    await fill(page)
+    await page.goBack()
+    await tapTwice(page, button(page, 'ใช้จังหวัดนี้'), share, hasTouch) // the form is ready to be saved
+    await expect(page).toHaveURL('/add/TH-55')
+    expect(await stored(page)).toHaveLength(2)
+
+    await pause(page)
+    await tapTwice(page, save(page), share, hasTouch)
+    await expect(page).toHaveURL('/')
+    await expect(heading(page)).toHaveText('Trip Tracker')
+    expect(await stored(page)).toHaveLength(3)
+
+    await tapTile(page, 'TH-55', hasTouch)
+    await tapTwice(page, page.getByRole('button', { name: 'เพิ่มทริปที่น่าน' }), share, hasTouch)
+    await expect(page).toHaveURL('/add/TH-55')
+    await expect(page.locator('.error')).toHaveCount(0)
+  })
+}
+
+test('a second tap is lost only then: a slow one, a key and other places work', async ({ page, hasTouch }) => {
+  await open(page, '/add/TH-55')
+  await tapTwice(page, page.getByText('ครอบครัว', { exact: true }), 0.5, hasTouch)
+  await expect(page.getByRole('radio', { name: 'ครอบครัว' })).toBeChecked()
+  await page.goto('/add')
+  await search(page).fill('น่าน')
+  await page.keyboard.press('Enter')
+  await button(page, 'ใช้จังหวัดนี้').focus()
+  await page.keyboard.press('Enter')
+  await save(page).focus()
+  await page.keyboard.press('Enter') // at once
+  await expect(page.locator('.error')).toHaveCount(3)
+  if (!hasTouch) return // on a wide screen the two buttons lie apart
+  await page.goBack()
+  await tapTwice(page, button(page, 'ใช้จังหวัดนี้'), 0.5, hasTouch, 900)
+  await expect(page.locator('.error')).toHaveCount(3)
+})
+
+test('closing works after more steps than the browser keeps', async ({ page }) => {
+  await open(page, '/')
+  await page.evaluate(`{
+    for (let depth = 1; depth <= 60; depth++) history.pushState({ depth }, '', depth % 2 ? '/add/TH-55' : '/')
+    history.go(-3)
+  }`)
+  await expect(page).toHaveURL('/add/TH-55')
+  await fill(page)
+  await save(page).click()
+  await expect(heading(page)).toHaveText('Trip Tracker')
+  await expect(page).toHaveURL('/')
+  await expectShown(page, 'TH-55', 1)
+})
+
+test('years typed as Buddhist ones are understood, also when only the start is corrected', async ({ page }) => {
+  await open(page, '/add/TH-55')
+  await page.getByLabel('ชื่อทริป').fill('ปัว')
+  const start = page.getByLabel('วันไป'), end = page.getByLabel('วันกลับ')
+  const type = async (field: Locator, digits: string) => {
+    await field.focus()
+    await page.keyboard.type(digits)
+  }
+  await type(start, '01012568') // reads the same whether the browser puts the day or the month first
+  await expect(start).toHaveValue('2568-01-01')
+  await end.focus()
+  await expect(start).toHaveValue('2025-01-01')
+  await expect(end).toHaveValue('2025-01-01')
+  await type(end, '02022568')
+  await expect(page.getByText('1 ม.ค. - 2 ก.พ. 2568')).toBeVisible()
+  await start.fill('2025-01-03')
+  await expect(end).toHaveValue('2025-02-02')
+  await save(page).click()
+  await expect(heading(page)).toHaveText('Trip Tracker')
+  expect((await stored(page))[0]).toMatchObject({ start: '2025-01-03', end: '2025-02-02' })
 })
 
 test('back goes one step back and keeps the draft; after saving it does not lead into the form', async ({ page, hasTouch }) => {
@@ -192,10 +292,9 @@ test('back goes one step back and keeps the draft; after saving it does not lead
   await page.goBack()
   await expect(page).toHaveURL('/p/TH-55')
   await page.goBack()
+  await pause(page)
   await page.getByRole('button', { name: 'เพิ่มทริป' }).click()
-  await search(page).fill('เลย')
-  await page.keyboard.press('Enter')
-  await button(page, 'ใช้จังหวัดนี้').click()
+  await choose(page, 'เลย')
   await fill(page)
   await page.getByLabel('พิมพ์ชื่อคนที่ไปด้วย').fill('มิน')
   await page.goBack()
@@ -212,6 +311,7 @@ test('back goes one step back and keeps the draft; after saving it does not lead
   await expect(page.getByRole('heading', { level: 2 })).toHaveText('แพร่')
   await button(page, 'ใช้จังหวัดนี้').click()
   await expect(page.getByLabel('ชื่อทริป')).toHaveValue('ปัวหน้าหนาว')
+  await pause(page)
   await save(page).click()
   await expect(page).toHaveURL('/')
   expect((await stored(page)).at(-1)).toMatchObject({ tileId: 'TH-54', people: ['มิน'] })
@@ -244,9 +344,7 @@ test('a trip for a hidden group switches that group on', async ({ page }) => {
   await openWith(page, [trip(1), trip(2, { group: 'family' })])
   await page.getByRole('checkbox', { name: 'ครอบครัว' }).uncheck()
   await page.getByRole('button', { name: 'เพิ่มทริป' }).click()
-  await search(page).fill('เลย')
-  await page.keyboard.press('Enter')
-  await button(page, 'ใช้จังหวัดนี้').click()
+  await choose(page, 'เลย')
   await fill(page)
   await expect(page.getByRole('radio', { name: 'ครอบครัว' })).toBeChecked()
   await save(page).click()
@@ -297,11 +395,10 @@ test('while a trip lands, a drag moves the map and another trip can be added', a
   await page.mouse.up()
 
   await page.getByRole('button', { name: 'เพิ่มทริป' }).click()
-  await search(page).fill('สงขลา')
-  await page.keyboard.press('Enter')
-  await button(page, 'ใช้จังหวัดนี้').click()
+  await choose(page, 'สงขลา')
   await addToNan(page)
-  await page.getByRole('button', { name: 'เพิ่มทริป' }).click({ timeout: 700 })
+  const add = page.getByRole('button', { name: 'เพิ่มทริป' }), { width } = (await add.boundingBox())!
+  await add.click({ timeout: 700, position: { x: width - 12, y: 24 } }) // away from the last click: no double one
   await expect(heading(page)).toHaveText('ไปจังหวัดไหนมา')
   await page.goBack()
   expect(await stored(page)).toHaveLength(2)
@@ -385,6 +482,49 @@ test('reduced motion shows the added trip at once', async ({ page }) => {
 })
 
 // ---------- on a phone
+/** What iOS and Android report for an on-screen keyboard: the page keeps its size, only the part in view shrinks. */
+const keyboard = (page: Page, height: number, top = 0) => page.evaluate(`{
+  Object.defineProperty(visualViewport, 'height', { get: () => ${height}, configurable: true })
+  Object.defineProperty(visualViewport, 'offsetTop', { get: () => ${top}, configurable: true })
+  visualViewport.dispatchEvent(new Event('resize'))
+}`)
+const noKeyboard = (page: Page) => page.evaluate(`{ delete visualViewport.height; delete visualViewport.offsetTop; visualViewport.dispatchEvent(new Event('resize')) }`)
+
+for (const [width, height, left] of [[740, 360, 160], [844, 390, 180], [375, 553, 293], [320, 568, 308], [390, 844, 500]]) {
+  test(`with the keyboard up on ${width} x ${height}, two search results and the form can be used`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await open(page, '/add')
+    await camera(page)
+    const resting = await attribute(page, 'data-camera')
+    await search(page).focus()
+    await keyboard(page, left)
+    const whole = async (target: Locator) => {
+      const box = (await target.boundingBox())!
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.y + box.height).toBeLessThanOrEqual(left)
+      const hit = await target.evaluate((e, [x, y]) => e.contains(e.ownerDocument.elementFromPoint(x, y)), [box.x + box.width / 2, box.y + box.height - 4])
+      expect(hit).toBe(true) // neither cut off nor covered
+    }
+    await search(page).fill('นคร')
+    await whole(search(page))
+    await whole(page.locator('.found li').nth(0))
+    await whole(page.locator('.found li').nth(1))
+    await search(page).fill('ปารีส')
+    await whole(page.getByText('ไม่พบจังหวัดที่ชื่อ “ปารีส”'))
+    expect(await attribute(page, 'data-camera')).toBe(resting) // the map stays put
+    await search(page).fill('นคร')
+    await page.locator('.found li').nth(1).getByRole('button').click()
+    await noKeyboard(page)
+    await expect(heading(page)).toBeVisible()
+
+    await button(page, 'ใช้จังหวัดนี้').click()
+    await page.getByLabel('ชื่อทริป').focus()
+    await keyboard(page, left)
+    await whole(page.getByLabel('ชื่อทริป'))
+    await whole(save(page))
+  })
+}
+
 test('the on-screen keyboard hides neither the field nor the save button', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'touch only')
   await page.setViewportSize({ width: 360, height: 740 })
@@ -392,18 +532,14 @@ test('the on-screen keyboard hides neither the field nor the save button', async
   await camera(page)
   const resting = await attribute(page, 'data-camera')
   await page.getByLabel('บันทึก').focus()
-  await page.evaluate(`{ // what iOS and Android report: the page keeps its size, only the part in view shrinks
-    Object.defineProperty(visualViewport, 'height', { get: () => 440, configurable: true })
-    Object.defineProperty(visualViewport, 'offsetTop', { get: () => 60, configurable: true })
-    visualViewport.dispatchEvent(new Event('resize'))
-  }`)
+  await keyboard(page, 440, 60)
   for (const target of [page.getByLabel('บันทึก'), save(page)]) {
     const box = (await target.boundingBox())!
     expect(box.y).toBeGreaterThanOrEqual(60)
     expect(box.y + box.height).toBeLessThanOrEqual(500)
   }
   expect(await attribute(page, 'data-camera')).toBe(resting) // the map stays put behind it
-  await page.evaluate(`{ delete visualViewport.height; delete visualViewport.offsetTop; visualViewport.dispatchEvent(new Event('resize')) }`)
+  await noKeyboard(page)
   await expect(page.locator('.typing')).toHaveCount(0)
 })
 
@@ -426,7 +562,7 @@ for (const [width, height] of [[360, 740], [320, 568], [740, 360], [1280, 800], 
     await page.keyboard.press('Enter')
     expect(await faults()).toEqual([])
     await button(page, 'ใช้จังหวัดนี้').click()
-    await save(page).click() // with all errors
+    await save(page).press('Enter') // with all errors. A second click on the same spot would not count
     await page.getByLabel('พิมพ์ชื่อที่เที่ยวหรือร้าน').fill(long.slice(20))
     await page.keyboard.press('Enter')
     expect(await faults()).toEqual([])
