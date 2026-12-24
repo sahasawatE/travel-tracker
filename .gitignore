@@ -5,3 +5,4 @@ __pycache__
 .superpowers
 test-results
 playwright-report
+*.local
