@@ -28,8 +28,8 @@ pnpm e2e          # build แล้วเปิดเว็บจริงหล
 
 ## ขึ้นเว็บบน Vercel
 
-1. สร้างโปรเจกต์ใหม่ใน Vercel จาก repo นี้ ค่าต่างๆ อ่านจาก `vercel.json` และ `package.json` เฉพาะครั้งแรก ให้ตั้ง Build Command เป็น `node -v && pnpm -v && pnpm build` เพื่อให้ log บอกรุ่น
-2. ดู log ของการ build ครั้งแรก ต้องเป็น Node 26 และ pnpm รุ่นเดียวกับใน `package.json`
+1. repo นี้ผูกกับโปรเจกต์ `trip-tracker` ใน Vercel แล้ว push เข้า `main` คือขึ้นเว็บจริง ส่วน branch อื่นได้ลิงก์สำหรับลอง รันเทสต์ให้ผ่านก่อน push เพราะ Vercel ไม่ได้รันให้
+2. ถ้า build ไม่ผ่าน ดูรุ่นใน log ต้องเป็น Node 26 และ pnpm 11
    - Node ไม่ตรง: เลือก 26.x ที่ Settings > Build and Deployment > Node.js Version แล้ว deploy ใหม่
    - pnpm ไม่ตรง: เพิ่ม Environment Variable ชื่อ `ENABLE_EXPERIMENTAL_COREPACK` ค่า `1` แล้ว deploy ใหม่
 3. ก่อนส่งลิงก์ให้ใคร ตรวจด้วย `curl -I` ที่ลิงก์จริง
