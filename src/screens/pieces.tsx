@@ -1,0 +1,136 @@
+import type { ReactNode } from 'react'
+import type { Trip } from '../data/trips.ts'
+import { hexCorners } from '../map/geometry.ts'
+import { COLORS, type GroupId, HALF, MEEPLE, SIDES } from '../map/render.ts'
+import { back, go, href } from '../nav.ts'
+import { GROUPS, NAMES } from './groups.ts'
+
+/** A small stack like those on the map. children stand on its top face, whose centre is 0,0. */
+export function Stack({ layers, r, h, children }: { layers: (GroupId | 'none')[]; r: number; h: number; children?: ReactNode }) {
+  const at = (y: number, size = r) => hexCorners({ x: 0, y }, size)
+  const points = (...p: { x: number; y: number }[]) => p.map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ')
+  const top = COLORS[layers.at(-1)!], height = 2 * HALF * r + h * layers.length + 2
+  return (
+    <svg className="stack" width={2 * r + 2} height={height} viewBox={`${-r - 1} ${-HALF * r - 1} ${2 * r + 2} ${height}`} aria-hidden="true">
+      {[...layers].reverse().map((g, n) => {
+        const a = at(h * n), b = at(h * (n + 1))
+        return SIDES.map(([i, j], side) => (
+          <polygon key={`${n}${side}`} points={points(a[i], a[j], b[j], b[i])} fill={COLORS[g].sides[side]} stroke={n ? COLORS[g].groove : COLORS[g].sides[side]} strokeWidth={n ? 1.2 : 0.6} />
+        ))
+      })}
+      <polygon points={points(...at(0))} fill={top.rim} />
+      <polygon points={points(...at(r * 0.015, r * 0.9))} fill={top.top} />
+      {children}
+    </svg>
+  )
+}
+
+export function Meeple({ group, size }: { group: GroupId | 'none'; size: number }) {
+  const { top, sides } = COLORS[group]
+  return (
+    <svg className="meeple" width={1.2 * size} height={1.2 * size} viewBox="-.55 -1.05 1.2 1.2" aria-hidden="true">
+      <path d={MEEPLE} transform="translate(.1 0)" fill={sides[2]} />
+      <path d={MEEPLE} fill={top} />
+    </svg>
+  )
+}
+
+const TINTS = ['#ffd9e6', '#fff0c4', '#cff6e8', '#d9e2ff']
+/** The same person has the same colour everywhere. */
+const tint = (name: string) => TINTS[[...name].reduce((hash, c) => (hash * 36 + c.codePointAt(0)!) % 101, 0) % TINTS.length]
+/** The first letter that says something: Thai writes some vowels before the consonant. */
+const initial = (name: string) => name.match(/[^\sเแโใไ]/u)?.[0] ?? '?'
+export const Face = ({ name }: { name: string }) => <span className="face" style={{ background: tint(name) }} aria-hidden="true">{initial(name)}</span>
+
+const MAX_FACES = 4
+/** Who came along, in the space of a card. */
+export function Faces({ people }: { people: string[] }) {
+  if (!people.length) return null
+  const shown = people.length > MAX_FACES ? people.slice(0, MAX_FACES - 1) : people
+  return (
+    <span className="faces" role="img" aria-label={`ไปกับ ${people.join(', ')}`}>
+      {shown.map((name, i) => <Face key={i} name={name} />)}
+      {shown.length < people.length && <span className="face more" aria-hidden="true">+{people.length - shown.length}</span>}
+    </span>
+  )
+}
+
+export function Link({ to, className, children }: { to: string; className?: string; children: ReactNode }) {
+  const url = href(to)
+  return (
+    <a href={url} className={className} onClick={e => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return // a new tab or window
+      e.preventDefault()
+      go(to, `a[href=${JSON.stringify(url)}]`)
+    }}>{children}</a>
+  )
+}
+
+const Arrow = () => <svg width="12" height="20" viewBox="0 0 12 20" aria-hidden="true"><path d="M10 2 2 10l8 8" /></svg>
+export const Back = () => <button type="button" className="back" aria-label="ย้อนกลับ" onClick={back}><Arrow /></button>
+export const WholeMap = () => <Link to="/" className="whole-map"><Arrow />แผนที่ทั้งหมด</Link>
+export const Chevron = () => <svg className="chevron" width="11" height="18" viewBox="0 0 11 18" aria-hidden="true"><path d="m2 2 7 7-7 7" /></svg>
+
+/** onAdd comes with Task 7; until then the button says that it does nothing. */
+export function Add({ children, onAdd }: { children: ReactNode; onAdd: () => void }) {
+  return (
+    <button type="button" className="primary" aria-disabled="true" onClick={onAdd}>
+      <svg width="16" height="16" aria-hidden="true"><path d="M1 8H15M8 1V15" /></svg>
+      <span>{children}</span>
+    </button>
+  )
+}
+
+// ---------- the group filter
+export type Filter = { trips: Trip[]; visible: Set<GroupId>; onToggle: (group: GroupId) => void; onShowAll: () => void }
+
+export function Groups({ trips, visible, onToggle }: Filter) {
+  return (
+    <fieldset className="groups">
+      <legend>กลุ่มบนแผนที่</legend>
+      {GROUPS.map(g => (
+        <label key={g} className={g}>
+          <input type="checkbox" checked={visible.has(g)} onChange={() => onToggle(g)} />
+          <Meeple group={g} size={28} />
+          <span>{NAMES[g]}</span>
+          <b>{trips.filter(t => t.group === g).length}<i> ทริป</i></b>
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
+/** Says what the filter leaves; only of use while a group is off. */
+export function Filtered({ trips, visible, onShowAll }: Filter) {
+  const on = GROUPS.filter(g => visible.has(g)), count = trips.filter(t => visible.has(t.group)).length
+  return (
+    <div className="filtered">
+      {on.length === 1 && <Meeple group={on[0]} size={34} />}
+      <p>
+        <strong>{on.length ? `${on.length === 1 ? NAMES[on[0]] : `${on.length} กลุ่ม`} ${count} ทริป` : 'ยังไม่ได้เลือกกลุ่ม'}</strong>
+        <span>{on.length ? `ซ่อนอีก ${GROUPS.length - on.length} กลุ่มไว้อยู่` : 'ทุกกลุ่มถูกซ่อนไว้'}</span>
+      </p>
+      <button type="button" className="second" onClick={onShowAll}>แสดงทุกกลุ่ม</button>
+    </div>
+  )
+}
+
+/** A screen with little to say: a small sheet above the map. */
+export function SmallSheet({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
+  return (
+    <div className="screen small">
+      <Back />
+      <div className="free" />
+      <div className="sheet">
+        <div className="what">
+          <Stack layers={['none']} r={22} h={10} />
+          <div>
+            <h1 tabIndex={-1}>{title}</h1>
+            <p>{text}</p>
+          </div>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}

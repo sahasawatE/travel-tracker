@@ -4,7 +4,7 @@ import { hexCorners, hitTest, type Placed, type Point, TILT } from './geometry.t
 
 export type GroupId = 'friends' | 'family' | 'solo'
 export type TileState = { layers: GroupId[]; count: number; landmark: LandmarkId | null; label?: string }
-export type Scene = { tiles: Record<string, TileState>; selected: string | null }
+export type Scene = { tiles: Record<string, TileState>; selected: string | null; lifted?: boolean } // lifted: the selected stack is shown elsewhere, the map keeps its hole
 export type View = Size & { r: number; pad: Insets } // r: tile radius in px at zoom 1
 
 /** White toys for tiles not visited yet; the palm stands on islands. */
@@ -15,7 +15,7 @@ export type Toys = Map<ToyId, ImageBitmap> // a missing toy is left out, its til
 export const TOY = { width: 64, height: 68, foot: 20, scale: 1.12 / 34 } // scale: tile radii per unit
 
 const MAX_LAYERS = 5
-const HALF = (Math.sqrt(3) / 2) * TILT // centre to top or bottom edge of a hexagon at r = 1
+export const HALF = (Math.sqrt(3) / 2) * TILT // centre to top or bottom edge of a hexagon at r = 1
 const LABEL = { size: 13, height: 25, font: '600 13px "IBM Plex Sans Thai", sans-serif' }
 const TOY_TOP = 1.5 // of the tallest toy above the top face, in tile radii
 const IMAGE_MS = 1 // spent per frame on new cached images; a zoom needs dozens at once
@@ -34,6 +34,10 @@ export function mapBounds(r: number): Rect {
     bottom: Math.max(...ys) + HALF * r,
   }
 }
+
+/** How far everything drawn on a tile reaches above its centre, in tile radii. */
+export const tileRise = ({ tiles, lifted }: Scene, id: string) =>
+  lifted ? HALF : tileHeight(tiles[id]?.layers.length ?? 0, 1) + TOY_TOP
 
 /** Every tile where drawMap puts it. */
 export function placeTiles(scene: Scene, cam: Camera, view: View): Placed[] {
@@ -56,7 +60,7 @@ function mix(a: string, b: string, t: number): string {
 function palette(top: string, rim: string, ...sides: string[]) { // sides: left, front, right
   return { top, rim, sides, groove: mix(sides[2], INK, 0.4), edge: sides.map(s => mix(s, rim, 0.6)), shade: mix(top, sides[2], 0.38) }
 }
-const COLORS = {
+export const COLORS = {
   none: palette('#f3f5ff', '#ffffff', '#d3daf5', '#b9c4ec', '#99a7dc'),
   friends: palette('#ff5c9a', '#ff8fba', '#ee3f84', '#d22c73', '#ab1c62'),
   family: palette('#ffc52e', '#ffdc7a', '#f2a91a', '#dd8d0c', '#b96f06'),
@@ -100,7 +104,7 @@ function lookUp(tiles: Scene['tiles']): Look[] {
 
 // ---------- one tile
 const CORNERS = hexCorners({ x: 0, y: 0 }, 1)
-const SIDES = [[2, 3], [1, 2], [0, 1]] // left, front, right
+export const SIDES = [[2, 3], [1, 2], [0, 1]] // left, front, right
 const faceRadius = (t: Tile) => (t.cell ? 0.965 : 0.9)
 
 function hexagon(path: CanvasPath, x: number, y: number, r: number) {
@@ -328,7 +332,7 @@ export async function loadLabelFont() {
 // Laid out from the zoom alone, never from the pan: tags do not jump while the map is dragged and a drag costs no layout.
 let layout: { looks: Look[]; r: number; selected: string | null; free: string; boxes: Box[] } | null = null
 
-/** Trip counts above five and labels with pins, relative to worldOrigin. */
+/** Trip counts above five and labels with pins, relative to worldOrigin. The selected tile has none: its screen names it. */
 function tags(ctx: CanvasRenderingContext2D, all: Look[], selected: string | null, zoom: number, view: View): Box[] {
   const r = view.r * zoom
   const width = view.width - view.pad.left - view.pad.right, height = view.height - view.pad.top - view.pad.bottom
@@ -337,16 +341,17 @@ function tags(ctx: CanvasRenderingContext2D, all: Look[], selected: string | nul
   const spot = (l: Look, text: string, space: number): Spot => ({
     id: l.tile.id, text, x: l.tile.pos.x * r, y: (l.tile.pos.y - l.height) * r, foot: (l.height + HALF) * r,
     width: ctx.measureText(text).width + space,
-    pin: Math.min(0.68, 0.37 + 0.0087 * r) * (l.tile.id === selected ? 1.2 : 1),
+    pin: Math.min(0.68, 0.37 + 0.0087 * r),
   })
   // on the left corner of the top face: a landmark stands in the middle, labels go right first
-  const badges = all.filter(l => (l.state?.count ?? 0) > MAX_LAYERS).map(l => spot(l, String(l.state!.count), 14))
+  const tagged = all.filter(l => l.tile.id !== selected)
+  const badges = tagged.filter(l => (l.state?.count ?? 0) > MAX_LAYERS).map(l => spot(l, String(l.state!.count), 14))
     .map(({ id, text, x, y, width }) => ({ id, text, x: x - r - width / 2, y: y - 10, width, height: 20 }))
   // what fit leaves free around the middle of the map, growing with the zoom
   const map = mapBounds(r), k = Math.max(1, zoom) / 2
   const x = (map.left + map.right) / 2, y = (map.top + map.bottom) / 2
   const room = { left: x - width * k, right: x + width * k, top: y - height * k, bottom: y + height * k }
-  const labels = labelBoxes(all.filter(l => l.state?.label).map(l => spot(l, l.state!.label!, 18)), r,
+  const labels = labelBoxes(tagged.filter(l => l.state?.label).map(l => spot(l, l.state!.label!, 18)), r,
     all.flatMap(l => {
       const whole = { ...spot(l, '', 0), weight: 0.5 } // white tiles and side faces may be covered, toys and the faces under them not
       return l.layers.length ? [whole, { ...whole, foot: HALF * r, rise: 1.3, weight: 10 }] : [whole]
@@ -374,13 +379,15 @@ function drawTag(ctx: CanvasRenderingContext2D, b: Box, x: number, y: number) {
   ctx.fillText(b.text, x + b.width / 2, y + b.height / 2 + LABEL.size * 0.35)
 }
 
-// from pinb() and MP in design/source/c_b.py
+// MP and pinb() in design/source/c_b.py
+/** A playing piece, 1 high, standing at 0,0. */
+export const MEEPLE = 'M0 -1C.14 -1 .2 -.9 .19 -.8C.19 -.72 .16 -.68 .13 -.65C.3 -.6 .5 -.51 .5 -.42C.5 -.33 .4 -.33 .24 -.34C.26 -.24 .38 -.1 .42 -.04C.44 0 .42 0 .4 0L.14 0C.1 0 .04 -.12 0 -.17C-.04 -.12 -.1 0 -.14 0L-.4 0C-.42 0 -.44 0 -.42 -.04C-.38 -.1 -.26 -.24 -.24 -.34C-.4 -.33 -.5 -.33 -.5 -.42C-.5 -.51 -.3 -.6 -.13 -.65C-.16 -.68 -.19 -.72 -.19 -.8C-.2 -.9 -.14 -1 0 -1Z'
 let pinPaths: { body: Path2D; shade: Path2D; meeple: Path2D } | null = null
 function drawPin(ctx: CanvasRenderingContext2D, group: GroupId, x: number, y: number, scale: number) {
   pinPaths ??= {
     body: new Path2D('M0 0C-4 -12 -17 -19 -17 -32A17 17 0 1 1 17 -32C17 -19 4 -12 0 0Z'),
     shade: new Path2D('M5 -48.3A17 17 0 0 1 17 -32C17 -19 4 -12 0 0C6 -16 12 -22 11 -33C10.4 -42 8 -46 5 -48.3Z'),
-    meeple: new Path2D('M0 -1C.14 -1 .2 -.9 .19 -.8C.19 -.72 .16 -.68 .13 -.65C.3 -.6 .5 -.51 .5 -.42C.5 -.33 .4 -.33 .24 -.34C.26 -.24 .38 -.1 .42 -.04C.44 0 .42 0 .4 0L.14 0C.1 0 .04 -.12 0 -.17C-.04 -.12 -.1 0 -.14 0L-.4 0C-.42 0 -.44 0 -.42 -.04C-.38 -.1 -.26 -.24 -.24 -.34C-.4 -.33 -.5 -.33 -.5 -.42C-.5 -.51 -.3 -.6 -.13 -.65C-.16 -.68 -.19 -.72 -.19 -.8C-.2 -.9 -.14 -1 0 -1Z'),
+    meeple: new Path2D(MEEPLE),
   }
   const c = COLORS[group]
   const ellipse = (y: number, rx: number, ry: number, color: string) => {
@@ -434,6 +441,11 @@ export function drawMap(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera
   for (const look of all) {
     const x = o.x + look.tile.pos.x * r, y = o.y + look.tile.pos.y * r
     if (x < -r || x > view.width + r || y < -HALF * r || y > view.height + (TOY_TOP + look.height) * r) continue
+    if (scene.lifted && look.tile.id === scene.selected) { // from province() in design/source/c_b2.py
+      fillHexagon(ctx, x, y, r * faceRadius(look.tile), '#8f9fdc')
+      fillHexagon(ctx, x, y + 0.05 * r, 0.86 * r * faceRadius(look.tile), '#6d80cf')
+      continue
+    }
     drawTile(ctx, look, x, y, r, dpr)
     if (look.tile.id === scene.selected) {
       ctx.beginPath()

@@ -1,14 +1,15 @@
 import { TILES } from '../data/provinces.ts'
-import { FOCUS_ZOOM } from './camera.ts'
+import { MAX_ZOOM } from './camera.ts'
 import { GHOSTS, TOY, type ToyId } from './render.ts'
 
 const IDS = [...new Set<ToyId>([...TILES.map(t => t.landmark), ...GHOSTS])]
-const MIN_R = 90 // tile radius in CSS px up to which toys are sharp on any screen: zoom 4 on a phone
+const MIN_R = 90 // tile radius in CSS px up to which toys are sharp on any screen
+const PHONE_R = 25 // up to this r at zoom 1 it is enough: an open tile gets about as large as MIN_R there
 const MAX_BYTES = 32e6 // of all toys together
 
-/** Device px per toy unit: sharp at the zoom a tap leads to, within the memory cap. r: tile radius at zoom 1. */
+/** Device px per toy unit: sharp as large as an open tile may get, within the memory cap. r: tile radius at zoom 1. */
 export const toyScale = (r: number, dpr: number) => Math.min(
-  TOY.scale * Math.max(MIN_R, r * FOCUS_ZOOM) * dpr,
+  TOY.scale * (r > PHONE_R ? r * MAX_ZOOM : MIN_R) * dpr,
   Math.sqrt(MAX_BYTES / (4 * IDS.length * TOY.width * TOY.height)),
 )
 

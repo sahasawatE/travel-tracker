@@ -24,23 +24,32 @@ const oldestFirst = (a: Trip, b: Trip) => {
   return x < y ? -1 : x > y ? 1 : 0
 }
 
+/** The trips of the visible groups in the order every screen lists them. */
+export const newestFirst = (trips: Trip[], visible: Set<GroupId>): Trip[] =>
+  trips.filter(t => visible.has(t.group)).sort(oldestFirst).reverse()
+
+/** Short where the map needs it short. */
+export function placeName(tileId: string): string {
+  const { name } = TILE.get(tileId)!
+  return SHORT[name] ?? name
+}
+
+export const placeAndDates = (t: Trip) => `${placeName(t.tileId)} · ${formatDates(t.start, t.end)}`
+
 /** Map state of every tile that has a visible trip. */
 export function buildScene(trips: Trip[], visible: Set<GroupId>): Record<string, TileState> {
   const byTile = new Map<string, Trip[]>() // newest tile first, each list newest trip first
-  for (const t of trips.filter(t => visible.has(t.group)).sort(oldestFirst).reverse()) {
+  for (const t of newestFirst(trips, visible)) {
     const list = byTile.get(t.tileId)
     if (list) list.push(t)
     else byTile.set(t.tileId, [t])
   }
-  return Object.fromEntries([...byTile].map(([id, list], i) => {
-    const tile = TILE.get(id)!
-    return [id, {
-      layers: list.slice(0, MAX_LAYERS).map(t => t.group).reverse(),
-      count: list.length,
-      landmark: tile.landmark,
-      label: i < MAX_LABELS ? SHORT[tile.name] ?? tile.name : undefined,
-    }]
-  }))
+  return Object.fromEntries([...byTile].map(([id, list], i) => [id, {
+    layers: list.slice(0, MAX_LAYERS).map(t => t.group).reverse(),
+    count: list.length,
+    landmark: TILE.get(id)!.landmark,
+    label: i < MAX_LABELS ? placeName(id) : undefined,
+  }]))
 }
 
 export const visitedCount = (trips: Trip[], visible: Set<GroupId>): number =>

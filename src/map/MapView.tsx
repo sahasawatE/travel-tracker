@@ -1,21 +1,23 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef } from 'react'
 import { TILES } from '../data/provinces.ts'
-import { type Camera, centerOn, clampCamera, fit, FOCUS_ZOOM, freeCenter, type Insets, panBy, type Rect, zoomAt } from './camera.ts'
+import { type Camera, centerOn, clampCamera, fit, freeCenter, type Insets, MAX_ZOOM, NO_INSETS, panBy, type Rect, zoomAt } from './camera.ts'
 import { type Point } from './geometry.ts'
-import { drawMap, loadLabelFont, mapBounds, type Scene, tileAt, type ToyId, type Toys, type View } from './render.ts'
+import { drawMap, HALF, loadLabelFont, mapBounds, type Scene, tileAt, tileRise, type ToyId, type Toys, type View } from './render.ts'
 import { loadSprites } from './sprites.ts'
 
 type Props = {
   scene: Scene
   onTapTile: (id: string) => void
   insets: Insets // screen edges covered by other UI
-  focus?: string // tile id the camera moves to when this changes
+  focus?: string // id of the open tile: it fills the area insets leave free. Without it the camera goes back to where it was
 }
 
 const TAP_SLOP = 8
 const FOCUS_MS = 400
 const FLING_MIN = 0.3, FLING_STOP = 0.05, FLING_DECAY_MS = 120 // speeds in px per ms
 const BUTTON_ZOOM = 1.5
+
+const sameInsets = (a: Insets, b: Insets) => a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.left === b.left
 
 /** Owns the camera, the gestures and the draw loop of one canvas. React only hands it new props. */
 function createMap(canvas: HTMLCanvasElement, initial: Props) {
@@ -26,10 +28,12 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   let tiles: Point[]
   let cam: Camera
   let touched = false // false: still at the opening fit, so a layout change may refit
+  let pad = NO_INSETS // what the whole map is fitted to: the insets while no tile is open
+  let home: { cam: Camera; touched: boolean } | null = null // the view that opening a tile left
   const toys: Toys = new Map() // fills up while they load; until then the map shows bare tiles
   let frames = 0
   let raf = 0
-  let focusMove: { from: Camera; start: number } | null = null
+  let focusMove: { from: Camera; start: number } | null = null // on the way to goal()
   let speed = { x: 0, y: 0 } // of the finger, px per ms
   let flungAt = 0 // time of the last inertia step, 0 when the map is not gliding
 
@@ -61,16 +65,16 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
     if (focusMove) {
       focusMove.start ||= now
       const t = Math.min(1, (now - focusMove.start) / FOCUS_MS), k = 1 - (1 - t) ** 3
-      const { from } = focusMove, to = focusCamera()
+      const { from } = focusMove, to = goal()
       cam = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, zoom: from.zoom * (to.zoom / from.zoom) ** k }
-      if (t === 1) focusMove = null
+      if (t === 1) arrive()
       return t < 1
     }
     if (flungAt) {
       const dt = Math.max(0, Math.min(50, now - flungAt)), decay = Math.exp(-dt / FLING_DECAY_MS)
       const from = cam
       flungAt = now
-      move(panBy(cam, speed.x * dt, speed.y * dt, world))
+      move(pan(speed.x * dt, speed.y * dt))
       speed = { x: speed.x * decay, y: speed.y * decay }
       // Held by a limit: a glide nobody can see must not swallow the next tap. The margin absorbs float noise.
       const stuck = dt > 0 && Math.hypot(cam.x - from.x, cam.y - from.y) < 1e-6
@@ -83,30 +87,50 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
     speed = { x: 0, y: 0 }
     flungAt = 0
   }
+  // The limits of a move count from the middle of the free area: beside a wide panel the middle of the screen is no use.
+  const inner = (c: Camera): Camera => ({ ...freeCenter(c, props.insets), zoom: c.zoom })
+  const outer = (c: Camera) => centerOn(c, c.zoom, props.insets)
+  const pan = (dx: number, dy: number) => outer(panBy(inner(cam), dx, dy, world))
   function move(next: Camera) {
-    cam = clampCamera(next, cam, world, tiles, view!)
+    const { top, right, bottom, left } = props.insets
+    const free = { width: view!.width - left - right, height: view!.height - top - bottom }
+    cam = outer(clampCamera(inner(next), inner(cam), world, tiles, free))
     touched = true
+    if (!props.focus) home = null // a new view of the user's own
     request()
   }
   const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
-  function focusCamera(): Camera {
-    const i = TILES.findIndex(t => t.id === props.focus)
-    return i < 0 ? cam : centerOn(tiles[i], Math.max(focusMove?.from.zoom ?? cam.zoom, FOCUS_ZOOM), props.insets)
+  /** Where the camera belongs: at the open tile, else at the view the user left. */
+  function goal(): Camera {
+    const { focus, scene, insets } = props
+    if (!focus) return home?.touched ? home.cam : fit(view!, world, pad)
+    const { x, y } = tiles[TILES.findIndex(t => t.id === focus)], { r, width, height } = view!
+    const rise = tileRise(scene, focus)
+    const room = Math.min((width - insets.left - insets.right) / 2, (height - insets.top - insets.bottom) / (rise + HALF))
+    const zoom = Math.max(1, Math.min(MAX_ZOOM, room / r)) // right after a rotation the old insets may leave no room at all
+    return centerOn({ x, y: y - ((rise - HALF) / 2) * r }, zoom, insets)
   }
-  function moveToFocus(animate: boolean) {
+  function moveToGoal(animate: boolean) {
     stop()
     touched = true
     if (animate && !reducedMotion()) focusMove = { from: cam, start: 0 }
-    else cam = focusCamera()
+    else arrive()
+  }
+  function arrive() {
+    cam = goal()
+    focusMove = null
+    if (props.focus) return
+    touched = home?.touched ?? false
+    home = null
   }
 
   // ---------- size
   /** Recomputes the fit. Returns how much the tile radius at zoom 1 changed. */
   function measure(width: number, height: number): number {
     const before = view?.r
-    const r = fit({ width, height }, mapBounds(1), props.insets).zoom
-    view = { width, height, r, pad: props.insets }
+    const r = fit({ width, height }, mapBounds(1), pad).zoom
+    view = { width, height, r, pad }
     world = mapBounds(r)
     tiles = TILES.map(t => ({ x: t.pos.x * r, y: t.pos.y * r }))
     return before ? r / before : 1
@@ -118,13 +142,16 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   function resize(width: number, height: number) {
     if (!width || !height) return // hidden: keep the last camera for when it comes back
     const first = !view
-    const middle = first ? null : freeCenter(cam, props.insets)
+    const middle = first ? null : freeCenter(cam, pad), left = home && freeCenter(home.cam, pad)
+    if (props.focus) pad = NO_INSETS // what home will cover at this size is not known yet; update() hears it on the way back
+    else if (first) pad = props.insets
     const k = measure(width, height)
+    const at = (p: Point, zoom: number) => centerOn({ x: p.x * k, y: p.y * k }, zoom, pad)
     // shortcut: made for the size and screen the page opened with, load again here and in watchDensity if toys look soft after either grew
     if (first) void loadSprites(view!.r, density(), addToy)
-    if (middle && touched) cam = centerOn({ x: middle.x * k, y: middle.y * k }, cam.zoom, props.insets)
-    else cam = fit(view!, world, props.insets)
-    if (focusMove || (first && props.focus)) moveToFocus(false)
+    cam = middle && touched ? at(middle, cam.zoom) : fit(view!, world, pad)
+    if (home && left) home.cam = at(left, home.cam.zoom)
+    if (focusMove || props.focus) moveToGoal(false)
     // Draw now: waiting for the next frame would show the old picture stretched.
     cancelAnimationFrame(raf)
     frame(performance.now())
@@ -134,18 +161,20 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
     const prev = props
     props = next
     if (!view) return
-    const focusing = next.focus && next.focus !== prev.focus
-    touched ||= !!focusing
-    const a = prev.insets, b = next.insets
-    if (a.top !== b.top || a.right !== b.right || a.bottom !== b.bottom || a.left !== b.left) {
+    // ??=: a tile opened while the camera is still on its way back must not make that halfway view the home.
+    if (next.focus && !prev.focus) home ??= { cam, touched }
+    if (!next.focus && prev.focus) home ??= { cam, touched: false } // the page opened with a tile
+    if (!next.focus && !sameInsets(pad, next.insets)) {
+      pad = next.insets
       const k = measure(view.width, view.height)
-      // A panel opened or closed: the picture stays where it is, only the units under it change.
+      // A panel grew or shrank: the picture stays where it is, only the units under it change.
       const same = (c: Camera): Camera => ({ x: c.x * k, y: c.y * k, zoom: c.zoom / k })
       if (focusMove) focusMove.from = same(focusMove.from)
-      cam = touched ? same(cam) : fit(view, world, b)
+      if (home) home.cam = same(home.cam)
+      cam = touched ? same(cam) : fit(view, world, pad)
     }
-    if (focusing) moveToFocus(true)
-    else if (!next.focus) focusMove = null
+    const lifted = next.scene.lifted !== prev.scene.lifted // it needs less room than the whole stack
+    if (next.focus !== prev.focus || (next.focus && (lifted || !sameInsets(next.insets, prev.insets)))) moveToGoal(true)
     request()
   }
 
@@ -177,7 +206,7 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
     const b = grip()
     if (tap && Math.hypot(e.offsetX - tap.x, e.offsetY - tap.y) <= TAP_SLOP) return
     tap = null
-    let next = panBy(cam, b.x - a.x, b.y - a.y, world)
+    let next = pan(b.x - a.x, b.y - a.y)
     if (a.spread && b.spread) next = zoomAt(next, b.spread / a.spread, b, view)
     move(next)
     const dt = Math.max(1, e.timeStamp - lastMove)
@@ -249,7 +278,8 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   }
 }
 
-export function MapView(props: Props) {
+/** Stays mounted on every screen. memo: state of other screens must not reach the draw loop. */
+export const MapView = memo(function MapView(props: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const map = useRef<ReturnType<typeof createMap> | null>(null)
   const latest = useRef(props)
@@ -266,7 +296,7 @@ export function MapView(props: Props) {
   const { top, right, bottom } = props.insets
   return (
     <div className="map">
-      <canvas ref={canvas} role="img" aria-label="แผนที่ประเทศไทย" />
+      <canvas ref={canvas} aria-hidden="true" />{/* the list says the same in words */}
       <div className="zoom" style={{ '--top': `${top}px`, '--right': `${right}px`, '--bottom': `${bottom}px` } as React.CSSProperties}>
         <button type="button" aria-label="ซูมเข้า" onClick={() => map.current!.zoomBy(BUTTON_ZOOM)}>
           <svg width="16" height="16" aria-hidden="true"><path d="M1 8H15M8 1V15" /></svg>
@@ -277,4 +307,4 @@ export function MapView(props: Props) {
       </div>
     </div>
   )
-}
+})

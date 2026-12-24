@@ -1,63 +1,41 @@
 import { expect, type Page, test } from '@playwright/test'
 import { type Camera, worldOrigin } from '../src/map/camera.ts'
 import { TILES } from '../src/data/provinces.ts'
+import { attribute, camera, expectInFreeArea, map, riseOf, tapTile, tilePoint } from './helpers.ts'
 
-const map = (page: Page) => page.getByRole('img', { name: 'แผนที่ประเทศไทย' })
-const attribute = async (page: Page, name: string) => (await map(page).getAttribute(name))!
-
-/** Waits until the map stops drawing, then reads where it rests. */
-async function camera(page: Page): Promise<Camera & { r: number }> {
-  let last = ''
-  await expect.poll(async () => {
-    const before = last
-    last = await attribute(page, 'data-frames')
-    return last === before
-  }, { intervals: [150] }).toBe(true)
-  return JSON.parse(await attribute(page, 'data-camera'))
-}
-
-async function tilePoint(page: Page, id: string) {
-  const c = await camera(page), o = worldOrigin(c, page.viewportSize()!)
-  const { pos } = TILES.find(t => t.id === id)!
-  return { x: o.x + pos.x * c.r * c.zoom, y: o.y + pos.y * c.r * c.zoom }
-}
-
-async function tapTile(page: Page, id: string, touch: boolean | undefined) {
-  const c = await camera(page), p = await tilePoint(page, id)
-  p.y -= 0.6 * c.r * c.zoom // on the raised part: a taller tile in front may hide the ground point
-  if (touch) await page.touchscreen.tap(p.x, p.y)
-  else await page.mouse.click(p.x, p.y)
-}
+const HOLE = (Math.sqrt(3) / 2) * 0.72 // a stack taken apart leaves only its hole on the map
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?demo')
   await expect(map(page)).toHaveAttribute('data-camera', /zoom/)
 })
 
-test('tapping Chiang Mai reports TH-50 and brings it to the middle', async ({ page, hasTouch }) => {
-  await tapTile(page, 'TH-50', hasTouch)
-  await expect(map(page)).toHaveAttribute('data-tapped', 'TH-50')
-  const p = await tilePoint(page, 'TH-50'), { width, height } = page.viewportSize()!
-  expect(p.x).toBeCloseTo(width / 2, 0)
-  expect(p.y).toBeCloseTo(height / 2, 0)
-  expect((await camera(page)).zoom).toBeCloseTo(3)
+test('tapping Nan reports TH-55 and brings it to the middle of what the trip leaves free', async ({ page, hasTouch }) => {
+  const before = (await camera(page)).zoom
+  await tapTile(page, 'TH-55', hasTouch)
+  await expect(map(page)).toHaveAttribute('data-tapped', 'TH-55')
+  await expectInFreeArea(page, 'TH-55', riseOf(1))
+  expect((await camera(page)).zoom).toBeGreaterThan(3 * before)
 })
 
 test('the focus move jumps under prefers-reduced-motion', async ({ page, hasTouch }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await camera(page)
-  // Notes the frame that shows the target. Later frames may follow: they only sharpen the picture.
+  // Notes the first frame at rest somewhere else. Later frames may follow: they only sharpen the picture.
   await page.evaluate(`{
-    const { dataset } = document.querySelector('canvas'), before = dataset.frames
+    const { dataset } = document.querySelector('canvas'), before = dataset.frames, start = JSON.parse(dataset.camera).zoom
     new MutationObserver((_, watch) => {
-      if (JSON.parse(dataset.camera).zoom !== 3) return
+      const { zoom } = JSON.parse(dataset.camera)
+      if (zoom === start) return
+      dataset.arrivedAt = zoom
       dataset.arrivedAfter = dataset.frames - before
       watch.disconnect()
     }).observe(document.querySelector('canvas'), { attributeFilter: ['data-camera'] })
   }`)
   await tapTile(page, 'TH-50', hasTouch)
   await expect(map(page)).toHaveAttribute('data-tapped', 'TH-50')
-  expect((await camera(page)).zoom).toBe(3)
+  await expectInFreeArea(page, 'TH-50', HOLE)
+  expect((await camera(page)).zoom).toBe(Number(await attribute(page, 'data-arrived-at')))
   expect(Number(await attribute(page, 'data-arrived-after'))).toBeLessThanOrEqual(3)
 })
 
@@ -80,12 +58,11 @@ test('rotating during a zoom keeps the place and the taps right', async ({ page,
   await tapTile(page, 'TH-55', hasTouch)
   await page.setViewportSize({ width: 844, height: 390 }) // the camera is still moving to Nan
   await expect(map(page)).toHaveAttribute('data-tapped', 'TH-55')
-  const nan = await tilePoint(page, 'TH-55')
-  expect(Math.hypot(nan.x - 422, nan.y - 195)).toBeLessThan(1)
+  await expectInFreeArea(page, 'TH-55', riseOf(1))
   await page.setViewportSize({ width: 390, height: 844 }) // at rest, no camera move to hide behind
-  const back = await tilePoint(page, 'TH-55')
-  expect(Math.hypot(back.x - 195, back.y - 422)).toBeLessThan(1)
+  await expectInFreeArea(page, 'TH-55', riseOf(1))
   await page.setViewportSize({ width: 844, height: 390 })
+  await page.goBack()
   await tapTile(page, 'TH-50', hasTouch)
   await expect(map(page)).toHaveAttribute('data-tapped', 'TH-50')
 })
@@ -260,7 +237,7 @@ async function colorAt(page: Page, id: string, dx: number, dy: number) {
   })()`)
 }
 
-test('the canvas shows the stack, the empty tile and the sea where they belong', async ({ page, hasTouch }) => {
+test('the canvas shows the stack, the empty tile and the sea where they belong', async ({ page }) => {
   await page.route('**/landmarks/*', route => route.abort()) // without toys the whole top face can be read
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.reload()
@@ -272,11 +249,16 @@ test('the canvas shows the stack, the empty tile and the sea where they belong',
   }
   await check()
   expect(await umbrella(page)).toBe(BARE_BEACH) // so the tests below see a toy there, not the tile
-  await tapTile(page, 'TH-50', hasTouch) // zooms to 3
-  await expect(map(page)).toHaveAttribute('data-tapped', 'TH-50')
+  const c = await camera(page), x = (await tilePoint(page, 'TH-58')).x, y = (await tilePoint(page, 'TH-50')).y - 1.32 * c.r * c.zoom // keeps both on screen
+  for (let i = 0; i < 3; i++) await page.evaluate(`document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', { deltaY: ${-Math.log(3) / 3 / 0.002}, clientX: ${x}, clientY: ${y} }))`)
+  expect((await camera(page)).zoom).toBeCloseTo(3)
   await check()
-  for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'ซูมเข้า' }).click()
-  await check() // close enough for tiles to be drawn without cached images
+  await page.goto('/t/sample-1?demo') // close enough for tiles to be drawn without cached images
+  await expectInFreeArea(page, 'TH-50', riseOf(3))
+  await check()
+  await page.goto('/p/TH-50?demo') // its layers are shown apart, beside the cards
+  await expectInFreeArea(page, 'TH-50', HOLE)
+  expect(await color('TH-50', 0, 0.05)).toBe('#6d80cf')
 })
 
 test('every toy the map asks for is a real file', async ({ page }) => {

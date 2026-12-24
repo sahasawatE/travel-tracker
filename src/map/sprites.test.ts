@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { MAX_ZOOM } from './camera.ts'
 import { TOY } from './render.ts'
 import { toyScale } from './sprites.ts'
 
@@ -6,8 +7,8 @@ const radius = (r: number, dpr: number) => toyScale(r, dpr) / TOY.scale // the t
 const megabytes = (r: number, dpr: number) => (23 * 4 * TOY.width * TOY.height * toyScale(r, dpr) ** 2) / 1e6
 
 test('toys are sharp at the zoom a tap leads to, on large screens too', () => {
-  expect(radius(42, 1)).toBeCloseTo(3 * 42)
-  expect(radius(57, 1)).toBeCloseTo(3 * 57)
+  expect(radius(31, 1)).toBeCloseTo(MAX_ZOOM * 31)
+  expect(radius(42, 1)).toBeCloseTo(MAX_ZOOM * 42)
 })
 
 test('a phone keeps the size it had, and no screen goes over the memory cap', () => {

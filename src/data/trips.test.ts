@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { GroupId } from '../map/render.ts'
 import { SAMPLE } from './sample.ts'
-import { buildScene, formatDates, loadTrips, saveTrips, type Trip, visitedCount } from './trips.ts'
+import { buildScene, formatDates, loadTrips, newestFirst, placeName, saveTrips, type Trip, visitedCount } from './trips.ts'
 
 const ALL = new Set<GroupId>(['friends', 'family', 'solo'])
 
@@ -183,4 +183,16 @@ test('the sample is the 18 trips of the design, and it passes the loader', () =>
   expect(scene['TH-50'].count).toBe(3)
   expect(Object.values(scene).flatMap(t => t.label ?? []).sort()).toEqual(
     ['กรุงเทพฯ', 'กระบี่', 'เกาะช้าง', 'เชียงใหม่', 'น่าน', 'นครราชสีมา', 'ภูเก็ต', 'อยุธยา'].sort())
+})
+
+test('newestFirst keeps the visible groups, newest start first, and leaves its input alone', () => {
+  const trips = [trip('b', { start: '2024-05-01' }), trip('a', { start: '2025-01-01' }), trip('c', { start: '2025-01-01', group: 'solo' }), trip('d', { group: 'family' })]
+  expect(newestFirst(trips, new Set<GroupId>(['friends', 'solo'])).map(t => t.id)).toEqual(['c', 'a', 'b'])
+  expect(trips.map(t => t.id)).toEqual(['b', 'a', 'c', 'd'])
+})
+
+test('places are named as on the map', () => {
+  expect(placeName('TH-10')).toBe('กรุงเทพฯ')
+  expect(placeName('TH-50')).toBe('เชียงใหม่')
+  expect(placeName('TH-23-chang')).toBe('เกาะช้าง')
 })
