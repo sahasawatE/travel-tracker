@@ -64,10 +64,13 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
     }
     if (flungAt) {
       const dt = Math.max(0, Math.min(50, now - flungAt)), decay = Math.exp(-dt / FLING_DECAY_MS)
+      const from = cam
       flungAt = now
       move(panBy(cam, speed.x * dt, speed.y * dt, world))
       speed = { x: speed.x * decay, y: speed.y * decay }
-      if (Math.hypot(speed.x, speed.y) < FLING_STOP) stop()
+      // Held by a limit: a glide nobody can see must not swallow the next tap. The margin absorbs float noise.
+      const stuck = dt > 0 && Math.hypot(cam.x - from.x, cam.y - from.y) < 1e-6
+      if (stuck || Math.hypot(speed.x, speed.y) < FLING_STOP) stop()
     }
     return flungAt > 0
   }

@@ -187,6 +187,30 @@ test('a flick glides on, stops dead at the next touch, and that touch is not a t
   await expect(map(page)).toHaveAttribute('data-tapped', /TH/)
 })
 
+test('a glide into the map edge ends there, so the next tap counts', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch only')
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number, y = 600) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ id: 1, x, y }] })
+  const swipe = async (holdMs: number) => {
+    await touch('touchStart', 40)
+    for (let x = 80; x <= 360; x += 40) await touch('touchMove', x)
+    await page.waitForTimeout(holdMs)
+    await touch('touchEnd')
+  }
+  for (let i = 0; i < 2; i++) await swipe(100) // held still: no glide
+  const edge = await camera(page)
+  const p = await tilePoint(page, 'TH-50')
+  p.y -= 0.6 * edge.r * edge.zoom
+
+  await swipe(0) // a flick further into the edge
+  await page.waitForTimeout(100)
+  expect(JSON.parse(await attribute(page, 'data-camera')).x).toBeCloseTo(edge.x) // it really is at the edge
+  await touch('touchStart', p.x, p.y)
+  await touch('touchEnd')
+  await expect(map(page)).toHaveAttribute('data-tapped', 'TH-50')
+})
+
 test('a pinch that starts on a button does not zoom the page', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'touch only')
   const box = (await page.getByRole('button', { name: 'ซูมเข้า' }).boundingBox())!
