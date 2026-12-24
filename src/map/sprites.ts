@@ -1,7 +1,16 @@
 import { TILES } from '../data/provinces.ts'
-import { GHOSTS, TOY, type ToyId, type Toys } from './render.ts'
+import { FOCUS_ZOOM } from './camera.ts'
+import { GHOSTS, TOY, type ToyId } from './render.ts'
 
-const SHARP_R = 90 // tile radius in CSS px up to which toys are sharp: zoom 4 on a phone
+const IDS = [...new Set<ToyId>([...TILES.map(t => t.landmark), ...GHOSTS])]
+const MIN_R = 90 // tile radius in CSS px up to which toys are sharp on any screen: zoom 4 on a phone
+const MAX_BYTES = 32e6 // of all toys together
+
+/** Device px per toy unit: sharp at the zoom a tap leads to, within the memory cap. r: tile radius at zoom 1. */
+export const toyScale = (r: number, dpr: number) => Math.min(
+  TOY.scale * Math.max(MIN_R, r * FOCUS_ZOOM) * dpr,
+  Math.sqrt(MAX_BYTES / (4 * IDS.length * TOY.width * TOY.height)),
+)
 
 async function rasterise(id: ToyId, scale: number): Promise<ImageBitmap> {
   const svg = new Image()
@@ -18,16 +27,14 @@ async function rasterise(id: ToyId, scale: number): Promise<ImageBitmap> {
   return createImageBitmap(canvas)
 }
 
-/** Every toy the map can show. One that fails to load is missing from the result. */
-export async function loadSprites(dpr: number): Promise<Toys> {
-  const toys: Toys = new Map()
-  const ids = new Set<ToyId>([...TILES.map(t => t.landmark), ...GHOSTS])
-  await Promise.all([...ids].map(async id => {
+/** Hands over each toy the map can show as soon as it is ready. One that fails to load never comes. */
+export async function loadSprites(r: number, dpr: number, onToy: (id: ToyId, toy: ImageBitmap) => void): Promise<void> {
+  const scale = toyScale(r, dpr)
+  await Promise.all(IDS.map(async id => {
     try {
-      toys.set(id, await rasterise(id, TOY.scale * SHARP_R * dpr))
+      onToy(id, await rasterise(id, scale))
     } catch {
       // the tile stays without its toy
     }
   }))
-  return toys
 }

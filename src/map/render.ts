@@ -270,11 +270,15 @@ const overlap = (a: Area, b: Area) =>
   Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
   * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
   / Math.min(a.width * a.height, b.width * b.height)
-const contains = (a: Area, x: number, y: number) => x >= a.x && x <= a.x + a.width && y >= a.y && y <= a.y + a.height
+const contains = (a: Area, p: Point) => p.x >= a.x && p.x <= a.x + a.width && p.y >= a.y && p.y <= a.y + a.height
 
 const PIN = { half: 18.5, height: 50.5, head: 32 } // at scale 1; head: its middle above the tip
 const pinArea = ({ x, y, scale: s }: NonNullable<Box['pin']>): Area =>
   ({ x: x - PIN.half * s, y: y - PIN.height * s, width: 2 * PIN.half * s, height: PIN.height * s })
+/** Is p on the head or the stem? The empty corners beside the stem belong to the tiles behind. */
+const onPin = ({ x, y, scale: s }: NonNullable<Box['pin']>, p: Point) =>
+  Math.hypot(p.x - x, p.y - y + PIN.head * s) <= PIN.half * s
+  || (Math.abs(p.x - x) <= 5 * s && p.y <= y && p.y >= y - PIN.head * s)
 /** Everything a box covers. */
 const areas = (b: Box): Area[] => (b.pin ? [b, pinArea(b.pin)] : [b])
 
@@ -353,8 +357,8 @@ function tags(ctx: CanvasRenderingContext2D, all: Look[], selected: string | nul
 
 /** The tile a tap at p means: a label, pin or count as last drawn, else the tile itself. */
 export function tileAt(scene: Scene, p: Point, cam: Camera, view: View): string | null {
-  const o = worldOrigin(cam, view)
-  const tag = layout?.boxes.find(b => areas(b).some(a => contains(a, p.x - o.x, p.y - o.y)))
+  const o = worldOrigin(cam, view), at = { x: p.x - o.x, y: p.y - o.y }
+  const tag = layout?.boxes.find(b => contains(b, at) || (b.pin && onPin(b.pin, at)))
   return tag?.id ?? hitTest(p, placeTiles(scene, cam, view), view.r * cam.zoom)
 }
 

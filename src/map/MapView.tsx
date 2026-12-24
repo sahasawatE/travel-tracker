@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { TILES } from '../data/provinces.ts'
-import { type Camera, centerOn, clampCamera, fit, freeCenter, type Insets, panBy, type Rect, zoomAt } from './camera.ts'
+import { type Camera, centerOn, clampCamera, fit, FOCUS_ZOOM, freeCenter, type Insets, panBy, type Rect, zoomAt } from './camera.ts'
 import { type Point } from './geometry.ts'
-import { drawMap, loadLabelFont, mapBounds, type Scene, tileAt, type Toys, type View } from './render.ts'
+import { drawMap, loadLabelFont, mapBounds, type Scene, tileAt, type ToyId, type Toys, type View } from './render.ts'
 import { loadSprites } from './sprites.ts'
 
 type Props = {
@@ -13,7 +13,7 @@ type Props = {
 }
 
 const TAP_SLOP = 8
-const FOCUS_ZOOM = 3, FOCUS_MS = 400
+const FOCUS_MS = 400
 const FLING_MIN = 0.3, FLING_STOP = 0.05, FLING_DECAY_MS = 120 // speeds in px per ms
 const BUTTON_ZOOM = 1.5
 
@@ -26,7 +26,7 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   let tiles: Point[]
   let cam: Camera
   let touched = false // false: still at the opening fit, so a layout change may refit
-  let toys: Toys | undefined // until they have loaded the map shows bare tiles
+  const toys: Toys = new Map() // fills up while they load; until then the map shows bare tiles
   let frames = 0
   let raf = 0
   let focusMove: { from: Camera; start: number } | null = null
@@ -111,11 +111,17 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
     tiles = TILES.map(t => ({ x: t.pos.x * r, y: t.pos.y * r }))
     return before ? r / before : 1
   }
+  function addToy(id: ToyId, toy: ImageBitmap) {
+    toys.set(id, toy)
+    request()
+  }
   function resize(width: number, height: number) {
     if (!width || !height) return // hidden: keep the last camera for when it comes back
     const first = !view
     const middle = first ? null : freeCenter(cam, props.insets)
     const k = measure(width, height)
+    // shortcut: made for the size and screen the page opened with, load again here and in watchDensity if toys look soft after either grew
+    if (first) void loadSprites(view!.r, density(), addToy)
     if (middle && touched) cam = centerOn({ x: middle.x * k, y: middle.y * k }, cam.zoom, props.insets)
     else cam = fit(view!, world, props.insets)
     if (focusMove || (first && props.focus)) moveToFocus(false)
@@ -230,11 +236,6 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   }
   watchDensity()
   void loadLabelFont().then(request)
-  // shortcut: made for the screen the page opened on, load again in watchDensity if toys look soft after moving to a denser one
-  void loadSprites(density()).then(loaded => {
-    toys = loaded
-    request()
-  })
 
   return {
     update,

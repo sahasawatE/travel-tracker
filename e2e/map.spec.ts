@@ -271,6 +271,7 @@ test('the canvas shows the stack, the empty tile and the sea where they belong',
     expect(await color('TH-50', -0.95, -1.5)).toMatch(/^#(2444c4|2a4bcd|3a60e2)$/) // just above the left corner, below the head of the pin
   }
   await check()
+  expect(await umbrella(page)).toBe(BARE_BEACH) // so the tests below see a toy there, not the tile
   await tapTile(page, 'TH-50', hasTouch) // zooms to 3
   await expect(map(page)).toHaveAttribute('data-tapped', 'TH-50')
   await check()
@@ -291,13 +292,22 @@ test('every toy the map asks for is a real file', async ({ page }) => {
   }
 })
 
+// One layer each, no label nearby. Bare top faces show the plain group colour.
+const temple = (page: Page) => colorAt(page, 'TH-34', 0.08, -0.7), BARE_TEMPLE = '#22cf9d'
+const umbrella = (page: Page) => colorAt(page, 'TH-77', 0.4, -1.05), BARE_BEACH = '#ff5c9a'
+
 test('one toy that fails to load leaves only its own tile bare', async ({ page }) => {
-  const middle = () => Promise.all(['TH-34', 'TH-77'].map(id => colorAt(page, id, 0.08, -0.7))) // a temple and a beach, one layer each
-  const solo = '#22cf9d'
-  await expect.poll(async () => (await middle())[0]).not.toBe(solo)
-  const [, beach] = await middle()
+  await expect.poll(() => temple(page)).not.toBe(BARE_TEMPLE)
   await page.route('**/landmarks/temple.svg', route => route.abort())
   await page.reload()
-  await expect.poll(async () => (await middle())[1]).toBe(beach) // the others arrived
-  expect((await middle())[0]).toBe(solo)
+  await expect.poll(() => umbrella(page)).not.toBe(BARE_BEACH) // the others arrived
+  expect(await temple(page)).toBe(BARE_TEMPLE)
+})
+
+test('a toy file that never answers does not hold back the others', async ({ page }) => {
+  await page.route('**/landmarks/temple.svg', () => {}) // held open
+  await page.reload({ waitUntil: 'domcontentloaded' }) // the load event waits for that file
+  await expect(map(page)).toHaveAttribute('data-camera', /zoom/)
+  await expect.poll(() => umbrella(page)).not.toBe(BARE_BEACH)
+  expect(await temple(page)).toBe(BARE_TEMPLE)
 })

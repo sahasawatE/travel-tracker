@@ -174,6 +174,11 @@ test('a pin stands on its tile next to the label, and a tap on it means that til
   expect(hitTest(head, placeTiles(f.scene, f.cam, f.view), f.r)).not.toBe('TH-40')
   expect(tileAt(f.scene, head, f.cam, f.view)).toBe('TH-40')
   expect(Math.abs(label.x - head.x)).toBeLessThan(29 + 14) // half the label and half the pin
+  expect(tileAt(f.scene, { x: tipX, y: tipY - 4 }, f.cam, f.view)).toBe('TH-40') // the point
+  for (const side of [-1, 1]) { // beside the point there is no pin, only what lies behind it
+    const p = { x: tipX + 8 * side, y: tipY - 3 }, beneath = hitTest(p, placeTiles(f.scene, f.cam, f.view), f.r)
+    expect(tileAt(f.scene, p, f.cam, f.view)).toBe(beneath)
+  }
 })
 
 test('labels stay off the toys of other tiles', () => {

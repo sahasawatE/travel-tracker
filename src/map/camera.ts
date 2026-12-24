@@ -7,6 +7,7 @@ export type Insets = { top: number; right: number; bottom: number; left: number 
 export type Camera = { x: number; y: number; zoom: number } // world point at the centre of the screen
 
 export const MIN_ZOOM = 0.8, MAX_ZOOM = 6 // relative to fit
+export const FOCUS_ZOOM = 3 // where a tap on a tile leads
 
 // The previous value widens the limits: a camera already outside may stay or come back, but never jumps.
 const limit = (next: number, prev: number, lo: number, hi: number) =>
