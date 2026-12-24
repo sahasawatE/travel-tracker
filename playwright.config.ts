@@ -9,7 +9,7 @@ export default defineConfig({
   reporter: 'list', // the default HTML report keeps a server open after a failure
   use: { baseURL: `http://localhost:${PORT}` },
   // not through pnpm: its child outlives Playwright and the run never ends
-  webServer: { command: `tsc -b && vite build && vite preview --port ${PORT} --strictPort`, port: PORT },
+  webServer: { command: `tsc -b && vite build && node e2e/server.ts ${PORT}`, port: PORT },
   projects: [
     { name: 'mobile', testIgnore: PERF, use: PHONE },
     { name: 'desktop', testIgnore: PERF, use: { viewport: { width: 1280, height: 800 } } },

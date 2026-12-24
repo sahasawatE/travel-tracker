@@ -21,6 +21,8 @@ import { TripList } from './screens/TripList.tsx'
 import { TripView } from './screens/TripView.tsx'
 
 const ALL = new Set(GROUPS)
+const HIDDEN = 'ทริปนี้ซ่อนอยู่'
+const missing = (path: string) => (path.startsWith('/t/') ? 'ไม่พบทริปนี้' : 'ไม่พบจังหวัดนี้')
 
 const DEMO = new URLSearchParams(location.search).has('demo')
 // Safari deletes what a page stored after 7 days of use without a tap on that page, but not of an app on the home screen: webkit.org/tracking-prevention
@@ -138,6 +140,12 @@ export default function App() {
     return () => observer.disconnect()
   }, [path, tile, visible])
 
+  const name = adding ? 'เพิ่มทริป' : isList(path) ? 'รายการ'
+    : trip ? (visible.has(trip.group) ? trip.title : HIDDEN) : tile ? placeName(tile) : lost ? missing(path) : ''
+  useEffect(() => {
+    document.title = name ? `${name} · Trip Tracker` : 'Trip Tracker'
+  }, [name])
+
   const focused = useRef(path)
   useEffect(() => {
     if (focused.current === path) return // the first screen takes no focus
@@ -220,12 +228,12 @@ export default function App() {
   else if (trip && visible.has(trip.group)) screen = <TripView key={trip.id} trip={trip} />
   else if (trip) {
     screen = (
-      <SmallSheet title="ทริปนี้ซ่อนอยู่" text={`อยู่ในกลุ่ม${NAMES[trip.group]}ที่ปิดไว้`}>
+      <SmallSheet title={HIDDEN} text={`อยู่ในกลุ่ม${NAMES[trip.group]}ที่ปิดไว้`}>
         <button type="button" className="second" onClick={onShowAll}>แสดงทุกกลุ่ม</button>
       </SmallSheet>
     )
   } else if (tile) screen = <ProvinceSheet key={tile} tileId={tile} trips={trips} shown={shown} onShowAll={onShowAll} onAdd={onAdd} locate={locate} />
-  else if (lost) screen = <SmallSheet title={path.startsWith('/t/') ? 'ไม่พบทริปนี้' : 'ไม่พบจังหวัดนี้'} text="ลิงก์อาจไม่ถูกต้อง หรือไม่มีข้อมูลนี้ในเครื่อง" />
+  else if (lost) screen = <SmallSheet title={missing(path)} text="ลิงก์อาจไม่ถูกต้อง หรือไม่มีข้อมูลนี้ในเครื่อง" />
 
   return (
     <main ref={root} {...handlers}>

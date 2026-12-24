@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <path fill="#2444c4" d="M0 0H512V512H0Z"/>
+  <path fill="#f2a91a" stroke="#f2a91a" d="M181 379.5L106 286L106 346L181 439.5Z"/>
+  <path fill="#dd8d0c" stroke="#dd8d0c" d="M331 379.5L181 379.5L181 439.5L331 439.5Z"/>
+  <path fill="#b96f06" stroke="#b96f06" d="M406 286L331 379.5L331 439.5L406 346Z"/>
+  <path fill="#12b48c" stroke="#12b48c" d="M181 319.5L106 226L106 286L181 379.5Z"/>
+  <path fill="#0a987c" stroke="#0a987c" d="M331 319.5L181 319.5L181 379.5L331 379.5Z"/>
+  <path fill="#087a6b" stroke="#087a6b" d="M406 226L331 319.5L331 379.5L406 286Z"/>
+  <path fill="#ee3f84" stroke="#ee3f84" d="M181 259.5L106 166L106 226L181 319.5Z"/>
+  <path fill="#d22c73" stroke="#d22c73" d="M331 259.5L181 259.5L181 319.5L331 319.5Z"/>
+  <path fill="#ab1c62" stroke="#ab1c62" d="M406 166L331 259.5L331 319.5L406 226Z"/>
+  <path fill="#ff8fba" d="M406 166L331 259.5L181 259.5L106 166L181 72.5L331 72.5Z"/>
+  <path fill="#ff5c9a" d="M391 168L323.5 252.2L188.5 252.2L121 168L188.5 83.8L323.5 83.8Z"/>
+</svg>

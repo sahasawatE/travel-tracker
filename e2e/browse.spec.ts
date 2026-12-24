@@ -221,14 +221,19 @@ test('unknown and hidden places never leave a blank screen', async ({ page, hasT
 })
 
 test('covering more of the map at runtime moves what must move, and only that', async ({ page }) => {
-  const taller = () => page.addStyleTag({ content: '.free { margin-bottom: 120px !important }' })
+  // not a style tag, which the security policy refuses
+  const taller = () => page.evaluate(`{
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('.free { margin-bottom: 120px !important }')
+    document.adoptedStyleSheets = [sheet]
+  }`)
   await open(page)
   const { r } = await camera(page), all = await freeArea(page)
   await taller()
   await expect.poll(async () => (await freeArea(page)).height).toBeLessThan(all.height - 100)
   const refit = await camera(page)
   expect(refit.r * refit.zoom).toBeLessThan(r) // not touched yet: the whole map is fitted again
-  await page.evaluate(`[...document.querySelectorAll('style')].at(-1).remove()`)
+  await page.evaluate('document.adoptedStyleSheets = []')
   await expect.poll(async () => (await camera(page)).r).toBeCloseTo(r, 6)
 
   await page.getByRole('button', { name: 'ซูมเข้า' }).click()
