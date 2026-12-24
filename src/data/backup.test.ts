@@ -1,0 +1,152 @@
+import { expect, test } from 'vitest'
+import { backupFile, importTrips, lastDownloaded, noteDownload, readAll } from './backup.ts'
+import { loadTrips, type Trip } from './trips.ts'
+
+const trip = (id: string, over: object = {}): Trip =>
+  ({ id, title: id, tileId: 'TH-50', group: 'friends', start: '2025-01-01', end: '2025-01-02', people: [], stops: [], note: '', ...over })
+
+/** room: characters it holds, as a browser counts them. */
+function storage(entries: Record<string, string> = {}, { room = Infinity, blocked = false } = {}) {
+  const map = new Map(Object.entries(entries))
+  return {
+    map,
+    get length() {
+      return map.size
+    },
+    key: (i: number) => [...map.keys()][i] ?? null,
+    getItem(k: string) {
+      if (blocked) throw new DOMException('blocked', 'SecurityError')
+      return map.get(k) ?? null
+    },
+    setItem(k: string, v: string) {
+      const used = [...map].reduce((sum, [key, value]) => sum + (key === k ? 0 : key.length + value.length), 0)
+      if (used + k.length + v.length > room) throw new DOMException('full', 'QuotaExceededError')
+      map.set(k, v)
+    },
+    removeItem: (k: string) => void map.delete(k),
+  } as unknown as Storage & { map: Map<string, string> }
+}
+const device = (...trips: unknown[]) => storage({ trips: JSON.stringify(trips) })
+const stored = (s: { map: Map<string, string> }) => JSON.parse(s.map.get('trips') ?? '[]') as Trip[]
+const all = (s: { map: Map<string, string> }) => Object.fromEntries(s.map)
+const file = (trips: unknown[], over: object = {}) => JSON.stringify({ app: 'trip-tracker', version: 1, exportedAt: '2026-12-24T00:00:00.000Z', trips, unreadable: [], ...over })
+const DATE = new Date(2026, 0, 5, 0, 30) // still the day before in UTC, seen from Thailand
+
+// ---------- the file
+test('the file is named after the local day and holds the trips as stored, unknown fields too', async () => {
+  const trips = [trip('a', { photo: { id: 7 } }), trip('b')]
+  const made = backupFile(readAll(device(...trips))!, DATE)
+  expect(made.name).toBe('trip-tracker-2026-01-05.json')
+  expect(made.type).toBe('application/json')
+  expect(JSON.parse(await made.text())).toEqual({ app: 'trip-tracker', version: 1, exportedAt: DATE.toISOString(), trips, unreadable: [] })
+})
+
+test('what cannot be read goes into the file as it is: every copy, and the current value', () => {
+  const raw = JSON.stringify([trip('good'), { id: 'broken' }])
+  const s = storage({ trips: raw, 'trips.damaged': '{one', 'trips.damaged.3': '{three', other: '{no' })
+  expect(readAll(s)).toEqual({ trips: [trip('good')], unreadable: ['{one', '{three', raw] })
+  loadTrips(s) // makes a copy of the current value
+  expect(readAll(s)!.unreadable.sort()).toEqual(['{one', '{three', raw].sort())
+})
+
+test('an empty storage gives an empty file, a blocked one none', () => {
+  expect(readAll(storage())).toEqual({ trips: [], unreadable: [] })
+  expect(readAll(storage({}, { blocked: true }))).toBeNull()
+})
+
+// ---------- import
+test('a round trip to an empty device brings everything back', async () => {
+  const raw = JSON.stringify([trip('good', { photo: 1 }), trip('twin'), trip('twin2', { title: 'twin' }), { id: 'broken' }])
+  const old = storage({ trips: raw, 'trips.damaged': '{one' }), fresh = storage()
+  const result = importTrips(fresh, await backupFile(readAll(old)!).text())
+  expect(result).toMatchObject({ added: 3, skipped: 0, unread: 2, damaged: false })
+  expect(stored(fresh)).toEqual(JSON.parse(raw).slice(0, 3))
+  expect(readAll(fresh)).toEqual(readAll(old))
+})
+
+test('the same file twice adds nothing the second time', () => {
+  const text = file([trip('a'), trip('b'), { id: 'broken' }], { unreadable: ['{one'] }), s = device(trip('mine'))
+  expect(importTrips(s, text)).toMatchObject({ added: 2, skipped: 0, unread: 2 })
+  const before = all(s)
+  expect(importTrips(s, text)).toMatchObject({ added: 0, skipped: 2, unread: 2 })
+  expect(all(s)).toEqual(before)
+})
+
+test('the same trip is known by its content, whatever its id or the order of its fields', () => {
+  const s = device(trip('a', { extra: { x: 1, y: [2, 3] } }))
+  const { id: _, ...rest } = trip('a')
+  expect(importTrips(s, file([{ extra: { y: [2, 3], x: 1 }, ...rest, id: 'z' }]))).toMatchObject({ added: 0, skipped: 1 })
+  expect(importTrips(s, file([trip('a', { extra: { x: 1, y: [3, 2] } })]))).toMatchObject({ added: 1, skipped: 0 })
+})
+
+test('an id taken by another trip gets a new one, and what is stored keeps its own', () => {
+  const s = device(trip('a'), trip('b')), text = file([trip('a', { title: 'other' }), trip('a~2', { title: 'third' }), trip('b')])
+  expect(importTrips(s, text)).toMatchObject({ added: 2, skipped: 1 })
+  expect(stored(s)).toEqual([trip('a'), trip('b'), trip('a~3', { title: 'other' }), trip('a~2', { title: 'third' })])
+  expect(importTrips(s, text)).toMatchObject({ added: 0, skipped: 3 })
+})
+
+test('an invalid trip does not stop the good ones, and is kept as it came', () => {
+  const bad = { ...trip('x'), group: 'work' }, s = device()
+  expect(importTrips(s, file([trip('a'), bad, trip('b')]))).toMatchObject({ added: 2, unread: 1, damaged: false })
+  expect(stored(s)).toEqual([trip('a'), trip('b')])
+  expect(s.map.get('trips.damaged')).toBe(JSON.stringify([bad]))
+})
+
+test('unreadable entries are stored beside the copies already there, each once', () => {
+  const s = storage({ trips: '[]', 'trips.damaged': '{mine' })
+  importTrips(s, file([], { unreadable: ['{one', '{mine', { not: 'text' }] }))
+  expect(all(s)).toEqual({ trips: '[]', 'trips.damaged': '{mine', 'trips.damaged.2': '{one', 'trips.damaged.3': '{"not":"text"}' })
+})
+
+test('damage on this device is copied before the import is saved over it', () => {
+  const raw = JSON.stringify([trip('good'), { id: 'broken' }]), s = storage({ trips: raw })
+  expect(importTrips(s, file([trip('a')]))).toMatchObject({ added: 1, damaged: true, trips: [trip('good'), trip('a')] })
+  expect(s.map.get('trips.damaged')).toBe(raw)
+})
+
+test.each([
+  ['the trips', 260], // the copies fit, the trips do not
+  ['the copies', 170],
+])('a full storage changes nothing: no room for %s', (_, room) => {
+  const entries = { trips: JSON.stringify([trip('a')]), 'trips.damaged': '{mine' }
+  const s = storage(entries, { room })
+  expect(importTrips(s, file([trip('b'), trip('c')], { unreadable: ['{one', '{two'.padEnd(40)] }))).toBe('full')
+  expect(all(s)).toEqual(entries)
+})
+
+test('a full storage keeps the only copy of its own damage', () => {
+  const raw = JSON.stringify([trip('a'), { id: 'broken' }]), s = storage({ trips: raw }, { room: 2 * raw.length + 40 })
+  expect(importTrips(s, file([trip('b'), trip('c'), trip('d')]))).toBe('full')
+  expect(s.map.get('trips')).toBe(raw)
+})
+
+test.each([
+  ['no JSON', '{oops', 'broken'],
+  ['an empty file', '', 'broken'],
+  ['null', 'null', 'foreign'],
+  ['a bare list', JSON.stringify([trip('b')]), 'foreign'],
+  ['another app', file([trip('b')], { app: 'other' }), 'foreign'],
+  ['no version', file([trip('b')], { version: undefined }), 'foreign'],
+  ['a higher version', file([trip('b')], { version: 2 }), 'newer'],
+  ['a higher version of another shape', file([], { version: 2, trips: { b: trip('b') } }), 'newer'],
+  ['no list of trips', file([], { trips: undefined }), 'broken'],
+])('refused without a change: %s', (_, text, why) => {
+  const s = device(trip('a')), before = all(s)
+  expect(importTrips(s, text)).toBe(why)
+  expect(all(s)).toEqual(before)
+})
+
+test('a blocked storage says so', () => {
+  expect(importTrips(storage({}, { blocked: true }), file([trip('a')]))).toBe('unreadable')
+})
+
+// ---------- what the last file holds
+test('the last download is remembered by its newest trip, and a full storage does not matter', () => {
+  const s = storage()
+  expect(lastDownloaded(s)).toBeUndefined()
+  noteDownload(s, [trip('a'), trip('b')])
+  expect(lastDownloaded(s)).toBe('b')
+  expect(readAll(s)).toEqual({ trips: [], unreadable: [] })
+  expect(() => noteDownload(storage({}, { room: 0 }), [trip('a')])).not.toThrow()
+})

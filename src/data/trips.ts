@@ -3,7 +3,7 @@ import { TILES } from './provinces.ts'
 
 export type Trip = { id: string; title: string; tileId: string; group: GroupId; start: string; end: string; people: string[]; stops: string[]; note: string } // dates are 'YYYY-MM-DD'
 
-const KEY = 'trips', DAMAGED_KEY = 'trips.damaged'
+export const KEY = 'trips', DAMAGED_KEY = 'trips.damaged'
 const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
 const SHORT: Record<string, string> = { 'กรุงเทพมหานคร': 'กรุงเทพฯ', 'พระนครศรีอยุธยา': 'อยุธยา' }
 const TILE = new Map(TILES.map(t => [t.id, t]))
@@ -69,7 +69,7 @@ export const isDate = (v: unknown): v is string => {
   return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === v
 }
 
-function isTrip(v: unknown): v is Trip {
+export function isTrip(v: unknown): v is Trip {
   if (typeof v !== 'object' || !v) return false
   const t = v as Record<keyof Trip, unknown>
   return isText(t.id) && isText(t.title) && isText(t.note) && isList(t.people) && isList(t.stops)
@@ -80,7 +80,7 @@ function isTrip(v: unknown): v is Trip {
 const UNFIT = /^\.{0,2}$|\p{Surrogate}/u // no address can hold such an id
 
 /** Every trip keeps an id of its own, for lists and addresses: a repeated or unfit one gets the next free number. */
-function withOwnIds(trips: Trip[]): Trip[] {
+export function withOwnIds(trips: Trip[]): Trip[] {
   const taken = new Set(trips.map(t => t.id)), seen = new Set<string>()
   return trips.map(t => {
     const fit = !UNFIT.test(t.id)
@@ -97,7 +97,7 @@ function withOwnIds(trips: Trip[]): Trip[] {
 }
 
 /** clean: nothing in raw would be lost by saving the trips read from it. */
-function parseTrips(raw: string): { trips: Trip[]; clean: boolean } {
+export function parseTrips(raw: string): { trips: Trip[]; clean: boolean } {
   let data: unknown
   try {
     data = JSON.parse(raw)
@@ -109,7 +109,7 @@ function parseTrips(raw: string): { trips: Trip[]; clean: boolean } {
 }
 
 /** Makes sure a copy of raw is stored, never replacing another one. false: there is none. */
-function backUp(s: Storage, raw: string): boolean {
+export function backUp(s: Storage, raw: string): boolean {
   try {
     for (let n = 1; ; n++) {
       const key = n === 1 ? DAMAGED_KEY : `${DAMAGED_KEY}.${n}`

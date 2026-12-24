@@ -312,6 +312,41 @@ legend {
   font-size: 14px;
 }
 
+.reminder {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 4px 4px 12px;
+}
+
+.reminder p {
+  flex: 1;
+}
+
+.reminder #open-backup {
+  flex: none;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--link);
+  font-weight: 700;
+}
+
+.screen .reminder .close {
+  position: static;
+  display: grid;
+  background: none;
+  box-shadow: none;
+  color: #fff;
+}
+
+.screen .reminder button:focus-visible {
+  outline-color: #fff;
+  outline-offset: 1px;
+}
+
 /* ---------- sheet */
 .sheet {
   flex: none;
@@ -1197,7 +1232,6 @@ legend {
   border-radius: 10px;
 }
 
-.list li + li,
 .recent li + li {
   border-top: 1.5px solid var(--line);
 }
@@ -1208,6 +1242,35 @@ legend {
 
 .list .words > * {
   white-space: normal;
+}
+
+.backup {
+  padding: 16px 4px 4px;
+}
+
+.list li + li,
+.list ul:not(:empty) + .backup {
+  border-top: 1.5px solid var(--line);
+}
+
+.backup h2 {
+  font-size: 17px;
+}
+
+.backup .actions {
+  margin: 10px 0 8px;
+}
+
+.backup .second:disabled {
+  box-shadow: 0 5px var(--line);
+  background: #f1f3fc;
+  color: var(--mute);
+  cursor: default;
+}
+
+.backup [role] {
+  font-size: 15px;
+  font-weight: 600;
 }
 
 /* ---------- the zoom buttons belong to the map, but a small open tile leaves no room for them */
@@ -1374,6 +1437,11 @@ main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
   .home .sheet > .primary {
     flex: none;
     margin-top: auto;
+  }
+
+  .home .sheet > #open-backup {
+    flex: none;
+    margin-top: 10px;
   }
 
   #open-list { /* on the line of the heading that follows */

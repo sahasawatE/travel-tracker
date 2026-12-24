@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 // Paths: / , /p/:tileId , /t/:tripId , /add (choose a province) , /add/:tileId (the form). The list has no path of its own: it is an entry of the browser history on /.
-type Entry = { depth: number; from?: string; list?: boolean; opener?: string } // depth: entries of this app before it; from: the path of the one before; opener: selector of what was pressed to leave it
+type Entry = { depth: number; from?: string; list?: boolean; opener?: string; focus?: string } // depth: entries of this app before it; from: the path of the one before; opener: selector of what was pressed to leave it; focus: selector of what to go to in it, else its title
 
 const entry = (): Entry => history.state ?? { depth: 0 }
 const changed = () => dispatchEvent(new PopStateEvent('popstate'))
@@ -21,11 +21,11 @@ export const href = (path: string) => path + location.search // keeps ?demo
 export const usePath = () => useSyncExternalStore(subscribe, current)
 export const isList = (path: string) => path === LIST
 
-export function go(path: string, opener?: string, list?: boolean) {
+export function go(path: string, opener?: string, list?: boolean, focus?: string) {
   if (current() === (list ? LIST : path)) return
   const { depth } = entry()
   history.replaceState({ ...entry(), opener }, '')
-  history.pushState({ depth: depth + 1, from: current(), list }, '', href(path))
+  history.pushState({ depth: depth + 1, from: current(), list, focus }, '', href(path))
   changed()
 }
 
@@ -72,7 +72,7 @@ const shows = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(
 
 /** Moves the focus into the screen now shown: to what opened the last one when coming back, else to its title. */
 export function focusScreen(root: HTMLElement) {
-  const { opener } = entry()
+  const { opener, focus = 'h1' } = entry()
   const found = opener ? [...root.querySelectorAll<HTMLElement>(opener)].find(shows) : null
-  ;(found ?? root.querySelector('h1'))?.focus()
+  ;(found ?? root.querySelector<HTMLElement>(focus))?.focus()
 }

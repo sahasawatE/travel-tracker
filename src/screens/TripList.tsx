@@ -1,10 +1,11 @@
 import { placeAndDates, type Trip } from '../data/trips.ts'
 import { tripPath } from '../nav.ts'
+import { Backup, type BackupProps } from './Backup.tsx'
 import { GROUPS, NAMES } from './groups.ts'
 import { Back, Chevron, type Filter, Filtered, Groups, Link, Stack } from './pieces.tsx'
 
 /** Everything the map tells, in words: the way in for screen readers and the keyboard. */
-export function TripList({ shown, ...filter }: Filter & { shown: Trip[] }) {
+export function TripList({ shown, backup, ...filter }: Filter & { shown: Trip[]; backup: BackupProps }) {
   return (
     <div className="screen list">
       <header>
@@ -26,6 +27,7 @@ export function TripList({ shown, ...filter }: Filter & { shown: Trip[] }) {
             </li>
           ))}
         </ul>
+        <Backup {...backup} />
       </div>
     </div>
   )

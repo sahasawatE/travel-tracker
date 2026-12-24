@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import './app.css'
 import { type Draft, EMPTY, toTrip } from './data/draft.ts'
 import { TILES } from './data/provinces.ts'
+import { importTrips, lastDownloaded, noteDownload, readAll } from './data/backup.ts'
 import { SAMPLE } from './data/sample.ts'
 import { addTrip, buildScene, loadTrips, newestFirst, newId, placeName, type Trip } from './data/trips.ts'
 import { type Insets, NO_INSETS, type Size } from './map/camera.ts'
@@ -11,6 +12,7 @@ import type { Drop } from './map/motion.ts'
 import type { GroupId, Scene } from './map/render.ts'
 import { addPath, choosePlace, focusScreen, go, isList, leaveForMap, tilePath, tripPath, usePath } from './nav.ts'
 import { ChoosePlace, TripForm } from './screens/AddTrip.tsx'
+import type { BackupProps } from './screens/Backup.tsx'
 import { GROUPS, NAMES } from './screens/groups.ts'
 import { Home } from './screens/Home.tsx'
 import { SmallSheet } from './screens/pieces.tsx'
@@ -21,28 +23,40 @@ import { TripView } from './screens/TripView.tsx'
 const ALL = new Set(GROUPS)
 
 const DEMO = new URLSearchParams(location.search).has('demo')
+// Safari deletes what a page stored after 7 days of use without a tap on that page, but not of an app on the home screen: webkit.org/tracking-prevention
+const FORGETS = /^((?!chrom|crios|fxios|edgios|android).)*safari/i.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches
+
+/** Even reading the property throws where storage is blocked. */
+function inStorage<T>(job: (s: Storage) => T, blocked: T): T {
+  try {
+    return job(window.localStorage)
+  } catch {
+    return blocked
+  }
+}
+/** Asks the browser not to clear the trips when it needs room. Whatever it answers, they are saved. */
+const askToKeep = () => void navigator.storage?.persist?.().catch(() => {}) // no storage over plain http
 
 function load(): ReturnType<typeof loadTrips> {
   if (DEMO) return { trips: SAMPLE, damaged: false }
-  try {
-    return loadTrips(window.localStorage)
-  } catch {
-    return { trips: [], damaged: false, blocked: true } // even reading the property throws where storage is blocked
-  }
+  return inStorage(loadTrips, { trips: [], damaged: false, blocked: true })
 }
 
 const FAILURES = {
   full: 'บันทึกไม่ได้ พื้นที่ในเครื่องเต็ม',
   unreadable: 'บันทึกไม่ได้ เปิดที่เก็บข้อมูลในเครื่องนี้ไม่ได้',
 }
+const REFUSALS = {
+  broken: 'อ่านไฟล์นี้ไม่ได้ ไฟล์อาจเสียหาย',
+  foreign: 'ไฟล์นี้ไม่ใช่ไฟล์สำรองของ Trip Tracker',
+  newer: 'ไฟล์นี้มาจาก Trip Tracker รุ่นใหม่กว่า โหลดหน้านี้ใหม่แล้วลองอีกครั้ง',
+  full: 'นำเข้าไม่ได้ พื้นที่ในเครื่องเต็ม',
+  unreadable: 'นำเข้าไม่ได้ เปิดที่เก็บข้อมูลในเครื่องนี้ไม่ได้',
+}
 /** The trips with one more, as stored now, or why it could not be stored. */
 function store(trip: Trip, shown: Trip[]): ReturnType<typeof addTrip> {
   if (DEMO) return { trips: [...shown, trip], damaged: false }
-  try {
-    return addTrip(window.localStorage, trip)
-  } catch {
-    return 'unreadable'
-  }
+  return inStorage(s => addTrip(s, trip), 'unreadable')
 }
 
 const PAIR_MS = 500, PAIR_PX = 40 // two taps closer than this in time and place are a double one
@@ -80,6 +94,9 @@ export default function App() {
   const notice = DEMO ? 'นี่คือทริปตัวอย่าง ทริปที่เพิ่มจะไม่ถูกเก็บไว้'
     : blocked ? 'เปิดที่เก็บข้อมูลในเครื่องนี้ไม่ได้ ทริปที่เพิ่มจะบันทึกไม่ได้'
       : damaged ? 'อ่านทริปบางรายการไม่ได้ ข้อมูลเดิมยังเก็บไว้ในเครื่องนี้' : undefined
+  const [downloaded, setDownloaded] = useState(() => (DEMO ? undefined : inStorage(lastDownloaded, undefined)))
+  const [reminded, setReminded] = useState(false)
+  const remind = FORGETS && !notice && !reminded && trips.length > 0 && trips.at(-1)!.id !== downloaded
   const [draft, setDraft] = useState<Draft>(EMPTY) // kept until it is saved, whatever screen comes in between
   const [added, setAdded] = useState<{ drop: Drop; title: string }>()
   const [visible, setVisible] = useState<Set<GroupId>>(ALL)
@@ -156,6 +173,7 @@ export default function App() {
     const trip: Trip = { id: newId(), ...toTrip(draft, formTile!, group) }
     const next = store(trip, trips)
     if (typeof next === 'string') return FAILURES[next]
+    if (!DEMO) askToKeep()
     leaveForMap(() => {
       const on = new Set([...visible, trip.group])
       setStored({ ...next, damaged: damaged || next.damaged })
@@ -166,6 +184,29 @@ export default function App() {
     return null
   }
   const onClose = () => leaveForMap()
+  const backup: BackupProps = {
+    demo: DEMO,
+    read: () => (DEMO ? { trips, unreadable: [] } : inStorage(readAll, null)),
+    onSaved(saved) {
+      if (DEMO) return
+      inStorage(s => noteDownload(s, saved), undefined)
+      setDownloaded(saved.at(-1)?.id)
+    },
+    onImport(text) {
+      const next = inStorage(s => importTrips(s, text), 'unreadable')
+      if (typeof next === 'string') return REFUSALS[next]
+      setStored({ trips: next.trips, damaged: damaged || next.damaged })
+      if (next.added) {
+        askToKeep()
+        setVisible(ALL) // what was added must show
+      }
+      return next
+    },
+  }
+  function onReminded() {
+    flushSync(() => setReminded(true))
+    root.current!.querySelector('h1')!.focus() // the button that had it is gone
+  }
   const filter = { trips, visible, onToggle, onShowAll }
 
   let screen // stays empty on home
@@ -175,7 +216,7 @@ export default function App() {
       choose(formTile)
       choosePlace()
     }} />
-  } else if (isList(path)) screen = <TripList {...filter} shown={shown} />
+  } else if (isList(path)) screen = <TripList {...filter} {...{ shown, backup }} />
   else if (trip && visible.has(trip.group)) screen = <TripView key={trip.id} trip={trip} />
   else if (trip) {
     screen = (
@@ -189,7 +230,7 @@ export default function App() {
   return (
     <main ref={root} {...handlers}>
       {screen}
-      {!tile && <Home {...filter} shown={shown} tiles={tiles} notice={notice} onAdd={() => onAdd()} covered={!!screen} />}
+      {!tile && <Home {...filter} shown={shown} tiles={tiles} notice={notice} reminder={remind ? { onClose: onReminded } : undefined} onAdd={() => onAdd()} covered={!!screen} />}
       <p className="aside" role="status">{added && `วางทริป ${added.title} ที่${placeName(added.drop.id)}แล้ว`}</p>
       <MapView ref={map} scene={scene} onTapTile={onTapTile} drop={added?.drop} {...place} />
     </main>
