@@ -83,3 +83,15 @@ test('names used before come once each, those of the last added trip first', () 
   const [a, b] = SAMPLE
   expect(knownPeople([{ ...a, people: ['มิน', 'ต้น'] }, { ...b, people: ['แม่', 'มิน'] }])).toEqual(['แม่', 'มิน', 'ต้น'])
 })
+
+test('names are known also where arrays have no toReversed', () => {
+  const trips = [{ people: ['มิน'] }, { people: ['ต้น'] }] as Parameters<typeof knownPeople>[0]
+  const real = Array.prototype.toReversed
+  Array.prototype.toReversed = undefined as never
+  try {
+    expect(knownPeople(trips)).toEqual(['ต้น', 'มิน'])
+    expect(trips[0].people).toEqual(['มิน']) // the trips stay in their order
+  } finally {
+    Array.prototype.toReversed = real
+  }
+})

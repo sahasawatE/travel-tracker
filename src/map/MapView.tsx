@@ -6,6 +6,9 @@ import { createStage, type Drop, OPEN_MS, settle } from './motion.ts'
 import { drawMap, HALF, loadLabelFont, mapBounds, type Scene, tileAt, tileRise, type ToyId, type Toys, type View } from './render.ts'
 import { loadSprites } from './sprites.ts'
 
+/** Read by e2e tests. Plain properties, not attributes: they change in every frame. */
+type MapCanvas = HTMLCanvasElement & { frames?: number; resting?: boolean }
+
 type Props = {
   scene: Scene
   onTapTile: (id: string) => void
@@ -30,7 +33,7 @@ const sameSize = (a: Size, b: Size) => a.width === b.width && a.height === b.hei
 const sameInsets = (a: Insets, b: Insets) => a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.left === b.left
 
 /** Owns the camera, the gestures and the draw loop of one canvas. React only hands it new props. */
-function createMap(canvas: HTMLCanvasElement, initial: Props) {
+function createMap(canvas: MapCanvas, initial: Props) {
   const ctx = canvas.getContext('2d', { alpha: false })!
   let props = initial
   let view: View | null = null // null until the canvas has a size
@@ -43,6 +46,7 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
   const stage = createStage()
   const toys: Toys = new Map() // fills up while they load; until then the map shows bare tiles
   let frames = 0
+  let written = '' // the camera attribute
   let raf = 0
   let focusMove: { from: Camera; start: number } | null = null // on the way to goal()
   let speed = { x: 0, y: 0 } // of the finger, px per ms
@@ -63,11 +67,15 @@ function createMap(canvas: HTMLCanvasElement, initial: Props) {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     const more = drawMap(ctx, props.scene, cam, view, stage.acts, toys)
-    canvas.dataset.frames = String(++frames)
+    canvas.frames = ++frames
     if (moving || acting || more) request()
-    if (!moving) canvas.dataset.camera = JSON.stringify({ ...cam, r: view.r }) // where the map rests, for e2e tests
+    canvas.resting = !raf
+    if (moving) return
+    const at = JSON.stringify({ ...cam, r: view.r }) // where the map rests, for e2e tests
+    if (at !== written) canvas.dataset.camera = written = at
   }
   function request() {
+    canvas.resting = false
     raf ||= requestAnimationFrame(frame)
   }
 

@@ -3,15 +3,22 @@ import { type Camera, worldOrigin } from '../src/map/camera.ts'
 import { TILES } from '../src/data/provinces.ts'
 
 export const map = (page: Page) => page.locator('canvas')
+type Drawn = { frames: number; resting: boolean } // properties of the canvas, see MapView
+export const frames = (page: Page) => map(page).evaluate(c => (c as unknown as Drawn).frames)
 export const attribute = async (page: Page, name: string) => (await map(page).getAttribute(name))!
 
 /** Waits until the map stops drawing, then reads where it rests. */
 export async function camera(page: Page): Promise<Camera & { r: number }> {
-  let last = ''
+  // resting: the map has nothing left to draw. A busy machine may leave long gaps between the frames of a moving one.
+  // Unchanged over two looks: what was just done may not have reached the map at the first.
+  let last = -1
   await expect.poll(async () => {
-    const before = last
-    last = await attribute(page, 'data-frames')
-    return last === before
+    const before = last, now = await map(page).evaluate(c => {
+      const { resting, frames } = c as unknown as Drawn
+      return resting ? frames : -1
+    })
+    last = now
+    return now >= 0 && now === before
   }, { intervals: [150] }).toBe(true)
   return JSON.parse(await attribute(page, 'data-camera'))
 }

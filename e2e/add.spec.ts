@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test'
-import { attribute, camera, expectInFreeArea, freeArea, map, riseOf, tapTile, tilePoint } from './helpers.ts'
+import { attribute, camera, expectInFreeArea, freeArea, frames, map, riseOf, tapTile, tilePoint } from './helpers.ts'
 
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -37,6 +37,11 @@ async function fill(page: Page, title = 'ปัวหน้าหนาว', sta
   await pause(page)
 }
 const twoFrames = (page: Page) => page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+/** From here the test turns the clock: the map is as far as it says, however busy the machine is. */
+async function holdClock(page: Page) {
+  await page.clock.install()
+  await page.clock.pauseAt(Date.now() + 1000)
+}
 /** The camera shows the tile in the middle of what home leaves free, as large as in screen 14. */
 async function expectShown(page: Page, id: string, layers: number) {
   const c = await camera(page), p = await tilePoint(page, id), free = await freeArea(page), r = c.r * c.zoom
@@ -361,23 +366,28 @@ async function addToNan(page: Page) {
   await expect(heading(page)).toHaveText('Trip Tracker')
 }
 const drawing = async (page: Page) => {
-  const before = await attribute(page, 'data-frames')
+  const before = await frames(page)
   await twoFrames(page)
-  return await attribute(page, 'data-frames') !== before
+  return await frames(page) !== before
 }
 
 test('while a trip lands, a tap opens another province at once', async ({ page, hasTouch }) => {
   await openWith(page, [trip(1, { tileId: 'TH-54' })], '/add/TH-55')
-  await addToNan(page)
-  await page.waitForTimeout(500) // the camera is there, the piece is falling
-  expect(await drawing(page)).toBe(true)
+  await fill(page)
+  await holdClock(page)
+  await save(page).click()
+  await expect(heading(page)).toHaveText('Trip Tracker')
+  await page.clock.runFor(500) // the camera is there, the piece is falling
+  const drawn = await frames(page)
+  await page.clock.runFor(50)
+  expect(await frames(page)).toBeGreaterThan(drawn)
   const c = JSON.parse(await attribute(page, 'data-camera')), { width, height } = page.viewportSize()!
   const r = c.r * c.zoom, x = width / 2 + 7.5 * r - c.x * c.zoom, y = height / 2 + 5.612 * r - c.y * c.zoom - 0.64 * r // the face of Phrae
   if (hasTouch) await page.touchscreen.tap(x, y)
   else await page.mouse.click(x, y)
-  await twoFrames(page)
-  expect(await map(page).getAttribute('data-tapped')).toBe('TH-54')
+  await expect(map(page)).toHaveAttribute('data-tapped', 'TH-54')
   await expect(heading(page)).toHaveText('ทริปที่ 1')
+  await page.clock.resume()
   await expectInFreeArea(page, 'TH-54', riseOf(1))
 })
 
@@ -405,17 +415,29 @@ test('while a trip lands, a drag moves the map and another trip can be added', a
 })
 
 test('turning the phone while a trip lands keeps it in the middle', async ({ page }) => {
+  /** Turns the phone with the clock held, and lets it run once the map has the new size. */
+  async function turn(width: number, height: number) {
+    await page.setViewportSize({ width, height })
+    await expect(map(page)).toHaveJSProperty('width', width * await page.evaluate<number>('Math.min(devicePixelRatio, 2)'))
+    await page.clock.resume()
+  }
+  async function addAndWait(ms: number) {
+    await fill(page)
+    await holdClock(page)
+    await save(page).click()
+    await expect(heading(page)).toHaveText('Trip Tracker')
+    await page.clock.runFor(ms)
+  }
   await page.setViewportSize({ width: 390, height: 844 })
   await open(page, '/add/TH-55')
-  await addToNan(page)
-  await page.setViewportSize({ width: 844, height: 390 }) // the camera is on its way
+  await addAndWait(100) // the camera is on its way
+  await turn(844, 390)
   await expectShown(page, 'TH-55', 1)
 
   await page.setViewportSize({ width: 390, height: 844 })
   await open(page, '/add/TH-42')
-  await addToNan(page)
-  await page.waitForTimeout(600) // the camera is there, the piece still falls
-  await page.setViewportSize({ width: 430, height: 932 })
+  await addAndWait(600) // the camera is there, the piece still falls
+  await turn(430, 932)
   const p = await tilePoint(page, 'TH-42'), free = await freeArea(page)
   expect(Math.abs(p.x - free.x - free.width / 2)).toBeLessThan(2)
   expect(p.y).toBeGreaterThan(free.y)
@@ -426,11 +448,11 @@ test('every movement ends: drop, filter and opening a province leave the map idl
   await openWith(page, [trip(1), trip(2), trip(3, { tileId: 'TH-50', group: 'family' })], '/add/TH-55')
   await addToNan(page)
   await camera(page) // waits until nothing is drawn any more
-  const toggle = page.getByRole('checkbox', { name: 'ครอบครัว' }), frames = async () => Number(await attribute(page, 'data-frames'))
-  const before = await frames()
+  const toggle = page.getByRole('checkbox', { name: 'ครอบครัว' }), count = () => frames(page)
+  const before = await count()
   await toggle.uncheck()
   await camera(page)
-  expect(await frames() - before).toBeGreaterThan(5) // it did sink, not jump
+  expect(await count() - before).toBeGreaterThan(5) // it did sink, not jump
   await toggle.check()
   await tapTile(page, 'TH-55', hasTouch)
   await expect(heading(page)).toHaveText('น่าน')
@@ -472,7 +494,12 @@ test('reduced motion shows the added trip at once', async ({ page }) => {
   await open(page, '/add/TH-55')
   await page.evaluate(`{
     window.seen = []
-    new MutationObserver(() => window.seen.push(document.querySelector('canvas').dataset.camera)).observe(document.querySelector('canvas'), { attributeFilter: ['data-frames'] })
+    const canvas = document.querySelector('canvas')
+    let n = canvas.frames
+    Object.defineProperty(canvas, 'frames', { get: () => n, set(value) {
+      n = value
+      queueMicrotask(() => window.seen.push(canvas.dataset.camera)) // after the whole frame
+    } })
   }`)
   await addToNan(page)
   await expectShown(page, 'TH-55', 1)
@@ -544,9 +571,9 @@ for (const share of [0.25, 0.5, 0.75]) {
     await expect(page).toHaveURL('/')
 
     await page.clock.runFor(600)
-    const frames = await attribute(page, 'data-frames')
+    const drawn = await frames(page)
     await page.clock.runFor(50)
-    expect(await attribute(page, 'data-frames')).not.toBe(frames) // still landing
+    expect(await frames(page)).not.toBe(drawn) // still landing
     await tap()
     await expect(page).toHaveURL(/\/[pt]\//)
   })

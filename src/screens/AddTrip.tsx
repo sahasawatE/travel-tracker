@@ -1,4 +1,5 @@
 import { type Dispatch, type FormEvent, type KeyboardEvent, type ReactNode, type SetStateAction, useEffect, useId, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { check, christian, dayOf, type Draft, type Errors, findTiles, FIRST_DAY, knownPeople, withEnd, withName, withStart } from '../data/draft.ts'
 import { formatDates, isDate, MAX_LAYERS, placeName, type Trip } from '../data/trips.ts'
 import type { GroupId, TileState } from '../map/render.ts'
@@ -6,14 +7,14 @@ import { GROUPS, NAMES } from './groups.ts'
 import { Back, Close, Face, Meeple, Stack } from './pieces.tsx'
 
 const MAX = { title: 80, name: 40, stop: 60, note: 1000 }
+const RECENT_NAMES = 8 // more would make the form screens long
 
-type Common = { trips: Trip[]; state?: TileState; onClose: () => void }
+type Common = { trips: Trip[]; onClose: () => void }
 
 const Step = ({ n }: { n: number }) => <p className="step">{n} จาก 2</p>
-const Place = ({ state, r, h }: { state?: TileState; r: number; h: number }) => <Stack layers={state?.layers.slice(-1) ?? ['none']} r={r} h={h} />
 
 /** Step 1: which province. A tap on the map chooses too. */
-export function ChoosePlace({ tileId, trips, state, onChoose, onUse, onClose }: Common & { tileId?: string; onChoose: (tileId: string) => void; onUse: () => void }) {
+export function ChoosePlace({ tileId, trips, state, onChoose, onUse, onClose }: Common & { tileId?: string; state?: TileState; onChoose: (tileId: string) => void; onUse: () => void }) {
   const [query, setQuery] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const screen = useKeyboard()
@@ -52,7 +53,7 @@ export function ChoosePlace({ tileId, trips, state, onChoose, onUse, onClose }: 
       <div className="free" />
       <div className="sheet">
         <div className="what" role="status">
-          <Place state={state} r={22} h={14} />
+          <Stack layers={state?.layers.slice(-1) ?? ['none']} r={22} h={14} />
           <div>
             <h2>{tileId ? placeName(tileId) : 'ยังไม่ได้เลือกจังหวัด'}</h2>
             <p>
@@ -78,7 +79,7 @@ type FormProps = Common & {
 }
 
 /** Step 2: everything else. */
-export function TripForm({ tileId, trips, state, draft, group, onChange, onPlace, onSave, onClose }: FormProps) {
+export function TripForm({ tileId, trips, draft, group, onChange, onPlace, onSave, onClose }: FormProps) {
   const [tried, setTried] = useState(false) // from then on errors come and go while typing
   const [failure, setFailure] = useState<string | null>(null)
   const saved = useRef(false)
@@ -122,7 +123,7 @@ export function TripForm({ tileId, trips, state, draft, group, onChange, onPlace
       <form ref={form} className="sheet" noValidate onSubmit={save} onKeyDown={onKeyDown}>
         <div className="fields">
           <div className="place">
-            <Place state={{ layers: [group], count: 1, landmark: state?.landmark ?? null }} r={15} h={10} />
+            <Stack layers={[group]} r={15} h={10} />
             <p><strong>{name}</strong><small>{nth > MAX_LAYERS ? `ทริปที่ ${nth}` : `ชั้นที่ ${nth}`} ของจังหวัดนี้</small></p>
             <button type="button" onClick={onPlace}>เปลี่ยน</button>
           </div>
@@ -194,17 +195,27 @@ type NamesProps = {
 
 /** Names to switch on and off, and a box for new ones. */
 function Names({ title, one, hint, limit, known, chosen, text, onChange, children }: NamesProps) {
+  const [all, setAll] = useState(false)
+  const box = useRef<HTMLFieldSetElement>(null)
   const add = () => onChange(withName(chosen, text), '')
+  const names = [...new Set([...known.filter((n, i) => all || i < RECENT_NAMES || chosen.includes(n)), ...chosen])]
+  const hidden = known.some(n => !names.includes(n))
+  function showAll() {
+    const first = known.find(n => !names.includes(n))!
+    flushSync(() => setAll(true))
+    box.current!.querySelectorAll('input')[known.indexOf(first)].focus() // the button that had it is gone
+  }
   return (
-    <fieldset className="field names">
+    <fieldset ref={box} className="field names">
       <legend>{title}</legend>
-      {[...new Set([...known, ...chosen])].map(n => (
+      {names.map(n => (
         <label key={n}>
           <input type="checkbox" checked={chosen.includes(n)} onChange={e => onChange(e.target.checked ? [...chosen, n] : chosen.filter(c => c !== n), text)} />
           {children?.(n)}
           <span>{n}</span>
         </label>
       ))}
+      {hidden && <button type="button" className="all" onClick={showAll}>ดูทั้งหมด</button>}
       <div className="new">
         <input type="text" aria-label={hint} placeholder={hint} autoComplete="off" enterKeyHint="done" maxLength={limit} value={text}
           onChange={e => onChange(chosen, e.target.value)} onKeyDown={e => {

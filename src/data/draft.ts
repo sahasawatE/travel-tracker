@@ -49,7 +49,7 @@ export const toTrip = (d: Draft, tileId: string, group: GroupId): Omit<Trip, 'id
 })
 
 /** Everyone named before, those of the last added trip first. */
-export const knownPeople = (trips: Trip[]): string[] => [...new Set(trips.toReversed().flatMap(t => t.people))]
+export const knownPeople = (trips: Trip[]): string[] => [...new Set([...trips].reverse().flatMap(t => t.people))]
 
 // ---------- search
 const plain = (text: string) => text.normalize('NFKC').replace(/[\s\u200bฯ.]/g, '')

@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test'
 import { type Camera, worldOrigin } from '../src/map/camera.ts'
-import { attribute, camera, expectInFreeArea, freeArea, map, riseOf, tapTile, tilePoint } from './helpers.ts'
+import { attribute, camera, expectInFreeArea, freeArea, frames, map, riseOf, tapTile, tilePoint } from './helpers.ts'
 
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
 const group = (page: Page, name: string) => page.getByRole('checkbox', { name })
@@ -151,11 +151,11 @@ test('the keyboard alone opens a Chiang Mai trip, and the focus comes back', asy
 test('opening the list does not redraw the map', async ({ page }) => {
   await open(page)
   await camera(page)
-  const before = await attribute(page, 'data-frames')
+  const before = await frames(page)
   await openList(page).click()
   await expect(heading(page)).toHaveText('ทริปทั้งหมด')
   await page.waitForTimeout(300)
-  expect(await attribute(page, 'data-frames')).toBe(before)
+  expect(await frames(page)).toBe(before)
 })
 
 test('the list follows the groups too', async ({ page }) => {

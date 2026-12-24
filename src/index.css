@@ -76,3 +76,40 @@ body {
     bottom: auto;
   }
 }
+
+.oops {
+  box-sizing: border-box;
+  width: min(420px, 100% - 32px);
+  margin: 24px auto;
+  padding: 16px;
+  border-radius: 14px;
+  background: #fff;
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.oops p {
+  margin: 0 0 12px;
+}
+
+.oops :is(button, a) {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 12px;
+  font: 600 16px 'IBM Plex Sans Thai', sans-serif;
+}
+
+.oops button {
+  background: #2444c4;
+  color: #fff;
+  cursor: pointer;
+}
+
+.oops a {
+  color: #2444c4;
+}

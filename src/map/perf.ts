@@ -1,13 +1,12 @@
 import { TILES } from '../data/provinces.ts'
 import { SAMPLE } from '../data/sample.ts'
-import { buildScene, type Trip } from '../data/trips.ts'
+import { buildScene, GROUPS, type Trip } from '../data/trips.ts'
 import { type Camera, fit, MAX_ZOOM, MIN_ZOOM } from './camera.ts'
 import { drawMap, type GroupId, loadLabelFont, mapBounds, type Scene, STILL, type Toys, type View } from './render.ts'
 import { createStage, DROP_MS, FILTER_MS } from './motion.ts'
 import { loadSprites } from './sprites.ts'
 
 const IDLE_MS = 500, RUN_MS = 2500, LIMIT_MS = 17
-const GROUPS: GroupId[] = ['friends', 'family', 'solo']
 
 /** Every tile visited one to nine times. Not the worst case: only 21 of the 79 look different, and tiles that look alike share one image. */
 const everywhere: Trip[] = TILES.flatMap((t, i) => Array.from({ length: 1 + (i * 5) % 9 }, (_, n) => ({

@@ -6,10 +6,10 @@ import { Add, Faces, type Filter, Filtered, Groups, Link, Stack } from './pieces
 
 const RECENT = 5
 
-type Props = Filter & { shown: Trip[]; tiles: Scene['tiles']; damaged: boolean; onAdd: () => void; covered: boolean }
+type Props = Filter & { shown: Trip[]; tiles: Scene['tiles']; notice?: string; onAdd: () => void; covered: boolean }
 
 /** covered: another screen lies over it. It still takes its place, which says where the map belongs. */
-export function Home({ shown, tiles, damaged, onAdd, covered, ...filter }: Props) {
+export function Home({ shown, tiles, notice, onAdd, covered, ...filter }: Props) {
   const { trips, visible } = filter
   const empty = !trips.length, all = visible.size === GROUPS.length
   const newest = shown[0] as Trip | undefined
@@ -21,7 +21,7 @@ export function Home({ shown, tiles, damaged, onAdd, covered, ...filter }: Props
         <p role="status"><span className="wide">{shown.length} ทริป ใน </span>{visitedCount(trips, visible)} จาก 77 จังหวัด</p>
       </header>
       <Groups {...filter} />
-      {damaged && <p className="notice">อ่านทริปบางรายการไม่ได้ ข้อมูลเดิมยังเก็บไว้ในเครื่องนี้</p>}
+      {notice && <p className="notice">{notice}</p>}
       <div className="free">
         {empty && <p className="hint">แตะจังหวัดแรกที่เคยไป</p>}
       </div>

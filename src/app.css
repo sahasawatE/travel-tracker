@@ -1131,6 +1131,17 @@ legend {
   white-space: nowrap;
 }
 
+.screen .names > .all {
+  min-height: 44px;
+  padding: 3px 14px;
+  border: 1.5px dashed var(--field);
+  border-radius: 22px;
+  background: #f6f8ff;
+  color: var(--link);
+  font-size: 15px;
+  font-weight: 600;
+}
+
 .new {
   display: flex;
   flex: 1 1 100%;

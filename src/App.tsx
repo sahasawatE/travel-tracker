@@ -27,7 +27,7 @@ function load(): ReturnType<typeof loadTrips> {
   try {
     return loadTrips(window.localStorage)
   } catch {
-    return { trips: [], damaged: false } // even reading the property throws where storage is blocked
+    return { trips: [], damaged: false, blocked: true } // even reading the property throws where storage is blocked
   }
 }
 
@@ -75,7 +75,11 @@ function useSingleTaps(path: string) {
 }
 
 export default function App() {
-  const [{ trips, damaged }, setStored] = useState(load)
+  const [{ trips, damaged, blocked }, setStored] = useState(load)
+  // one at a time: the demo reads no storage, and a blocked one holds nothing that could be damaged
+  const notice = DEMO ? 'นี่คือทริปตัวอย่าง ทริปที่เพิ่มจะไม่ถูกเก็บไว้'
+    : blocked ? 'เปิดที่เก็บข้อมูลในเครื่องนี้ไม่ได้ ทริปที่เพิ่มจะบันทึกไม่ได้'
+      : damaged ? 'อ่านทริปบางรายการไม่ได้ ข้อมูลเดิมยังเก็บไว้ในเครื่องนี้' : undefined
   const [draft, setDraft] = useState<Draft>(EMPTY) // kept until it is saved, whatever screen comes in between
   const [added, setAdded] = useState<{ drop: Drop; title: string }>()
   const [visible, setVisible] = useState<Set<GroupId>>(ALL)
@@ -185,7 +189,7 @@ export default function App() {
   return (
     <main ref={root} {...handlers}>
       {screen}
-      {!tile && <Home {...filter} shown={shown} tiles={tiles} damaged={damaged} onAdd={() => onAdd()} covered={!!screen} />}
+      {!tile && <Home {...filter} shown={shown} tiles={tiles} notice={notice} onAdd={() => onAdd()} covered={!!screen} />}
       <p className="aside" role="status">{added && `วางทริป ${added.title} ที่${placeName(added.drop.id)}แล้ว`}</p>
       <MapView ref={map} scene={scene} onTapTile={onTapTile} drop={added?.drop} {...place} />
     </main>

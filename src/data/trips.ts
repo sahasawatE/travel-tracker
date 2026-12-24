@@ -20,8 +20,11 @@ export function formatDates(start: string, end: string): string {
   return `${d1}-${to}`
 }
 
+export const GROUPS: GroupId[] = ['friends', 'family', 'solo']
+
+// Equal dates compare as equal, so the sort keeps the order they are stored in: the one added later is the newer.
 const oldestFirst = (a: Trip, b: Trip) => {
-  const x = `${a.start} ${a.end} ${a.id}`, y = `${b.start} ${b.end} ${b.id}`
+  const x = `${a.start} ${a.end}`, y = `${b.start} ${b.end}`
   return x < y ? -1 : x > y ? 1 : 0
 }
 
@@ -70,7 +73,7 @@ function isTrip(v: unknown): v is Trip {
   if (typeof v !== 'object' || !v) return false
   const t = v as Record<keyof Trip, unknown>
   return isText(t.id) && isText(t.title) && isText(t.note) && isList(t.people) && isList(t.stops)
-    && TILE.has(t.tileId as string) && ['friends', 'family', 'solo'].includes(t.group as string)
+    && TILE.has(t.tileId as string) && GROUPS.includes(t.group as GroupId)
     && isDate(t.start) && isDate(t.end) && (t.end as string) >= (t.start as string)
 }
 
@@ -122,13 +125,13 @@ function backUp(s: Storage, raw: string): boolean {
   }
 }
 
-/** damaged: something stored could not be used. A copy of the original is then kept under 'trips.damaged'. */
-export function loadTrips(s: Storage): { trips: Trip[]; damaged: boolean } {
+/** damaged: something stored could not be used. A copy of the original is then kept under 'trips.damaged'. blocked: the storage cannot be read. */
+export function loadTrips(s: Storage): { trips: Trip[]; damaged: boolean; blocked?: boolean } {
   let raw: string | null
   try {
     raw = s.getItem(KEY)
   } catch {
-    return { trips: [], damaged: false } // storage is blocked
+    return { trips: [], damaged: false, blocked: true }
   }
   if (raw === null) return { trips: [], damaged: false }
   const { trips, clean } = parseTrips(raw)

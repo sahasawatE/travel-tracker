@@ -38,13 +38,14 @@ test('a tile keeps the newest five layers, oldest at the bottom, and counts ever
   expect(scene['TH-50']).toMatchObject({ layers: groups.slice(2), count: 7, landmark: 'chiangmai' })
 })
 
-test('trips of one start date stack by end date, then id', () => {
+test('trips of one start date stack by end date, then the one added later on top', () => {
   const trips = [
     trip('b', { group: 'solo' }),
     trip('c', { group: 'family', end: '2025-01-01' }),
     trip('a', { group: 'friends' }),
   ]
-  expect(buildScene(trips, ALL)['TH-50'].layers).toEqual(['family', 'friends', 'solo'])
+  expect(buildScene(trips, ALL)['TH-50'].layers).toEqual(['family', 'solo', 'friends'])
+  expect(newestFirst(trips, ALL).map(t => t.id)).toEqual(['a', 'b', 'c'])
 })
 
 test('a hidden group leaves no layer, and a tile with nothing visible has no state', () => {
@@ -179,7 +180,7 @@ test('the same damage is copied only once', () => {
 })
 
 test('blocked or full storage does not crash', () => {
-  expect(loadTrips(storage({}, { get: true }))).toEqual({ trips: [], damaged: false })
+  expect(loadTrips(storage({}, { get: true }))).toEqual({ trips: [], damaged: false, blocked: true })
   expect(loadTrips(storage({ trips: '{oops' }, { set: true }))).toEqual({ trips: [], damaged: true })
   expect(saveTrips(storage({}, { set: true }), [trip('a')])).toBe(false)
 })

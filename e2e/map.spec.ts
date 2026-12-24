@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test'
 import { type Camera, worldOrigin } from '../src/map/camera.ts'
 import { TILES } from '../src/data/provinces.ts'
-import { attribute, camera, expectInFreeArea, map, riseOf, tapTile, tilePoint } from './helpers.ts'
+import { attribute, camera, expectInFreeArea, frames, map, riseOf, tapTile, tilePoint } from './helpers.ts'
 
 const HOLE = (Math.sqrt(3) / 2) * 0.72 // a stack taken apart leaves only its hole on the map
 
@@ -23,14 +23,14 @@ test('the focus move jumps under prefers-reduced-motion', async ({ page, hasTouc
   await camera(page)
   // Notes the first frame at rest somewhere else. Later frames may follow: they only sharpen the picture.
   await page.evaluate(`{
-    const { dataset } = document.querySelector('canvas'), before = dataset.frames, start = JSON.parse(dataset.camera).zoom
+    const canvas = document.querySelector('canvas'), { dataset } = canvas, before = canvas.frames, start = JSON.parse(dataset.camera).zoom
     new MutationObserver((_, watch) => {
       const { zoom } = JSON.parse(dataset.camera)
       if (zoom === start) return
       dataset.arrivedAt = zoom
-      dataset.arrivedAfter = dataset.frames - before
+      dataset.arrivedAfter = canvas.frames - before
       watch.disconnect()
-    }).observe(document.querySelector('canvas'), { attributeFilter: ['data-camera'] })
+    }).observe(canvas, { attributeFilter: ['data-camera'] })
   }`)
   await tapTile(page, 'TH-50', hasTouch)
   await expect(map(page)).toHaveAttribute('data-tapped', 'TH-50')
@@ -69,9 +69,9 @@ test('rotating during a zoom keeps the place and the taps right', async ({ page,
 
 test('draws nothing while idle', async ({ page }) => {
   await camera(page)
-  const before = await attribute(page, 'data-frames')
+  const before = await frames(page)
   await page.waitForTimeout(1000)
-  expect(await attribute(page, 'data-frames')).toBe(before)
+  expect(await frames(page)).toBe(before)
 })
 
 test('the wheel zooms the map around the pointer, never the page', async ({ page, isMobile }) => {
