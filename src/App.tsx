@@ -5,7 +5,7 @@ import { type Draft, EMPTY, fromTrip, toTrip } from './data/draft.ts'
 import { TILES } from './data/provinces.ts'
 import { digest, importTrips, lastDownloaded, noteDownload, readAll } from './data/backup.ts'
 import { SAMPLE } from './data/sample.ts'
-import { addTrip, buildScene, loadTrips, newestFirst, newId, placeName, removeTrip, type Trip, updateTrip } from './data/trips.ts'
+import { addCopies, addTrip, buildScene, contentOf, loadTrips, newestFirst, newId, placeName, removeTrip, type Trip, updateTrip } from './data/trips.ts'
 import { type Insets, NO_INSETS, type Size } from './map/camera.ts'
 import { type MapHandle, MapView } from './map/MapView.tsx'
 import type { Drop } from './map/motion.ts'
@@ -76,28 +76,29 @@ function remove(seen: Trip, shown: Trip[]): ReturnType<typeof removeTrip> {
   return inStorage(s => removeTrip(s, seen), 'unreadable')
 }
 
-/** seen: the trip as it was when its form opened. picked: the province looked at in the step that changes it. */
-type Editing = { seen: Trip; draft: Draft; picked?: string }
+/** seen: the trip as it was when its form opened. picked: the province looked at in the step that changes it. left: its form was left without saving, and opened again. */
+type Editing = { seen: Trip; draft: Draft; picked?: string; left?: boolean }
 
 const PAIR_MS = 500, PAIR_PX = 40 // two taps closer than this in time and place are a double one
-/** Finds the second tap of a double one when the first has opened another screen: it is not meant for what lies there now. */
+/** Finds the second tap of a double one when the first has opened another screen, or opened or closed a dialog: it is not meant for what lies there now. */
 function useSingleTaps(path: string) {
-  type Press = { path: string; at: number; x: number; y: number }
+  type Press = { on: string; at: number; x: number; y: number }
   const presses = useRef<Press[]>([]) // the last two
-  const now = useRef(path) // not a dependency: a new isSecond would reach the map and redraw it
+  const shown = useRef(path) // not a dependency: a new isSecond would reach the map and redraw it
   useLayoutEffect(() => {
-    now.current = path
+    shown.current = path
   }, [path])
+  const now = () => `${shown.current} ${document.querySelector('dialog[open]')?.className}`
   const isSecond = useCallback((clicks = 1) => { // clicks: as the browser counts them
     const [first, second] = presses.current
-    if (!second || first.path === now.current) return false
+    if (!second || first.on === now()) return false
     if (clicks === 1 && second.at - first.at > PAIR_MS || Math.hypot(second.x - first.x, second.y - first.y) > PAIR_PX) return false
-    second.path = first.path // a third one is not meant either
+    second.on = first.on // a third one is not meant either
     return true
   }, [])
   const handlers = {
     onPointerDownCapture({ timeStamp: at, clientX: x, clientY: y }: PointerEvent) {
-      presses.current = [...presses.current.slice(-1), { path, at, x, y }]
+      presses.current = [...presses.current.slice(-1), { on: now(), at, x, y }]
     },
     onClickCapture(e: MouseEvent) {
       if (!e.detail || !isSecond(e.detail)) return // detail 0: a key
@@ -119,20 +120,21 @@ export default function App() {
   const backedUp = useMemo(() => digest(trips) === downloaded, [trips, downloaded])
   const remind = FORGETS && !notice && !reminded && trips.length > 0 && !backedUp
   const [draft, setDraft] = useState<Draft>(EMPTY) // kept until it is saved, whatever screen comes in between
-  const [edited, setEdited] = useState<Editing>()
+  const [edits, setEdits] = useState<Editing[]>([]) // one for each trip, likewise kept until it is saved
   const [drop, setDrop] = useState<Drop>()
-  const [said, setSaid] = useState('')
+  const [said, setSaid] = useState({ text: '', n: 0 })
+  const say = (text: string) => setSaid(({ n }) => ({ text, n: n + 1 }))
   const [visible, setVisible] = useState<Set<GroupId>>(ALL)
   const path = usePath()
   const root = useRef<HTMLElement>(null), { isSecond, handlers } = useSingleTaps(path)
   const shown = useMemo(() => newestFirst(trips, visible), [trips, visible])
 
   const isEdited = (t: Trip) => path === editPath(t.id) || path === editPlacePath(t.id)
-  const kept = edited && isEdited(edited.seen) ? edited : undefined // also when the trip itself is gone by now
+  const kept = edits.find(e => isEdited(e.seen)) // also when the trip itself is gone by now
   const opened = kept ? undefined : trips.find(isEdited)
   const editing: Editing | undefined = kept ?? (opened && { seen: opened, draft: fromTrip(opened) })
-  if (opened) setEdited(editing)
-  const editedId = editing?.seen.id
+  if (opened) setEdits(all => [...all, { seen: opened, draft: fromTrip(opened) }])
+  const seen = editing?.seen, editedId = seen?.id
   const landed = drop?.id
   // the form shows the edited trip as a layer above the others
   const tiles = useMemo(() => buildScene(trips.filter(t => t.id !== editedId), visible, landed), [trips, editedId, visible, landed])
@@ -184,10 +186,12 @@ export default function App() {
 
   const map = useRef<MapHandle>(null)
   const locate = useCallback<MapHandle['locate']>(id => map.current?.locate(id) ?? null, [])
+  const changeEdit = useCallback((change: (e: Editing) => Editing) => setEdits(all => all.map(e => (e.seen.id === editedId ? change(e) : e))), [editedId])
+  const dropEdit = (id: string) => setEdits(all => all.filter(e => e.seen.id !== id))
   const choose = useCallback((tileId: string) => {
-    if (editedId) setEdited(e => e && { ...e, picked: tileId })
+    if (editedId) changeEdit(e => ({ ...e, picked: tileId }))
     else setDraft(d => ({ ...d, tileId }))
-  }, [editedId])
+  }, [editedId, changeEdit])
   const toPlace = useCallback(() => (editedId ? go(editPlacePath(editedId), '.place button') : backTo(addPath())), [editedId])
   const onTapTile = useCallback((id: string) => {
     if (isSecond()) return
@@ -201,10 +205,12 @@ export default function App() {
     go(here.length === 1 ? tripPath(here[0].id) : tilePath(id))
   }, [shown, adding, formTile, choose, toPlace, isSecond])
   const onToggle = (g: GroupId) => setVisible(v => new Set(GROUPS.filter(x => v.has(x) !== (x === g))))
-  const onShowAll = () => {
-    flushSync(() => setVisible(ALL))
-    root.current!.querySelector('h1')!.focus() // the button that had it is gone
+  /** For a change that takes away the button that has the focus. */
+  function toTitle(change: () => void) {
+    flushSync(change)
+    root.current!.querySelector('h1')!.focus()
   }
+  const onShowAll = () => toTitle(() => setVisible(ALL))
 
   function onAdd(tileId?: string) {
     if (tileId) choose(tileId)
@@ -220,27 +226,38 @@ export default function App() {
       setStored({ ...next, damaged: damaged || next.damaged })
       setVisible(on)
       setDraft(EMPTY)
-      setSaid(`วางทริป ${trip.title} ที่${placeName(trip.tileId)}แล้ว`)
+      say(`วางทริป ${trip.title} ที่${placeName(trip.tileId)}แล้ว`)
       setDrop({ id: trip.tileId, group: trip.group, from: buildScene(next.trips.filter(t => t.id !== trip.id), on)[trip.tileId] })
     })
     return null
   }
   /** Takes over what other tabs have stored since. */
-  function refresh() {
-    const now = load()
-    if (!now.blocked) setStored({ ...now, damaged: damaged || now.damaged })
+  function refresh(): Trip[] {
+    const now = DEMO ? undefined : load()
+    if (!now || now.blocked) return trips
+    setStored({ ...now, damaged: damaged || now.damaged })
+    return now.trips
   }
+  /** Goes on with what was written before, unless the trip has changed since. */
   function onEdit(id: string) {
-    setEdited(undefined) // starts from the trip as it is now
+    const now = refresh().find(t => t.id === id)
+    if (!now) return toTitle(() => dropEdit(id)) // the screen says that it is missing
+    const e = edits.find(e => e.seen.id === id)
+    const left = !!e && contentOf(e.seen) === contentOf(now) && JSON.stringify(e.draft) !== JSON.stringify(fromTrip(e.seen))
+    setEdits([...edits.filter(other => other !== e), left ? { ...e, left } : { seen: now, draft: fromTrip(now) }])
     go(editPath(id), '#trip-menu')
   }
+  const onRestart = () => toTitle(() => {
+    refresh()
+    dropEdit(editedId!) // the form takes the stored one again
+  })
   function onUse() {
     if (!editing) return go(addPath(tile), '#use-place')
-    setEdited({ ...editing, draft: { ...editing.draft, tileId: tile } })
+    changeEdit(e => ({ ...e, draft: { ...e.draft, tileId: tile } }))
     backTo(editPath(editing.seen.id))
   }
   function onSaveEdit({ seen, draft }: Editing): string | null {
-    const trip: Trip = { ...seen, ...toTrip(draft, draft.tileId!, draft.group!) }
+    const trip: Trip = { ...seen, ...toTrip(draft, draft.tileId!, draft.group!, seen) }
     const next = edit(trip, seen, trips)
     if (typeof next === 'string') {
       if (next === 'changed' || next === 'gone') refresh()
@@ -248,22 +265,23 @@ export default function App() {
     }
     setStored({ ...next, damaged: damaged || next.damaged })
     setVisible(v => new Set([...v, trip.group]))
-    setEdited(undefined)
-    setSaid(`บันทึกทริป ${trip.title} แล้ว`)
+    dropEdit(seen.id)
+    say(`บันทึกทริป ${trip.title} แล้ว`)
     backTo(tripPath(seen.id))
     return null
   }
   function onDelete(seen: Trip): string | null {
     const next = remove(seen, trips)
     if (typeof next === 'string') {
-      if (next === 'changed') refresh()
+      const now = next === 'changed' && refresh().find(t => t.id === seen.id)
+      if (now) setVisible(v => new Set([...v, now.group])) // else it would take the answer with it
       return NOT_DELETED[next]
     }
     const more = next.trips.some(t => t.tileId === seen.tileId && visible.has(t.group))
     leaveForMap(() => {
       setStored({ ...next, damaged: damaged || next.damaged })
-      setEdited(undefined)
-      setSaid(`ลบทริป ${seen.title} แล้ว`)
+      dropEdit(seen.id)
+      say(`ลบทริป ${seen.title} แล้ว`)
     }, more ? tilePath(seen.tileId) : undefined)
     return null
   }
@@ -287,23 +305,27 @@ export default function App() {
       }
       return next
     },
+    onAddCopies(copies) {
+      const next = inStorage(s => addCopies(s, copies), 'unreadable')
+      if (typeof next === 'string') return REFUSALS[next]
+      setStored({ ...next, damaged: damaged || next.damaged })
+      setVisible(ALL)
+      return null
+    },
   }
-  function onReminded() {
-    flushSync(() => setReminded(true))
-    root.current!.querySelector('h1')!.focus() // the button that had it is gone
-  }
+  const onReminded = () => toTitle(() => setReminded(true))
   const filter = { trips, visible, onToggle, onShowAll }
 
   let screen // stays empty on home
-  if (choosing) screen = <ChoosePlace {...{ trips, editedId, onClose, onUse }} tileId={tile} state={tile ? tiles[tile] : undefined} onChoose={choose} />
+  if (choosing) screen = <ChoosePlace {...{ trips, seen, onClose, onUse }} tileId={tile} state={tile ? tiles[tile] : undefined} onChoose={choose} />
   else if (formTile) {
     const onPlace = () => {
       choose(formTile)
       toPlace()
     }
     screen = editing
-      ? <TripForm key={editedId} {...{ trips, editedId, group, onClose, onPlace }} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
-          onChange={change => setEdited(e => e && { ...e, draft: change(e.draft) })} />
+      ? <TripForm key={`${!!editing.left} ${editedId}`} {...{ trips, seen, group, onClose, onPlace }} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
+          onRestart={editing.left ? onRestart : undefined} onChange={change => changeEdit(e => ({ ...e, draft: change(e.draft) }))} />
       : <TripForm {...{ trips, draft, group, onSave, onClose, onPlace }} tileId={formTile} onChange={setDraft} />
   } else if (isList(path)) screen = <TripList {...filter} {...{ shown, backup }} />
   else if (trip && visible.has(trip.group)) screen = <TripView key={trip.id} trip={trip} onEdit={() => onEdit(trip.id)} onDelete={() => onDelete(trip)} />
@@ -320,7 +342,7 @@ export default function App() {
     <main ref={root} {...handlers}>
       {screen}
       {!tile && <Home {...filter} shown={shown} tiles={tiles} notice={notice} reminder={remind ? { onClose: onReminded } : undefined} onAdd={() => onAdd()} covered={!!screen} />}
-      <p className="aside" role="status">{said}</p>
+      <p className="aside" role="status"><span key={said.n}>{said.text}</span></p>
       <MapView ref={map} scene={scene} onTapTile={onTapTile} drop={drop} {...place} />
     </main>
   )

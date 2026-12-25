@@ -124,8 +124,97 @@ test('another province is taken over only when confirmed, also after a tap on th
   await expect(heading(page)).toHaveText('ทริปที่ 1')
   await expect(more(page)).toBeFocused()
   expect(await stored(page)).toEqual([trip(1)])
+})
+
+const unsaved = (page: Page) => page.getByText('มีการแก้ไขที่ยังไม่ได้บันทึก')
+const leave = async (page: Page) => {
+  await page.goBack()
+  await expect(more(page)).toBeVisible()
+  await pause(page)
+}
+
+test('an unsaved edit is kept for its trip, says so, and can be dropped', async ({ page }) => {
+  await openWith(page, [trip(1), trip(2)], '/t/t1')
   await edit(page)
-  await expect(title(page)).toHaveValue('ทริปที่ 1') // starts from the trip again
+  await leave(page) // nothing written
+  await edit(page)
+  await expect(unsaved(page)).toHaveCount(0)
+  await title(page).fill('ค้างไว้')
+  await leave(page)
+  await page.evaluate(`history.pushState({ depth: 2, from: '/t/t1' }, '', '/t/t2'); dispatchEvent(new PopStateEvent('popstate'))`) // another trip in between
+  await edit(page)
+  await expect(title(page)).toHaveValue('ทริปที่ 2')
+  await expect(unsaved(page)).toHaveCount(0)
+  await title(page).fill('บันทึกแล้ว')
+  await save(page).click()
+  await expect(heading(page)).toHaveText('บันทึกแล้ว')
+  await leave(page)
+
+  await edit(page)
+  await expect(title(page)).toHaveValue('ค้างไว้')
+  await expect(unsaved(page)).toBeVisible()
+  await button(page, 'เริ่มจากฉบับที่บันทึกไว้').click()
+  await expect(title(page)).toHaveValue('ทริปที่ 1')
+  await expect(unsaved(page)).toHaveCount(0)
+  await expect(heading(page)).toBeFocused()
+
+  await title(page).fill('ใหม่')
+  await save(page).press('Enter')
+  await expect(heading(page)).toHaveText('ใหม่')
+  await pause(page)
+  await edit(page)
+  await expect(title(page)).toHaveValue('ใหม่') // saved: nothing left over
+  await expect(unsaved(page)).toHaveCount(0)
+  expect(await stored(page)).toEqual([trip(1, { title: 'ใหม่' }), trip(2, { title: 'บันทึกแล้ว' })])
+})
+
+test('an unsaved edit of a trip that changed since is not continued', async ({ page }) => {
+  await openWith(page, [trip(1)], '/t/t1')
+  await edit(page)
+  await title(page).fill('ค้างไว้')
+  await leave(page)
+  await elsewhere(page, [trip(1, { note: 'จากอีกแท็บ' })])
+  await edit(page)
+  await expect(title(page)).toHaveValue('ทริปที่ 1')
+  await expect(page.getByLabel('บันทึก', { exact: true })).toHaveValue('จากอีกแท็บ')
+  await expect(unsaved(page)).toHaveCount(0)
+})
+
+test('the form opens with what is stored now, and not at all for a trip that is gone', async ({ page }) => {
+  await openWith(page, [trip(1)], '/t/t1')
+  await elsewhere(page, [trip(1, { title: 'จากอีกแท็บ' })])
+  await edit(page)
+  await expect(title(page)).toHaveValue('จากอีกแท็บ')
+  await leave(page)
+  await expect(heading(page)).toHaveText('จากอีกแท็บ')
+  await elsewhere(page, [])
+  await more(page).click()
+  await button(page, 'แก้ไข').click()
+  await expect(heading(page)).toHaveText('ไม่พบทริปนี้')
+  await expect(heading(page)).toBeFocused()
+  await expect(page).toHaveURL('/t/t1')
+})
+
+test('an edit of the note leaves odd dates and texts as they are stored, also after a visit to their fields', async ({ page }) => {
+  const odd = { title: ' ปัว  หน้าหนาว', start: '2568-01-01', end: '2570-01-01' }
+  await openWith(page, [trip(1, odd)], '/t/t1/edit')
+  for (const label of ['ชื่อทริป', 'วันไป', 'วันกลับ']) await page.getByLabel(label).focus()
+  await page.getByLabel('บันทึก', { exact: true }).fill('ใหม่')
+  await save(page).click()
+  await expect(more(page)).toBeVisible()
+  expect(await stored(page)).toEqual([trip(1, { ...odd, note: 'ใหม่' })])
+})
+
+test('saving the same title twice is announced twice', async ({ page }) => {
+  await openWith(page, [trip(1)], '/t/t1')
+  await page.evaluate(`{ window.news = 0; new MutationObserver(() => window.news++).observe(document.querySelector('main > [role=status]'), { childList: true, characterData: true, subtree: true }) }`)
+  for (const n of [1, 2]) {
+    await edit(page)
+    await save(page).click()
+    await expect(said(page)).toHaveText('บันทึกทริป ทริปที่ 1 แล้ว')
+    await expect.poll(() => page.evaluate('window.news')).toBe(n)
+    await pause(page)
+  }
 })
 
 test('the draft of a new trip survives an edit in between', async ({ page }) => {
@@ -245,6 +334,19 @@ test('deleting asks first, then leads to the province while it has trips, else t
   expect(await stored(page)).toEqual([trip(3, { tileId: 'TH-42' })])
 })
 
+test('after a delete that began on the page of the province the focus is in the screen that shows', async ({ page }) => {
+  await openWith(page, [trip(1), trip(2)], '/p/TH-55')
+  await page.getByRole('link', { name: 'ทริปที่ 1' }).click()
+  await askToDelete(page)
+  await button(page, 'ลบ').click()
+  await expect(heading(page)).toHaveText('น่าน')
+  await expect(page.getByRole('listitem')).toHaveCount(1)
+  await page.waitForTimeout(200)
+  await expect(heading(page)).toBeFocused()
+  await page.goBack()
+  await expect(page).toHaveURL('/')
+})
+
 test('a province whose other trips are hidden is not where a delete leads', async ({ page, hasTouch }) => {
   await openWith(page, [trip(1), trip(2, { group: 'family' })])
   await page.getByRole('checkbox', { name: 'ครอบครัว' }).uncheck()
@@ -309,6 +411,54 @@ test('a delete that cannot be done says why and changes nothing; a trip edited e
   expect(await stored(page)).toEqual([])
 })
 
+test('a refused delete says why also when the trip has moved to a hidden group', async ({ page, hasTouch }) => {
+  await openWith(page, [trip(1), trip(2, { tileId: 'TH-42', group: 'family' })])
+  await page.getByRole('checkbox', { name: 'ครอบครัว' }).uncheck()
+  await tapTile(page, 'TH-55', hasTouch)
+  await elsewhere(page, [trip(1, { group: 'family' })])
+  await askToDelete(page)
+  await button(page, 'ลบ').click()
+  await expect(question(page).getByRole('alert')).toContainText('ถูกแก้ไขจากแท็บอื่นแล้ว')
+  await button(page, 'ยกเลิก').click()
+  await expect(page.locator('.badge')).toHaveText('ครอบครัว')
+  expect(await stored(page)).toHaveLength(1)
+})
+
+test('the second tap of two does not reach what a dialog leaves or brings', async ({ page, hasTouch }) => {
+  await openWith(page, [trip(1)], '/t/t1')
+  await camera(page)
+  const twice = async (x: number, y: number) => {
+    for (const clickCount of [1, 2]) {
+      if (hasTouch) await page.touchscreen.tap(x, y)
+      else {
+        await page.mouse.move(x, y)
+        await page.mouse.down({ clickCount })
+        await page.mouse.up({ clickCount })
+      }
+      if (clickCount === 1) await page.waitForTimeout(100)
+    }
+    await page.waitForTimeout(500)
+  }
+  const middle = async (name: string) => {
+    const { x, y, width, height } = (await button(page, name).boundingBox())!
+    return [x + width / 2, y + height / 2] as const
+  }
+  await twice(...await middle('ตัวเลือกของทริป'))
+  await expect(button(page, 'แก้ไข')).toBeVisible() // open, not closed again
+
+  const free = (await page.locator('.free').boundingBox())!
+  await twice(free.x + free.width / 2, free.y + free.height / 2) // beside the menu, on the province
+  await expect(button(page, 'แก้ไข')).toBeHidden()
+  await expect(page).toHaveURL('/t/t1')
+
+  await askToDelete(page)
+  await twice(...await middle('ยกเลิก'))
+  await expect(question(page)).toBeHidden()
+  await expect(page).toHaveURL('/t/t1')
+  await expect(heading(page)).toHaveText('ทริปที่ 1')
+  expect(await map(page).getAttribute('data-tapped')).not.toBeNull() // there was a province
+})
+
 test('the menu works by keyboard, closes on Escape and on a tap beside it, which does not reach the map', async ({ page, hasTouch }) => {
   await openWith(page, [trip(1)], '/t/t1')
   await camera(page)
@@ -326,6 +476,11 @@ test('the menu works by keyboard, closes on Escape and on a tap beside it, which
   expect(await map(page).getAttribute('data-tapped')).toBeNull()
 
   await more(page).focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('dialog').getByRole('button', { name: 'ปิด' }).click()
+  await expect(button(page, 'แก้ไข')).toBeHidden()
+  await expect(more(page)).toBeFocused()
+
   await page.keyboard.press('Enter')
   await page.keyboard.press('Tab')
   await expect(button(page, 'ลบทริป')).toBeFocused()

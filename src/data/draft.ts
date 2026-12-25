@@ -14,7 +14,8 @@ export function christian(date: string): string {
   const [year, ...rest] = date.split('-'), ours = [Number(year) - 543, ...rest].join('-')
   return Number(year) >= 2400 && isDate(ours) ? ours : date
 }
-const dates = ({ start, end }: Draft) => ({ start: christian(start), end: christian(end) })
+/** As they would be stored. seen: the trip that is edited; a date left as it is there is not read anew. */
+export const datesOf = ({ start, end }: Draft, seen?: Trip) => ({ start: start === seen?.start ? start : christian(start), end: end === seen?.end ? end : christian(end) })
 
 /** The date on the clock of this device. */
 export const dayOf = (now = new Date()) => new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
@@ -29,23 +30,28 @@ export function withName(list: string[], text: string): string[] {
 export const FIRST_DAY = '1900-01-01'
 export type Errors = { title?: string; start?: string; end?: string } // in the order of the fields
 
-export function check(draft: Draft, today: string): Errors {
-  const errors: Errors = {}, { start, end } = dates(draft)
+/** seen: the trip that is edited. A date left as it is there is only judged against one that was changed. */
+export function check(draft: Draft, today: string, seen?: Trip): Errors {
+  const errors: Errors = {}, { start, end } = datesOf(draft, seen), newStart = start !== seen?.start, newEnd = end !== seen?.end
   const real = (date: string) => isDate(date) && date >= FIRST_DAY
   if (!tidy(draft.title)) errors.title = 'ตั้งชื่อทริปก่อน'
-  if (!start) errors.start = 'เลือกวันไปก่อน'
-  else if (!real(start)) errors.start = 'ปีไม่ถูกต้อง'
-  else if (start > today) errors.start = 'เลือกวันไปไม่เกินวันนี้'
+  if (newStart) {
+    if (!start) errors.start = 'เลือกวันไปก่อน'
+    else if (!real(start)) errors.start = 'ปีไม่ถูกต้อง'
+    else if (start > today) errors.start = 'เลือกวันไปไม่เกินวันนี้'
+  }
+  const pair = (newStart || newEnd) && (!newStart || real(start))
   if (!end) errors.end = 'เลือกวันกลับก่อน'
-  else if (!real(end)) errors.end = 'ปีไม่ถูกต้อง'
-  else if (real(start) && end < start) errors.end = 'วันกลับอยู่ก่อนวันไป'
-  else if (real(start) && Date.parse(end) - Date.parse(start) > 365 * 86_400_000) errors.end = 'วันกลับห่างจากวันไปเกิน 1 ปี'
+  else if (newEnd && !real(end)) errors.end = 'ปีไม่ถูกต้อง'
+  else if (pair && end < start) errors.end = 'วันกลับอยู่ก่อนวันไป'
+  else if (pair && Date.parse(end) - Date.parse(start) > 365 * 86_400_000) errors.end = 'วันกลับห่างจากวันไปเกิน 1 ปี'
   return errors
 }
 
-export const toTrip = (d: Draft, tileId: string, group: GroupId): Omit<Trip, 'id'> => ({
-  title: tidy(d.title), tileId, group, ...dates(d),
-  people: withName(d.people, d.person), stops: withName(d.stops, d.stop), note: d.note.trim(),
+/** seen: the trip that is edited. What was left alone stays exactly as it is there. */
+export const toTrip = (d: Draft, tileId: string, group: GroupId, seen?: Trip): Omit<Trip, 'id'> => ({
+  title: d.title === seen?.title ? d.title : tidy(d.title), tileId, group, ...datesOf(d, seen),
+  people: withName(d.people, d.person), stops: withName(d.stops, d.stop), note: d.note === seen?.note ? d.note : d.note.trim(),
 })
 
 /** endSet: moving the start of a trip that is already dated must not move its end unasked. */

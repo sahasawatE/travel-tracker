@@ -29,10 +29,11 @@ export type BackupProps = {
   read: () => Contents | null
   onSaved: (trips: Trip[]) => void
   onImport: (text: string) => Imported | string // why nothing was changed
+  onAddCopies: (copies: Trip[]) => string | null // likewise
 }
 
-export function Backup({ demo, read, onSaved, onImport }: BackupProps) {
-  const [said, setSaid] = useState<{ text: string; failed?: boolean; started?: Trip[] }>() // started: the trips in a file that may have arrived
+export function Backup({ demo, read, onSaved, onImport, onAddCopies }: BackupProps) {
+  const [said, setSaid] = useState<{ text: string; failed?: boolean; started?: Trip[]; differing?: Trip[] }>() // started: the trips in a file that may have arrived; differing: those of a file that are stored with other content
   const section = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     if (said) section.current!.scrollIntoView({ block: 'nearest' }) // below a list that may just have grown
@@ -57,9 +58,15 @@ export function Backup({ demo, read, onSaved, onImport }: BackupProps) {
     onSaved(trips)
     setSaid({ text: `สำรองแล้ว ${trips.length} ทริป` })
   }
-  function confirm(trips: Trip[]) {
-    flushSync(() => done(trips))
-    section.current!.querySelector('h2')!.focus() // the button that had it is gone
+  /** For an answer that takes away the button that has the focus. */
+  function toTitle(answer: () => void) {
+    flushSync(answer)
+    section.current!.querySelector('h2')!.focus()
+  }
+  function addThem(differing: Trip[]) {
+    const why = onAddCopies(differing)
+    if (why) setSaid({ text: `${why} ${UNCHANGED}`, failed: true, differing })
+    else toTitle(() => setSaid({ text: `เพิ่มฉบับในไฟล์แยกไว้แล้ว ${differing.length} ทริป` }))
   }
 
   async function pick() {
@@ -76,8 +83,8 @@ export function Backup({ demo, read, onSaved, onImport }: BackupProps) {
     }
     if (input.current) input.current.value = '' // else the same file could not be chosen again
     if (typeof result === 'string') return fail(`${result} ${UNCHANGED}`)
-    const { added, skipped, unread } = result
-    setSaid({ text: `เพิ่ม ${added} ทริป ข้าม ${skipped} ทริปที่มีอยู่แล้ว${unread ? ` อ่านไม่ได้ ${unread} รายการ เก็บข้อมูลเดิมไว้ในเครื่องนี้แล้ว` : ''}` })
+    const { added, skipped, differing, unread } = result, n = differing.length
+    setSaid({ differing, text: `เพิ่ม ${added} ทริป ข้าม ${skipped} ทริปที่มีอยู่แล้ว${n ? ` ${n} ทริปในไฟล์ต่างจากในเครื่องนี้ ยังไม่ได้เพิ่ม` : ''}${unread ? ` อ่านไม่ได้ ${unread} รายการ เก็บข้อมูลเดิมไว้ในเครื่องนี้แล้ว` : ''}` })
   }
 
   return (
@@ -89,10 +96,11 @@ export function Backup({ demo, read, onSaved, onImport }: BackupProps) {
         <button type="button" className="second" disabled={demo} onClick={() => input.current!.click()}>นำเข้าจากไฟล์</button>
         <input ref={input} type="file" accept=".json,application/json" hidden onChange={pick} />
       </div>
-      {demo && <p className="muted">นำเข้าไม่ได้ขณะดูทริปตัวอย่าง</p>}
+      <p className="muted">{demo ? 'นำเข้าไม่ได้ขณะดูทริปตัวอย่าง' : 'การนำเข้าเพิ่มทริปที่ไม่มีในเครื่องนี้ รวมทริปที่ลบไปแล้ว'}</p>
       <p role="status">{!said?.failed && said?.text}</p>
-      {said?.started && !demo && <button type="button" className="second got-it" onClick={() => confirm(said.started!)}>ได้ไฟล์แล้ว</button>}
+      {said?.started && !demo && <button type="button" className="second follow-up" onClick={() => toTitle(() => done(said.started!))}>ได้ไฟล์แล้ว</button>}
       {said?.failed && <p className="error" role="alert">{said.text}</p>}
+      {!!said?.differing?.length && <button type="button" className="second follow-up" onClick={() => addThem(said.differing!)}>เพิ่มฉบับในไฟล์แยกไว้</button>}
     </section>
   )
 }

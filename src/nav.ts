@@ -45,6 +45,14 @@ export function backTo(path: string) {
   changed()
 }
 
+let landing: (() => void) | undefined // what to do on arrival at the first entry
+// Added before the app adds its own: a window calls its listeners in that order, in Chromium also those for the capture phase.
+addEventListener('popstate', () => {
+  const land = landing
+  landing = undefined
+  land?.()
+})
+
 /** To the map as the first entry of the app, so that back never leads into what is finished; next: a screen to open on it. arrived runs before anything is shown. */
 export function leaveForMap(arrived?: () => void, next?: string) {
   const land = () => {
@@ -57,16 +65,11 @@ export function leaveForMap(arrived?: () => void, next?: string) {
     land()
     return changed()
   }
-  const landed = () => {
+  const late = setTimeout(changed, 500) // a browser says nothing when it has fewer entries behind this one
+  landing = () => {
     clearTimeout(late)
     land()
   }
-  addEventListener('popstate', landed, { once: true, capture: true }) // before the app hears of it
-  const late = setTimeout(() => { // a browser says nothing when it has fewer entries behind this one
-    removeEventListener('popstate', landed, { capture: true })
-    land()
-    changed()
-  }, 500)
   history.go(-steps)
 }
 

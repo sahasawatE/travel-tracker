@@ -26,9 +26,10 @@ export function backupFile({ trips, unreadable }: Contents, now = new Date()): F
   return new File([text], `${APP}-${dayOf(now)}.json`, { type: 'application/json' })
 }
 
-export type Imported = ReturnType<typeof loadTrips> & { added: number; skipped: number; unread: number }
+/** differing: trips of the file that are stored with other content, for example edited since. Not added. */
+export type Imported = ReturnType<typeof loadTrips> & { added: number; skipped: number; differing: Trip[]; unread: number }
 
-/** Adds what the file has and the storage has not. In words: why nothing was changed. */
+/** Adds the trips the file has and the storage has not, also deleted ones: nothing remembers those. In words: why nothing was changed. */
 export function importTrips(s: Storage, text: string): Imported | 'broken' | 'foreign' | 'newer' | 'unreadable' | 'full' {
   let file: Record<string, unknown>
   try {
@@ -49,22 +50,24 @@ export function importTrips(s: Storage, text: string): Imported | 'broken' | 'fo
     return 'unreadable'
   }
   const { trips: here, clean } = parseTrips(raw)
-  const good = trips.filter(isTrip), bad = trips.filter(t => !isTrip(t))
-  let fresh: Trip[], others: string[]
+  const good = withOwnIds(trips.filter(isTrip)), bad = trips.filter(t => !isTrip(t))
+  let fresh: Trip[], differing: Trip[], others: string[]
   try {
     const known = new Set(here.map(contentOf))
-    fresh = good.filter(t => !known.has(contentOf(t))) // not compared with each other: twins were two trips there too
+    const ids = new Set(here.map(t => t.id)), unknown = good.filter(t => !known.has(contentOf(t))) // not compared with each other: twins were two trips there too
+    fresh = unknown.filter(t => !ids.has(t.id))
+    differing = unknown.filter(t => ids.has(t.id))
     others = [...unreadable, ...(bad.length ? [bad] : [])].map(u => (typeof u === 'string' ? u : JSON.stringify(u)))
   } catch {
     return 'broken' // nested deeper than can be written again
   }
-  const next = withOwnIds([...here, ...fresh])
+  const next = [...here, ...fresh]
   const kept = others.every(value => backUp(s, value))
   if (!kept || (fresh.length && !saveTrips(s, next))) {
     for (const key of damagedKeys(s)) if (!copies.includes(key)) s.removeItem(key) // made just now, from the file or from what is still stored
     return 'full'
   }
-  return { trips: next, damaged: !clean, added: fresh.length, skipped: good.length - fresh.length, unread: bad.length + unreadable.length }
+  return { trips: next, damaged: !clean, added: fresh.length, skipped: good.length - fresh.length - differing.length, differing, unread: bad.length + unreadable.length }
 }
 
 /** Stands for a list of trips in few characters: any change to one of them gives another. Not crypto.subtle, which a page over plain http has not. */

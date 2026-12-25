@@ -792,6 +792,10 @@ legend {
 .menu button + button {
   border-top: 1.5px solid var(--line);
   border-radius: 0 0 14px 14px;
+}
+
+.trip .menu .delete {
+  border-radius: 0;
   color: #ab1c62;
 }
 
@@ -1306,7 +1310,23 @@ legend {
   font-size: 13px;
 }
 
-.place button {
+.unsaved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 10px;
+  background: #fff3d5;
+  font-size: 14px;
+}
+
+.unsaved p {
+  font-weight: 600;
+}
+
+:is(.place, .unsaved) button {
   min-height: 44px;
   padding: 0 10px;
   border: 0;
@@ -1367,7 +1387,7 @@ legend {
   margin: 10px 0 8px;
 }
 
-.backup .got-it {
+.backup .follow-up {
   width: 100%;
   margin: 8px 0 10px;
 }
@@ -1382,6 +1402,10 @@ legend {
 .backup [role] {
   font-size: 15px;
   font-weight: 600;
+}
+
+.backup [role]:not(:empty) {
+  margin-top: 8px;
 }
 
 /* ---------- the zoom buttons belong to the map, but a small open tile leaves no room for them */

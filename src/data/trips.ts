@@ -177,6 +177,12 @@ export const addTrip = (s: Storage, trip: Trip) => change<never>(s, trips => [..
 export const contentOf = (trip: Trip) => JSON.stringify({ ...trip, id: undefined }, (_, v) =>
   v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
 
+/** Adds each beside the trip that has its id, unless its content is stored already. */
+export const addCopies = (s: Storage, copies: Trip[]) => change<never>(s, trips => {
+  const known = new Set(trips.map(contentOf)), fresh = copies.filter(t => !known.has(contentOf(t)))
+  return fresh.length ? withOwnIds([...trips, ...fresh]) : trips
+})
+
 /** seen: the trip as the user knows it. If the stored one is another by now, nothing is written over it. */
 export const updateTrip = (s: Storage, trip: Trip, seen: Trip) => change<'changed' | 'gone'>(s, trips => {
   const now = trips.find(t => t.id === seen.id)

@@ -107,6 +107,36 @@ test('imported trips show even when their group was off, and what cannot be read
   expect(next.unreadable.sort()).toEqual(['[{"id":"broken"}]', '{old'])
 })
 
+test('trips edited or deleted since the file was made: the deleted come back, the edited only on request and once', async ({ page }) => {
+  const now = [trip(1, { title: 'แก้แล้ว' }), trip(2, { title: 'แก้แล้ว' })], old = file([trip(1), trip(2), trip(3)])
+  await openWith(page, now)
+  await openList(page)
+  await expect(section(page)).toContainText('รวมทริปที่ลบไปแล้ว')
+  const copies = button(page, 'เพิ่มฉบับในไฟล์แยกไว้')
+  await expect(copies).toHaveCount(0)
+  for (const [added, skipped] of [[1, 0], [0, 1]]) { // choosing the file again changes nothing
+    await pick(page, old)
+    await expect(section(page).getByRole('status')).toHaveText(`เพิ่ม ${added} ทริป ข้าม ${skipped} ทริปที่มีอยู่แล้ว 2 ทริปในไฟล์ต่างจากในเครื่องนี้ ยังไม่ได้เพิ่ม`)
+    expect(JSON.parse((await stored(page))!)).toEqual([...now, trip(3)])
+  }
+  expect((await copies.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await page.evaluate(`{ window.real = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError') } }`)
+  await copies.click()
+  await expect(section(page).getByRole('alert')).toContainText('พื้นที่ในเครื่องเต็ม')
+  await page.evaluate('Storage.prototype.setItem = real')
+  await copies.click() // still there to try again
+  await expect(section(page).getByRole('status')).toHaveText('เพิ่มฉบับในไฟล์แยกไว้แล้ว 2 ทริป')
+  await expect(copies).toHaveCount(0)
+  await expect(section(page).getByRole('heading')).toBeFocused()
+  await expect(page.getByRole('listitem')).toHaveCount(5)
+  const all = JSON.parse((await stored(page))!)
+  expect(all).toEqual([...now, trip(3), { ...trip(1), id: 't1~2' }, { ...trip(2), id: 't2~2' }])
+  await pick(page, old)
+  await expect(section(page).getByRole('status')).toHaveText('เพิ่ม 0 ทริป ข้าม 3 ทริปที่มีอยู่แล้ว')
+  await expect(copies).toHaveCount(0)
+  expect(JSON.parse((await stored(page))!)).toEqual(all)
+})
+
 for (const [what, content, message] of [
   ['no JSON', 'สวัสดี', 'อ่านไฟล์นี้ไม่ได้ ไฟล์อาจเสียหาย'],
   ['another app', '{"trips":[]}', 'ไฟล์นี้ไม่ใช่ไฟล์สำรองของ Trip Tracker'],

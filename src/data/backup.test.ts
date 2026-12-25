@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { backupFile, digest, importTrips, lastDownloaded, MAX_BYTES, noteDownload, readAll } from './backup.ts'
-import { addTrip, loadTrips, removeTrip, type Trip, updateTrip } from './trips.ts'
+import { addCopies, addTrip, loadTrips, removeTrip, type Trip, updateTrip } from './trips.ts'
 
 const trip = (id: string, over: object = {}): Trip =>
   ({ id, title: id, tileId: 'TH-50', group: 'friends', start: '2025-01-01', end: '2025-01-02', people: [], stops: [], note: '', ...over })
@@ -89,14 +89,43 @@ test('the same trip is known by its content, whatever its id or the order of its
   const s = device(trip('a', { extra: { x: 1, y: [2, 3] } }))
   const { id: _, ...rest } = trip('a')
   expect(importTrips(s, file([{ extra: { y: [2, 3], x: 1 }, ...rest, id: 'z' }]))).toMatchObject({ added: 0, skipped: 1 })
-  expect(importTrips(s, file([trip('a', { extra: { x: 1, y: [3, 2] } })]))).toMatchObject({ added: 1, skipped: 0 })
+  expect(importTrips(s, file([trip('z', { title: 'a', extra: { x: 1, y: [3, 2] } })]))).toMatchObject({ added: 1, skipped: 0 })
 })
 
-test('an id taken by another trip gets a new one, and what is stored keeps its own', () => {
-  const s = device(trip('a'), trip('b')), text = file([trip('a', { title: 'other' }), trip('a~2', { title: 'third' }), trip('b')])
-  expect(importTrips(s, text)).toMatchObject({ added: 2, skipped: 1 })
-  expect(stored(s)).toEqual([trip('a'), trip('b'), trip('a~3', { title: 'other' }), trip('a~2', { title: 'third' })])
-  expect(importTrips(s, text)).toMatchObject({ added: 0, skipped: 3 })
+test('a trip stored with other content is not added but reported, and is added beside it only on request, once', () => {
+  const s = device(trip('a'), trip('b')), other = trip('a', { title: 'other' }), text = file([other, trip('a~2', { title: 'third' }), trip('b')])
+  expect(importTrips(s, text)).toMatchObject({ added: 1, skipped: 1, differing: [other] })
+  expect(stored(s)).toEqual([trip('a'), trip('b'), trip('a~2', { title: 'third' })])
+  const again = importTrips(s, text)
+  expect(again).toMatchObject({ added: 0, skipped: 2, differing: [other] })
+
+  const all = [trip('a'), trip('b'), trip('a~2', { title: 'third' }), trip('a~3', { title: 'other' })]
+  for (let i = 0; i < 2; i++) expect(addCopies(s, [other])).toEqual({ trips: all, damaged: false })
+  expect(stored(s)).toEqual(all)
+  expect(importTrips(s, text)).toMatchObject({ added: 0, skipped: 3, differing: [] })
+})
+
+test('a file from before an edit and a delete brings back the deleted trip only', async () => {
+  const s = device(trip('a'), trip('b'), trip('c')), text = await backupFile(readAll(s)!).text()
+  updateTrip(s, trip('a', { title: 'new' }), trip('a'))
+  removeTrip(s, trip('b'))
+  expect(importTrips(s, text)).toMatchObject({ added: 1, skipped: 1, differing: [trip('a')] })
+  expect(stored(s)).toEqual([trip('a', { title: 'new' }), trip('c'), trip('b')])
+})
+
+test('an id repeated in the file stands for trips of their own, also after one of them was edited', () => {
+  const s = device(trip('x', { title: '1' })), text = file([trip('x', { title: '1' }), trip('x', { title: '2' })])
+  expect(importTrips(s, text)).toMatchObject({ added: 1, skipped: 1, differing: [] })
+  const second = trip('x~2', { title: '2' })
+  expect(stored(s)).toEqual([trip('x', { title: '1' }), second])
+  updateTrip(s, { ...second, title: 'new' }, second)
+  expect(importTrips(s, text)).toMatchObject({ added: 0, skipped: 1, differing: [second] })
+})
+
+test('copies that cannot be stored change nothing', () => {
+  const entries = { trips: JSON.stringify([trip('a')]) }, s = storage(entries, { room: 150 })
+  expect(addCopies(s, [trip('a', { title: 'other' })])).toBe('full')
+  expect(all(s)).toEqual(entries)
 })
 
 test('an invalid trip does not stop the good ones, and is kept as it came', () => {

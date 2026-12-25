@@ -70,7 +70,8 @@ function Menu({ title, onEdit, onDelete }: Omit<Props, 'trip'> & { title: string
       </button>
       <dialog ref={menu} className="menu" aria-label="ตัวเลือกของทริป" onClick={onBeside}>
         <button type="button" onClick={onEdit}>แก้ไข</button>
-        <button type="button" onClick={ask}>ลบทริป</button>
+        <button type="button" className="delete" onClick={ask}>ลบทริป</button>
+        <button type="button" onClick={() => menu.current!.close()}>ปิด</button>
       </dialog>
       <dialog ref={question} className="question" role="alertdialog" aria-labelledby="question">
         <p id="question"><strong>{`ลบทริป "${title}" ใช่ไหม`}</strong> ลบแล้วเรียกคืนไม่ได้</p>

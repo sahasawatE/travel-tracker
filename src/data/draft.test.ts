@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { check, christian, dayOf, type Draft, EMPTY, findTiles, fromTrip, knownPeople, toTrip, withEnd, withStart } from './draft.ts'
 import { SAMPLE } from './sample.ts'
+import type { Trip } from './trips.ts'
 
 const names = (query: string) => findTiles(query).map(t => t.name)
 const draft = (over: Partial<Draft> = {}): Draft => ({ ...EMPTY, title: 'ปัวหน้าหนาว', start: '2026-01-23', end: '2026-01-25', ...over })
@@ -102,4 +103,30 @@ test('a trip opened for editing and saved as it is stays the same, and its end s
     expect(check(fromTrip({ id: 'x', ...trip }), '2026-12-25')).toEqual({})
   }
   expect(withStart(fromTrip({ ...SAMPLE[0], start: '2025-01-05', end: '2025-01-05' }), '2025-01-03').end).toBe('2025-01-05')
+})
+
+// as an import may bring it
+const odd: Trip = { id: 'x', title: ' ปัว  หน้าหนาว', tileId: 'TH-55', group: 'solo', start: '2568-01-01', end: '2570-01-01', people: [' มิน', ' มิน'], stops: ['ปัว  '], note: ' ฝน \n' }
+const { id: _, ...asStored } = odd
+
+test('what an edit leaves alone is neither judged nor changed', () => {
+  const today = '2026-12-25', d = { ...fromTrip(odd), note: 'ใหม่ ' }
+  expect(check(d, today, odd)).toEqual({})
+  expect(toTrip(d, 'TH-55', 'solo', odd)).toEqual({ ...asStored, note: 'ใหม่' })
+  expect(toTrip({ ...fromTrip(odd), title: ' ก ', person: 'ต้น' }, 'TH-55', 'solo', odd)).toEqual({ ...asStored, title: 'ก', people: [' มิน', ' มิน', 'ต้น'] })
+  expect(check(fromTrip({ ...odd, start: '2099-01-01', end: '2099-01-01' }), today, { ...odd, start: '2099-01-01', end: '2099-01-01' })).toEqual({})
+  expect(Object.keys(check(fromTrip({ ...odd, title: ' ' }), today, { ...odd, title: ' ' }))).toEqual(['title'])
+})
+
+test('a date that was changed is judged, also against the one that was not', () => {
+  const today = '2026-12-25', seen = { ...odd, start: '2025-01-05', end: '2025-01-06' }
+  const errors = (over: Partial<Draft>, trip = seen) => check({ ...fromTrip(trip), ...over }, today, trip)
+  expect(errors({ start: '2025-01-07' })).toEqual({ end: 'วันกลับอยู่ก่อนวันไป' })
+  expect(errors({ end: '2025-01-04' })).toEqual({ end: 'วันกลับอยู่ก่อนวันไป' })
+  expect(Object.keys(errors({ start: '' }))).toEqual(['start'])
+  expect(Object.keys(errors({ end: '' }))).toEqual(['end'])
+  expect(Object.keys(errors({ start: '2099-01-01', end: '2099-01-01' }))).toEqual(['start'])
+  expect(errors({ start: '2568-01-04' })).toEqual({}) // typed as a Buddhist year
+  expect(toTrip({ ...fromTrip(seen), start: '2568-01-04' }, 'TH-55', 'solo', seen)).toMatchObject({ start: '2025-01-04', end: '2025-01-06' })
+  expect(Object.keys(errors({ start: '2568-01-04' }, odd))).toEqual(['end']) // the other one is still in the year 2570
 })

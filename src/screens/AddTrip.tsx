@@ -1,6 +1,6 @@
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { check, christian, dayOf, type Draft, type Errors, findTiles, FIRST_DAY, knownPeople, withEnd, withName, withStart } from '../data/draft.ts'
+import { check, datesOf, dayOf, type Draft, type Errors, findTiles, FIRST_DAY, knownPeople, withEnd, withName, withStart } from '../data/draft.ts'
 import { formatDates, isDate, MAX_LAYERS, placeName, type Trip } from '../data/trips.ts'
 import type { GroupId, TileState } from '../map/render.ts'
 import { GROUPS, NAMES } from './groups.ts'
@@ -9,19 +9,19 @@ import { Back, Close, Face, Meeple, Stack } from './pieces.tsx'
 const MAX = { title: 80, name: 40, stop: 60, note: 1000 }
 const RECENT_NAMES = 8 // more would make the form screens long
 
-type Common = { trips: Trip[]; editedId?: string; onClose: () => void } // editedId: of the trip that is being edited, not added
+type Common = { trips: Trip[]; seen?: Trip; onClose: () => void } // seen: the trip that is being edited, not added
 
-const Step = ({ n, editedId }: { n: number; editedId?: string }) => <p className="step">{editedId === undefined ? `${n} จาก 2` : 'แก้ไขทริป'}</p>
+const Step = ({ n, seen }: { n: number; seen?: Trip }) => <p className="step">{seen ? 'แก้ไขทริป' : `${n} จาก 2`}</p>
 /** The trips a province has beside the edited one. */
-const others = (trips: Trip[], tileId?: string, editedId?: string) => trips.filter(t => t.tileId === tileId && t.id !== editedId).length
+const others = (trips: Trip[], tileId?: string, seen?: Trip) => trips.filter(t => t.tileId === tileId && t.id !== seen?.id).length
 
 /** Step 1: which province. A tap on the map chooses too. */
-export function ChoosePlace({ tileId, trips, editedId, state, onChoose, onUse, onClose }: Common & { tileId?: string; state?: TileState; onChoose: (tileId: string) => void; onUse: () => void }) {
+export function ChoosePlace({ tileId, trips, seen, state, onChoose, onUse, onClose }: Common & { tileId?: string; state?: TileState; onChoose: (tileId: string) => void; onUse: () => void }) {
   const [query, setQuery] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const screen = useKeyboard()
   const found = findTiles(query)
-  const visits = others(trips, tileId, editedId)
+  const visits = others(trips, tileId, seen)
   const choose = (id: string) => {
     setQuery('')
     input.current!.blur() // the keyboard hides the button that comes next
@@ -32,7 +32,7 @@ export function ChoosePlace({ tileId, trips, editedId, state, onChoose, onUse, o
       <header>
         <Back />
         <h1 tabIndex={-1}>ไปจังหวัดไหนมา</h1>
-        <Step n={1} editedId={editedId} />
+        <Step n={1} seen={seen} />
         <Close onClick={onClose} />
       </header>
       <form role="search" className="search" onSubmit={e => {
@@ -78,26 +78,27 @@ type FormProps = Common & {
   onChange: (change: (draft: Draft) => Draft) => void
   onPlace: () => void
   onSave: () => string | null // why it was not saved
+  onRestart?: () => void // the draft was left here earlier; back to the trip as it is stored
 }
 
 /** Step 2: everything else. */
-export function TripForm({ tileId, trips, editedId, draft, group, onChange, onPlace, onSave, onClose }: FormProps) {
+export function TripForm({ tileId, trips, seen, draft, group, onChange, onPlace, onSave, onRestart, onClose }: FormProps) {
   const [tried, setTried] = useState(false) // from then on errors come and go while typing
   const [failure, setFailure] = useState<string | null>(null)
   const saved = useRef(false)
   const form = useRef<HTMLFormElement>(null)
   const screen = useKeyboard()
   const id = useId(), today = dayOf()
-  const errors: Errors = tried ? check(draft, today) : {}
-  const name = placeName(tileId), nth = others(trips, tileId, editedId) + 1, editing = editedId !== undefined
+  const errors: Errors = tried ? check(draft, today, seen) : {}
+  const name = placeName(tileId), nth = others(trips, tileId, seen) + 1
   const set = (part: Partial<Draft>) => onChange(d => ({ ...d, ...part }))
-  const { start, end } = draft, from = christian(start), to = christian(end)
+  const { start, end } = draft, { start: from, end: to } = datesOf(draft, seen)
 
   function save(e: FormEvent) {
     e.preventDefault()
     if (saved.current) return // the second tap of two
     setTried(true)
-    const [first] = Object.keys(check(draft, dayOf()))
+    const [first] = Object.keys(check(draft, dayOf(), seen))
     if (first) {
       setFailure(null)
       return form.current!.querySelector<HTMLElement>(`[name=${first}]`)!.focus()
@@ -114,16 +115,22 @@ export function TripForm({ tileId, trips, editedId, draft, group, onChange, onPl
   const error = (key: keyof Errors) => errors[key] && <p className="error" id={`${id}${key}-error`}>{errors[key]}</p>
 
   return (
-    <div className={`screen add form ${editing ? 'edit' : ''}`} ref={screen}>
+    <div className={`screen add form ${seen ? 'edit' : ''}`} ref={screen}>
       <header>
         <Back />
-        <h1 tabIndex={-1}><span>{editing ? 'แก้ไขทริป' : 'เพิ่มทริป'}<i>ที่</i></span><b>{name}</b></h1>
-        <Step n={2} editedId={editedId} />
+        <h1 tabIndex={-1}><span>{seen ? 'แก้ไขทริป' : 'เพิ่มทริป'}<i>ที่</i></span><b>{name}</b></h1>
+        <Step n={2} seen={seen} />
         <Close onClick={onClose} />
       </header>
       <div className="free" />
       <form ref={form} className="sheet" noValidate onSubmit={save} onKeyDown={onKeyDown}>
         <div className="fields">
+          {onRestart && (
+            <div className="unsaved">
+              <p>มีการแก้ไขที่ยังไม่ได้บันทึก</p>
+              <button type="button" onClick={onRestart}>เริ่มจากฉบับที่บันทึกไว้</button>
+            </div>
+          )}
           <div className="place">
             <Stack layers={[group]} r={15} h={10} />
             <p><strong>{name}</strong><small>{nth > MAX_LAYERS ? `ทริปที่ ${nth}` : `ชั้นที่ ${nth}`} ของจังหวัดนี้</small></p>
@@ -176,7 +183,7 @@ export function TripForm({ tileId, trips, editedId, draft, group, onChange, onPl
         </div>
         <div className="save">
           {failure && <p className="error" role="alert">{failure}</p>}
-          <button className="primary">{editing ? 'บันทึกการแก้ไข' : 'วางหมุด'}</button>
+          <button className="primary">{seen ? 'บันทึกการแก้ไข' : 'วางหมุด'}</button>
         </div>
       </form>
     </div>
