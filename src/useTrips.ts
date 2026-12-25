@@ -363,15 +363,16 @@ export async function signOut() {
   if (!read(USER)) forget(SESSION)
 }
 
-async function arrive(code: string) {
+async function arrive(...answer: Parameters<Code['arrive']>) {
   const before = read(USER)
   let id = before, problem
   try {
-    id = await (await loadCode()).arrive(code)
+    id = await (await loadCode()).arrive(...answer)
     if (id !== before) forget(BOOK, TOLD)
     write(USER, id)
   } catch (e) {
-    problem = wordOf(e) === 'offline' ? NO_ANSWER : REFUSED
+    const why: string = wordOf(e)
+    problem = why === 'offline' ? NO_ANSWER : why === 'denied' ? REFUSED : why
   }
   forget(...underWay())
   enter(id, problem)
@@ -379,18 +380,18 @@ async function arrive(code: string) {
 }
 function start() {
   const query = new URLSearchParams(location.search), rest = new URLSearchParams(location.hash.slice(1)) // an error comes in either
-  const code = query.get('code'), error = query.get('error') ?? rest.get('error'), answered = code !== null || error !== null
+  const said = (key: string) => query.get(key) ?? rest.get(key)
+  const code = query.get('code'), error = said('error'), answered = (code ?? error) !== null
   if (answered) history.replaceState(history.state, '', location.origin + location.pathname) // origin: a path may begin with two slashes
   const id = read(USER), started = underWay()
   if (!id) forget(SESSION, BOOK, TOLD)
-  if (code !== null && started.length) {
+  if (answered && started.length) {
     state = { n: 0, arriving: true }
-    void arrive(code)
+    void arrive(code, error, said('error_description'))
   } else {
     state = entered(0, id)
-    if (answered && (!id || started.length)) { // else it is not the answer to anything that was asked here
-      forget(...started)
-      state.problem = error === 'access_denied' ? 'ยังไม่ได้เข้าสู่ระบบ เพราะยกเลิกที่หน้าของ Google' : REFUSED
+    if (answered && !id) { // not the answer to anything that was asked here
+      state.problem = REFUSED
       go(accountPath)
     }
     if (id) void reload()

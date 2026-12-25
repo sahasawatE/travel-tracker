@@ -102,6 +102,20 @@ test('nobody signs up by e-mail', async () => {
   assert.equal((await call(null, 'POST', '/auth/v1/signup', { email: `${crypto.randomUUID()}@example.test`, password: crypto.randomUUID() })).status, 400)
 })
 
+test('the sign-in server asks the list before it makes an account, but not for one the administrator makes', async () => {
+  // Google is not reachable from here, and only it can confirm an address. The administrator's link for a new address is the one way left on which the server asks.
+  const admin = { apikey: SECRET_KEY, Authorization: `Bearer ${SECRET_KEY}` }, [listed, unlisted] = [1, 2].map(() => `${crypto.randomUUID()}@example.test`)
+  await sql(`insert into private.allowed_emails values ('${listed}')`)
+  for (const email of [listed, unlisted]) for (const type of ['magiclink', 'signup', 'invite']) { // listed, but only typed: refused as well
+    const { status, body } = await call(null, 'POST', '/auth/v1/admin/generate_link', { type, email, password: crypto.randomUUID(), data: { email_verified: true } }, admin)
+    assert.deepEqual([status, body.msg], [422, 'email_not_allowed'], type)
+  }
+  const { users } = (await call(null, 'GET', '/auth/v1/admin/users?per_page=1000', undefined, admin)).body
+  assert.ok(users.length > 0 && !users.some((u: any) => [listed, unlisted].includes(u.email)))
+  await sql(`delete from private.allowed_emails where email = '${listed}'`)
+  assert.equal((await call(null, 'POST', '/auth/v1/admin/users', { email: unlisted, email_confirm: true }, admin)).status, 200)
+})
+
 test('what is not for clients cannot be called', async () => {
   for (const name of ['new_account', 'trip_changed', 'check_trip_limit', 'clean_name', 'is_member', 'delete_account'])
     assert.equal((await rpc(member, name, name === 'delete_account' ? { uid: owner.id } : {})).status, 404, name)

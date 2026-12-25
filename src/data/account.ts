@@ -236,8 +236,12 @@ export async function signIn(returnTo: string): Promise<void> {
   const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, queryParams: { prompt: 'select_account' } } }) // else a shared phone goes on with the last person
   if (error) throw 'offline'
 }
-/** Ends a sign-in with the code Google's answer brought, and gives the id of the person. */
-export async function arrive(code: string): Promise<string> {
+/** Ends a sign-in with what Google's answer brought, and gives the id of the person. Throws a failure, or what the person should read. */
+export async function arrive(code: string | null, error: string | null, description: string | null): Promise<string> {
+  if (code === null) {
+    throw description === 'email_not_allowed' ? 'อีเมลนี้ยังไม่ได้รับอนุญาต ขอให้เจ้าของแอปเพิ่มอีเมลก่อน' // said by private.allow_listed
+      : error === 'access_denied' ? 'ยังไม่ได้เข้าสู่ระบบ เพราะยกเลิกที่หน้าของ Google' : 'denied'
+  }
   let late = false
   try {
     return await within(async () => {

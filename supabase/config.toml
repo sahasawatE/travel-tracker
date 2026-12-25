@@ -25,6 +25,10 @@ enable_signup = true
 [auth.email] # people sign in with Google only, as on the hosted project
 enabled = false
 
+[auth.hook.before_user_created] # on the hosted project switched on by hand, see README
+enabled = true
+uri = "pg-functions://postgres/private/allow_listed"
+
 [studio]
 enabled = false
 

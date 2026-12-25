@@ -127,6 +127,37 @@ test('an error of the server is told from a cancelled sign-in', async ({ page })
   await expect(page).toHaveURL(`${SITE}/account`)
 })
 
+// as the sign-in server sends it, see supabase/migrations: in both places, without a code
+const REFUSED = 'error=server_error&error_code=&error_description=email_not_allowed', NOT_LISTED = 'อีเมลนี้ยังไม่ได้รับอนุญาต ขอให้เจ้าของแอปเพิ่มอีเมลก่อน'
+for (const answer of [`?${REFUSED}#${REFUSED}&sb=`, `?${REFUSED}`, `#${REFUSED}&sb=`]) {
+  test(`whose address is not allowed is told, may choose another account, or go on without: ${answer}`, async ({ page }) => {
+    await seed(page)
+    await open(page, '/add/TH-10')
+    await page.getByLabel('ชื่อทริป').fill('พิมพ์ค้างไว้')
+    await page.evaluate(`history.pushState({ depth: 1, from: '/add/TH-10' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
+    const asked = await answerWith(page, answer)
+    for (const times of [1, 2]) {
+      await google(page).click()
+      await expect.poll(() => asked.length).toBe(times)
+      await expect(problem(page)).toHaveText(NOT_LISTED)
+      expect(asked[times - 1].searchParams.get('prompt')).toBe('select_account')
+      await expect(page).toHaveURL(`${SITE}/account`)
+      await expect(page.locator('body')).not.toContainText('email_not_allowed')
+    }
+    expect(await keys(page)).toEqual(['trips'])
+    await pause(page)
+    await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
+    await expect(page).toHaveURL(`${SITE}/add/TH-10`)
+    await expect(page.getByLabel('ชื่อทริป')).toHaveValue('พิมพ์ค้างไว้')
+    expect(await raw(page)).toBe(RAW)
+  })
+}
+
+test('a refusal that nobody here asked for says nothing about an address', async ({ page }) => {
+  await open(page, `/?${REFUSED}`)
+  await expect(problem(page)).toHaveText('เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง')
+})
+
 for (const from of ['//evil.example/x', 'https://evil.example/', '/\\evil.example', 'javascript:alert(1)', 7]) {
   test(`only an address of this site is returned to: ${from}`, async ({ page }) => {
     await open(page)

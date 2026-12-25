@@ -339,6 +339,34 @@ select matches(pg_temp.try('anon', 'select public.ensure_account()'), '^42501 pe
 insert into ids values ('ghost', gen_random_uuid());
 select is(pg_temp.try('ghost', 'select public.ensure_account()'), '42501 not allowed', 'ensure_account: nothing for an account that is gone');
 
+-- ---------- who may sign up
+insert into private.allowed_emails (email, note) values (E' \u200bAnna.B+x@Example.TEST\u00a0\n', 'sister');
+select is((select email || '/' || note from private.allowed_emails), 'anna.b+x@example.test/sister', 'allow list: an address is kept in lower case and trimmed');
+update private.allowed_emails set email = E'\tANNA@example.test ';
+select is((select email from private.allowed_emails), 'anna@example.test', 'allow list: also when it is changed');
+select throws_ok('insert into private.allowed_emails values (''Anna@example.test'')', '23505', null, 'allow list: an address is there once');
+select throws_ok(format('insert into private.allowed_emails values (%L)', given), '23514', null, format('allow list: refuses %s', to_json(given)))
+  from unnest(array['', ' ', 'anna', '@example.test', 'anna@', 'anna@example', 'a b@example.test', 'a@example.test, b@example.test', 'Anna <anna@example.test>', 'mailto:anna@example.test', 'annа@example.test', U&'ann\0430@example.test', U&'anna@example.test\200d']) given;
+-- What the sign-in server asks with once Google has answered
+create function pg_temp.asks(mail text, verified text default 'true', provider text default 'google') returns jsonb language sql as $$
+  select jsonb_build_object('metadata', '{"name": "before-user-created"}'::jsonb, 'user', jsonb_build_object('email', mail, 'app_metadata', jsonb_build_object('provider', provider), 'user_metadata', jsonb_build_object('email', mail, 'email_verified', verified::boolean)))
+$$;
+select is(private.allow_listed(pg_temp.asks(mail)), '{}', 'sign-up: open to ' || mail) from unnest(array['anna@example.test', 'Anna@Example.test']) mail;
+select is(private.allow_listed(event), '{"error": {"http_code": 422, "message": "email_not_allowed"}}', 'sign-up: closed to ' || what) from (values
+  ('an address that is not listed', pg_temp.asks('x@example.test')), ('one that only contains a listed one', pg_temp.asks('xanna@example.test')), ('a pattern', pg_temp.asks('%')),
+  ('an empty address', pg_temp.asks('')), ('no address', pg_temp.asks(null)), ('an address Google has not confirmed', pg_temp.asks('anna@example.test', 'false')), ('one of which it says nothing', pg_temp.asks('anna@example.test', null)),
+  ('one that was only typed', pg_temp.asks('anna@example.test', 'true', 'email')), ('one of no provider', pg_temp.asks('anna@example.test', 'true', null)),
+  ('nothing', null), ('null', 'null'), ('{}', '{}'), ('a list', '[{"user": {"email": "anna@example.test"}}]'), ('a text', '"anna@example.test"'), ('a user that is a text', '{"user": "anna@example.test"}'), ('an address in a list', jsonb_set(pg_temp.asks(''), '{user,email}', '["anna@example.test"]'))) v(what, event);
+alter table private.allowed_emails rename to elsewhere;
+set local client_min_messages = error; -- it warns the administrator
+select is(private.allow_listed(pg_temp.asks('anna@example.test')), '{"error": {"http_code": 500, "message": "allow_list_failed"}}', 'sign-up: closed when the list cannot be read');
+reset client_min_messages;
+alter table private.elsewhere rename to allowed_emails;
+select is(pg_temp.try(who, sql), '42501 permission denied for ' || what, format('allow list: %s: %s', who, sql)) from (values
+  ('owner', 'select 1 from private.allowed_emails', 'table allowed_emails'), ('owner', 'insert into private.allowed_emails values (''x@example.test'')', 'table allowed_emails'),
+  ('owner', 'update private.allowed_emails set email = ''x@example.test''', 'table allowed_emails'), ('owner', 'delete from private.allowed_emails', 'table allowed_emails'), ('owner', 'select private.allow_listed(''{}'')', 'function allow_listed'),
+  ('anon', 'select 1 from private.allowed_emails', 'schema private'), ('anon', 'select private.allow_listed(''{}'')', 'schema private')) v(who, sql, what);
+
 -- ---------- guards
 select is_empty($$select c.oid::regclass from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relrowsecurity$$, 'guard: every public table has RLS');
 select is_empty($$select p.oid::regprocedure from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false)$$, 'guard: every security definer function has an empty search_path');
@@ -366,7 +394,8 @@ select results_eq($$select v collate "C" from (
     'authenticated SELECT groups', 'authenticated SELECT members', 'authenticated SELECT profiles', 'authenticated SELECT trips', 'authenticated DELETE groups', 'authenticated DELETE trips',
     'authenticated UPDATE profiles.name', 'authenticated UPDATE groups.name', 'authenticated UPDATE groups.color',
     'authenticated INSERT trips.source_id', 'authenticated INSERT trips.group_id', 'authenticated INSERT trips.created_by', 'authenticated INSERT trips.title', 'authenticated INSERT trips.tile_id', 'authenticated INSERT trips.start_on', 'authenticated INSERT trips.end_on', 'authenticated INSERT trips.people', 'authenticated INSERT trips.stops', 'authenticated INSERT trips.note',
-    'authenticated UPDATE trips.group_id', 'authenticated UPDATE trips.title', 'authenticated UPDATE trips.tile_id', 'authenticated UPDATE trips.start_on', 'authenticated UPDATE trips.end_on', 'authenticated UPDATE trips.people', 'authenticated UPDATE trips.stops', 'authenticated UPDATE trips.note']) v order by 1$$, 'guard: the grants are exactly these');
+    'authenticated UPDATE trips.group_id', 'authenticated UPDATE trips.title', 'authenticated UPDATE trips.tile_id', 'authenticated UPDATE trips.start_on', 'authenticated UPDATE trips.end_on', 'authenticated UPDATE trips.people', 'authenticated UPDATE trips.stops', 'authenticated UPDATE trips.note',
+    'supabase_auth_admin EXECUTE private.allow_listed(jsonb)']) v order by 1$$, 'guard: the grants are exactly these');
 select results_eq($$select v collate "C" from (select concat_ws(' | ', schemaname || '.' || tablename, policyname, permissive, cmd, roles::text, 'using ' || regexp_replace(qual, '\s+', ' ', 'g'), 'check ' || regexp_replace(with_check, '\s+', ' ', 'g')) from pg_policies) p(v) order by 1$$, $$select v collate "C" from unnest(array[
     'public.groups | members read | PERMISSIVE | SELECT | {authenticated} | using (id = ANY (ARRAY( SELECT m.group_id FROM members m WHERE (m.user_id = ( SELECT auth.uid() AS uid)))))',
     'public.groups | owner changes | PERMISSIVE | UPDATE | {authenticated} | using ((NOT private) AND private.is_owner(id)) | check ((NOT private) AND private.is_owner(id))',
@@ -378,7 +407,9 @@ select results_eq($$select v collate "C" from (select concat_ws(' | ', schemanam
     'public.trips | creator or owner deletes | PERMISSIVE | DELETE | {authenticated} | using (((created_by = ( SELECT auth.uid() AS uid)) AND private.is_member(group_id)) OR private.is_owner(group_id))',
     'public.trips | members add their own | PERMISSIVE | INSERT | {authenticated} | check ((created_by = ( SELECT auth.uid() AS uid)) AND private.is_member(group_id))',
     'public.trips | members read | PERMISSIVE | SELECT | {authenticated} | using (group_id = ANY (ARRAY( SELECT m.group_id FROM members m WHERE (m.user_id = ( SELECT auth.uid() AS uid)))))']) v order by 1$$, 'guard: the policies are exactly these');
-select ok(not has_schema_privilege('anon', 'private', 'usage') and has_schema_privilege('authenticated', 'private', 'usage') and not has_schema_privilege('service_role', 'private', 'usage') and not has_schema_privilege('authenticated', 'public', 'create') and not has_schema_privilege('authenticated', 'private', 'create'), 'guard: only signed-in people pass into private');
+select ok(not has_schema_privilege('anon', 'private', 'usage') and has_schema_privilege('authenticated', 'private', 'usage') and not has_schema_privilege('service_role', 'private', 'usage') and not has_schema_privilege('authenticated', 'public', 'create') and not has_schema_privilege('authenticated', 'private', 'create'), 'guard: of the clients only signed-in people pass into private');
+select results_eq($$select concat_ws(' ', a.grantee::regrole::text, a.privilege_type) from pg_namespace n, aclexplode(n.nspacl) a where n.nspname = 'private' and a.grantee <> n.nspowner order by 1$$,
+  array['authenticated USAGE', 'supabase_auth_admin USAGE'], 'guard: and the sign-in server');
 create table public.later (id int generated by default as identity);
 create function public.later() returns int language sql as 'select 1';
 select ok(not has_table_privilege(r, 'public.later', 'select, insert, update, delete, truncate, references, trigger, maintain') and not has_sequence_privilege(r, 'public.later_id_seq', 'usage, select, update')
@@ -418,6 +449,7 @@ select throws_ok(pg_temp.fill('select private.delete_account({owner})'), '42501'
 select is((select count(*)::int from public.groups where owner = pg_temp.id('owner')), 3, 'delete_account: and nothing at all is deleted then either');
 truncate public.traps;
 select throws_ok(pg_temp.fill('delete from auth.users where id = {owner}'), '23503', null, 'delete_account: the only way; a plain delete is stopped by the groups they own');
+insert into private.allowed_emails values ('owner@example.test', 'O.'), ('co-owner@example.test', null), ('mate@example.test', 'knows Owner@example.test');
 -- a group mate knows the id, and maybe the e-mail, and writes them wherever they can
 update auth.users set raw_user_meta_data = jsonb_build_object('note', E'x\nOwner@example.test') where id = pg_temp.id('member');
 update auth.flow_state set referrer = 'https://x.test/?owner@example.test' where user_id = pg_temp.id('member');
@@ -430,7 +462,7 @@ create table public.addresses (address text primary key);
 insert into public.addresses values ('owner@example.test'), ('co-owner@example.test');
 create temp table report as select private.delete_account(pg_temp.id('owner')) as line;
 select results_eq('select line collate "C" from report order by 1', pg_temp.fill($$select v collate "C" from unnest(array['auth.audit_log_entries: 1 row, id=' || md5('mate')::uuid,
-  'auth.flow_state: 1 row, id=' || (select id from auth.flow_state where user_id = {member}), 'auth.users: 1 row, id=' || {member}, 'public.trips: 1 row, id=' || {member_trip}, 'public.addresses: 1 row, (key not shown)']) v order by 1$$),
+  'auth.flow_state: 1 row, id=' || (select id from auth.flow_state where user_id = {member}), 'auth.users: 1 row, id=' || {member}, 'public.trips: 1 row, id=' || {member_trip}, 'public.addresses: 1 row, (key not shown)', 'private.allowed_emails: 1 row, email=mate@example.test']) v order by 1$$),
   'delete_account: goes through, and tells the administrator where others still mention the person');
 select is((select count(*)::int from auth.audit_log_entries where payload::text ~ pg_temp.id('member')::text), 2, 'delete_account: the log lines of a group mate stay, whatever name they gave themselves');
 update auth.users set raw_user_meta_data = '{}' where id = pg_temp.id('member');
@@ -438,6 +470,8 @@ update auth.flow_state set referrer = null;
 delete from auth.audit_log_entries where id in (md5('mate')::uuid, md5('nul')::uuid);
 update public.trips set note = '' where id = pg_temp.id('member_trip');
 drop table public.addresses;
+update private.allowed_emails set note = null;
+select is((select string_agg(email, ',' order by email) from private.allowed_emails), 'anna@example.test,co-owner@example.test,mate@example.test', 'delete_account: the person may not sign up again, others still may');
 select is((select owner from public.groups where id = pg_temp.id('fam')), pg_temp.id('member'), 'delete_account: a shared group passes to its oldest other member');
 select is((select count(*)::int from public.invites where group_id = pg_temp.id('fam')), 0, 'delete_account: the links of the old owner die');
 select is((select count(*)::int from public.groups where id in (pg_temp.id('lone'), pg_temp.id('owner_home'))), 0, 'delete_account: their other groups go');
@@ -446,7 +480,7 @@ select is((select count(*)::int from auth.users u full join public.profiles p on
 create function pg_temp.traces(what text) returns text language plpgsql as $$
 declare t regclass; found bigint; list text := '';
 begin
-  for t in select c.oid from pg_class c where c.relnamespace in ('auth'::regnamespace, 'public'::regnamespace) and c.relkind = 'r' order by c.oid::regclass::text loop
+  for t in select c.oid from pg_class c where c.relnamespace in ('auth'::regnamespace, 'public'::regnamespace, 'private'::regnamespace) and c.relkind = 'r' order by c.oid::regclass::text loop
     execute format('select count(*) from %s x where to_jsonb(x)::text ilike $1', t) into found using '%' || what || '%';
     if found > 0 then list := list || t || ':' || found || ' '; end if;
   end loop;
@@ -469,6 +503,11 @@ insert into auth.users (id, email) values (md5('blank')::uuid, '');
 insert into auth.audit_log_entries (id, payload) values (md5('no address')::uuid, '{"actor_username":""}');
 select is_empty('select private.delete_account(md5(''blank'')::uuid)', 'delete_account: an account without an address is not taken for everyone');
 select isnt_empty('select from auth.audit_log_entries where id = md5(''no address'')::uuid', 'delete_account: nor are the log lines without one');
+insert into auth.users (id, email) values (md5('stuck')::uuid, 'stuck@example.test');
+insert into private.allowed_emails values ('stuck@example.test');
+create function pg_temp.keep() returns trigger language plpgsql as 'begin return null; end';
+create trigger keep before delete on private.allowed_emails for each row execute function pg_temp.keep();
+select results_eq('select private.delete_account(md5(''stuck'')::uuid)', array['private.allowed_emails: 1 row, (key not shown)'], 'delete_account: says so when the address is still on the list');
 select throws_ok('select private.delete_account(gen_random_uuid())', 'P0002', 'no such account', 'delete_account: says so when there is nobody');
 
 select * from finish();
