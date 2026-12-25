@@ -1,17 +1,18 @@
 import { type FormEvent, useState } from 'react'
 import type { Me } from '../data/account.ts'
+import { ask, retry } from '../useTrips.ts'
 import { Backup, type BackupProps } from './Backup.tsx'
 import { Back } from './pieces.tsx'
 
 type Props = {
   me: Me
   onDevice?: string // says that trips are still there
+  onMove: () => void
   backup: BackupProps
-  onRename: (name: string) => Promise<string | null> // why the name stays
   onSignOut: () => void
 }
 
-export function Account({ me, onDevice, backup, onRename, onSignOut }: Props) {
+export function Account({ me, onDevice, onMove, backup, onSignOut }: Props) {
   const [name, setName] = useState(me.name), [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<{ failure: string | null }>()
   async function save(e: FormEvent) {
@@ -19,7 +20,10 @@ export function Account({ me, onDevice, backup, onRename, onSignOut }: Props) {
     if (busy) return
     setBusy(true)
     setSaid(undefined)
-    setSaid({ failure: await onRename(name) })
+    setSaid({ failure: await ask(code => code.rename(name), 'rename', () => {
+      retry() // reads it back, for the button on the map
+      return null
+    }) })
     setBusy(false)
   }
   return (
@@ -39,8 +43,14 @@ export function Account({ me, onDevice, backup, onRename, onSignOut }: Props) {
         <p role="status">{said && !said.failure && 'เปลี่ยนชื่อแล้ว'}</p>
         {said?.failure && <p className="error" role="alert">{said.failure}</p>}
         <p className="muted">คนในกลุ่มเดียวกันเห็นชื่อนี้</p>
-        {onDevice && <p className="still">{onDevice}</p>}
+        {onDevice && (
+          <div className="still">
+            <p>{onDevice}</p>
+            <button type="button" id="move" className="primary" style={{ width: '100%', marginTop: 8 }} onClick={onMove}>ย้ายขึ้นบัญชี</button>
+          </div>
+        )}
         <Backup {...backup} />
+        <p className="muted">ถ้าจะนำไฟล์เข้าบัญชี ให้ออกจากระบบ นำเข้าไฟล์ แล้วเข้าสู่ระบบและย้ายขึ้นบัญชี</p>
         <button type="button" className="second" onClick={onSignOut}>ออกจากระบบ</button>
       </div>
     </div>

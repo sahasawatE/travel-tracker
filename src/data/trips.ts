@@ -5,6 +5,7 @@ import { TILES } from './provinces.ts'
 export type Trip = { id: string; title: string; tileId: string; group: string; start: string; end: string; people: string[]; stops: string[]; note: string } // group: its id; dates are 'YYYY-MM-DD'
 
 export const KEY = 'trips', DAMAGED_KEY = 'trips.damaged'
+export const MOVED_KEY = 'trips.moved' // trips that went into an account, each with movedTo: the id of its person
 const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
 const SHORT: Record<string, string> = { 'กรุงเทพมหานคร': 'กรุงเทพฯ', 'พระนครศรีอยุธยา': 'อยุธยา' }
 const TILE = new Map(TILES.map(t => [t.id, t]))

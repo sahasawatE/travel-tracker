@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
-import { backupFile, digest, forDevice, importTrips, lastDownloaded, MAX_BYTES, noteDownload, readAll } from './backup.ts'
+import { backupFile, digest, importTrips, lastDownloaded, MAX_BYTES, noteDownload, readAll } from './backup.ts'
 import type { Group } from './groups.ts'
+import { forDevice } from './move.ts'
 import { addCopies, addTrip, loadTrips, removeTrip, type Trip, updateTrip } from './trips.ts'
 
 const trip = (id: string, over: object = {}): Trip =>

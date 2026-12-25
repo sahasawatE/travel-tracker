@@ -1,10 +1,10 @@
 import { useMemo, useState, useSyncExternalStore } from 'react'
-import { digest, forDevice, importTrips, lastDownloaded, noteDownload, readAll } from './data/backup.ts'
+import { digest, importTrips, lastDownloaded, noteDownload, readAll } from './data/backup.ts'
 import type { AccountTrip, Book, Failure, Me } from './data/account.ts'
 import type { Draft } from './data/draft.ts'
 import type { Group } from './data/groups.ts'
 import { SAMPLE } from './data/sample.ts'
-import { addCopies, addTrip, isTrip, loadTrips, removeTrip, type Trip, updateTrip } from './data/trips.ts'
+import { addCopies, addTrip, isTrip, loadTrips, MOVED_KEY, removeTrip, type Trip, updateTrip } from './data/trips.ts'
 import { accountPath, go } from './nav.ts'
 import type { BackupProps } from './screens/Backup.tsx'
 
@@ -18,8 +18,9 @@ export type Editing = { seen: Trip; draft: Draft; picked?: string; left?: boolea
  * A new trip that may have been stored although nobody said so. path: of its form.
  * Its id goes with every save from the form, whatever is typed or chosen by then, until the server has shown that a trip is stored under it.
  * Only the server can tell, and it never puts one trip in the place of another: see saveNew.
+ * used: it has. The next save takes a new id, and as long as the form holds what was typed then, it says that this one is stored.
  */
-export type Sent = { id: string; path: string }
+export type Sent = { id: string; path: string; used?: boolean }
 export type Trips = {
   source: 'device' | 'account' | 'demo'
   trips: (Trip & Partial<AccountTrip>)[]
@@ -33,13 +34,15 @@ export type Trips = {
   remove: (seen: Trip) => Answer | Promise<Answer>
   refresh: () => Trips['trips'] // the trips as they are now
   backup: BackupProps
+  moved?: number // trips of this device that are in an account
   // of an account only
   trouble?: Failure // the last reading failed: what shows may be old
   arriving?: boolean // Google has sent the browser back, and who came is not known yet
   problem?: string // why nobody was signed in
   typed?: Typed
   unreadable?: number
-  onDevice?: number // trips that are still kept there
+  code?: Code // once it is loaded; it has the screens too
+  onDevice?: { trips: Trip[]; refresh: () => Trip[] } // what is still kept there
   told?: boolean // and the person knows
 }
 /** Goes on at once where there is nothing to wait for. */
@@ -94,6 +97,7 @@ function useDevice(groups: Group[]): Trips {
   const notice = DEMO ? 'นี่คือทริปตัวอย่าง ทริปที่เพิ่มจะไม่ถูกเก็บไว้'
     : blocked ? 'เปิดที่เก็บข้อมูลในเครื่องนี้ไม่ได้ ทริปที่เพิ่มจะบันทึกไม่ได้'
       : damaged ? 'อ่านทริปบางรายการไม่ได้ ข้อมูลเดิมยังเก็บไว้ในเครื่องนี้' : undefined
+  const [moved] = useState(() => inStorage<number>(s => JSON.parse(s.getItem(MOVED_KEY) ?? '[]').length, 0))
   const take = (next: ReturnType<typeof loadTrips>) => setStored({ trips: next.trips, damaged: damaged || next.damaged })
   /** Takes over what other tabs have stored since. */
   function refresh(): Trip[] {
@@ -103,7 +107,7 @@ function useDevice(groups: Group[]): Trips {
     return now.trips
   }
   return {
-    source: DEMO ? 'demo' : 'device', trips, groups, notice, refresh,
+    source: DEMO ? 'demo' : 'device', trips, groups, notice, refresh, moved,
     forgets: FORGETS && !notice && trips.length > 0 && !backedUp,
     add(trip) {
       const next = DEMO ? { trips: [...trips, trip], damaged: false } : inStorage(s => addTrip(s, trip), 'unreadable')
@@ -223,9 +227,11 @@ const subscribe = (listener: () => void) => {
 /** A lost connection may leave a request open for minutes. */
 const soon = <T>(job: Promise<T>, ms = 15_000) => Promise.race([job, new Promise<never>((_, refuse) => setTimeout(() => refuse('offline'), ms))])
 
-type Code = typeof import('./data/account.ts')
-let account: Promise<Code> | undefined
-const loadCode = () => account ??= soon(import('./data/account.ts')).then(code => {
+type Code = typeof import('./account.ts')
+let account: Promise<Code> | undefined, loaded: Code | undefined
+const loadCode = () => account ??= soon(import('./account.ts')).then(code => {
+  loaded = code
+  set({ ...state })
   code.actAs(state.id ?? '')
   code.onSignedOut(() => {
     follow()
@@ -290,7 +296,7 @@ function onFront() {
 
 const never = new Promise<never>(() => {})
 /** Never answers once another person, or nobody, is signed in. */
-async function ask<T, R>(job: (code: Code) => Promise<T>, what: keyof Code['REFUSALS'], done: (result: T) => R): Promise<R | string> {
+export async function ask<T, R>(job: (code: Code) => Promise<T>, what: keyof Code['REFUSALS'], done: (result: T) => R): Promise<R | string> {
   const { n } = state
   const late = () => {
     follow()
@@ -326,11 +332,6 @@ function saved(trip: Trip, change: (trips: AccountTrip[]) => AccountTrip[]): Sav
   }
 }
 
-export const rename = (name: string) => ask(code => code.rename(name), 'rename', stored => {
-  if (state.book) take({ ...state.book, me: { ...state.book.me, name: stored } })
-  void reload()
-  return null
-})
 export function onTold() {
   write(TOLD, '1')
   set({ ...state, told: true })
@@ -419,7 +420,7 @@ export function useTrips(groups: Group[]): Trips {
   const device = useDevice(groups), { id, book, ...now } = useSyncExternalStore(subscribe, () => state)
   if (!id && !now.arriving) return { ...device, problem: now.problem, typed: now.typed }
   return {
-    ...now, source: 'account', trips: book?.trips ?? NONE, groups: book?.groups ?? NONE, me: book?.me, unreadable: book?.unreadable.length, onDevice: device.trips.length,
+    ...now, source: 'account', trips: book?.trips ?? NONE, groups: book?.groups ?? NONE, me: book?.me, unreadable: book?.unreadable.length, code: loaded, onDevice: device,
     waiting: book ? undefined : now.trouble ? WAITING[now.trouble] ?? 'โหลดทริปในบัญชีไม่ได้' : 'กำลังโหลดทริปในบัญชี',
     forgets: false,
     refresh: () => state.book?.trips ?? [],
@@ -429,6 +430,6 @@ export function useTrips(groups: Group[]): Trips {
     }), 'save', row => saved(row, trips => [...trips.filter(t => t.id !== row.id), row])),
     edit: (trip, seen) => ask(code => code.saveEdit(trip, seen as AccountTrip), 'save', row => saved(row, trips => trips.map(t => (t.id === row.id ? row : t)))),
     remove: seen => ask(code => code.remove(seen as AccountTrip, seen as AccountTrip), 'remove', () => saved(seen, trips => trips.filter(t => t.id !== seen.id))),
-    backup: { demo: false, read: () => book ? { trips: forDevice(book.trips, book.groups), unreadable: book.unreadable } : null, onSaved() {} },
+    backup: { demo: false, read: () => book && loaded ? { trips: loaded.forDevice(book.trips, book.groups), unreadable: book.unreadable } : null, onSaved() {} },
   }
 }

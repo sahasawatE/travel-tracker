@@ -2,6 +2,7 @@ import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { COLORS } from '../map/render.ts'
 import type { Database } from './database.types.ts'
 import type { Group } from './groups.ts'
+import { unfit } from './move.ts'
 import { isTrip, type Trip } from './trips.ts'
 
 // Everything that talks to Supabase. Loaded only once somebody signs in, see useTrips.ts.
@@ -34,6 +35,13 @@ export const REFUSALS = {
     offline: `เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง ${LATER}`,
     denied: 'ใช้ชื่อนี้ไม่ได้ ลองชื่ออื่น',
     'signed-out': 'ยังไม่ได้เปลี่ยนชื่อ ต้องเข้าสู่ระบบอีกครั้งก่อน',
+  },
+  look: {}, // every reason reads as no connection, and trying again is all there is to do
+  move: {
+    offline: `ยังย้ายไม่ครบ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ทริปจะไม่ซ้ำ และทริปในเครื่องยังอยู่ครบ ${LATER}`,
+    denied: 'ย้ายไม่ได้ บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้ ทริปในเครื่องยังอยู่ครบ',
+    'signed-out': 'ยังย้ายไม่ครบ ต้องเข้าสู่ระบบอีกครั้งก่อน ทริปในเครื่องยังอยู่ครบ',
+    full: 'สร้างกลุ่มใหม่ไม่ได้ คุณมีครบ 10 กลุ่มแล้ว เลือกกลุ่มที่มีอยู่ ทริปในเครื่องยังอยู่ครบ',
   },
 } satisfies Record<string, Partial<Record<Failure, string>>>
 
@@ -107,7 +115,7 @@ async function send<T>(request: () => { abortSignal: (signal: AbortSignal) => Pr
     return data as T
   }
   if (status === 401) throw 'signed-out'
-  if (error.code === 'group_full') throw 'full'
+  if (error.code === 'group_full' || error.code === 'too_many_groups') throw 'full'
   throw !status || status >= 500 || status === 408 || status === 429 ? 'offline' : 'denied' // a paused project answers 540
 }
 
@@ -182,12 +190,15 @@ function done(id: string, row: Row): AccountTrip {
   return fromRow(row)!
 }
 
+/** Writes over nothing: no row when one is there under this id already. */
+const insert = (trip: Trip, me: string, ask: Ask) =>
+  ask(() => client.from('trips').upsert({ created_by: me, source_id: trip.id, ...toRow(trip) }, { onConflict: 'created_by,source_id', ignoreDuplicates: true }).select(COLUMNS))
+
 /** Safe to repeat with the same id: the same content stays one trip, and another never takes its place. */
 export const saveNew = (trip: Trip): Promise<AccountTrip> => within(async (ask, me) => {
-  const content = toRow(trip), mine = { created_by: me, source_id: trip.id }
-  const [row] = await ask(() => client.from('trips').upsert({ ...mine, ...content }, { onConflict: 'created_by,source_id', ignoreDuplicates: true }).select(COLUMNS))
+  const content = toRow(trip), [row] = await insert(trip, me, ask)
   if (row) return fromRow(row)!
-  const [there] = await ask(() => client.from('trips').select(COLUMNS).match(mine)) // none: it is in a group this person has left since
+  const [there] = await ask(() => client.from('trips').select(COLUMNS).match({ created_by: me, source_id: trip.id })) // none: it is in a group this person has left since
   if (!there || contentOf(there) !== contentOf(content)) throw 'earlier'
   return fromRow(there)!
 })
@@ -219,6 +230,83 @@ export const rename = (name: string): Promise<string> => within(async (ask, me) 
   if (!row) throw 'denied'
   return row.name
 })
+
+// ---------- moving the trips of a device
+/** For work of many requests: each goes out only while the page still shows the person it began with. */
+function asOne() {
+  const me = who, check = () => {
+    if (who !== me) throw 'signed-out'
+  }
+  return { me, step: async <T>(job: () => Promise<T>): Promise<T> => {
+    check()
+    const result = await job()
+    check()
+    return result
+  } }
+}
+
+export type Plan = { groups: Group[]; viewers: Map<string, Me[]> } // viewers: who sees the trips of each group
+export async function loadPlan(): Promise<Plan> {
+  // shortcut: one answer holds 1,000 memberships, read them in pages when groups grow that large
+  const [groups, members] = await Promise.all([loadGroups(), within(ask => ask(() => client.from('members').select('group_id, profiles(id, name)').order('joined_at')))])
+  const viewers = new Map<string, Me[]>()
+  for (const { group_id, profiles } of members) viewers.set(group_id, [...viewers.get(group_id) ?? [], profiles])
+  return { groups, viewers }
+}
+
+export const ownLike = ({ name, color }: Pick<Group, 'name' | 'color'>, groups: Group[], me: string) => groups.find(g => g.owner === me && !g.private && g.name === name && g.color === color)
+
+/**
+ * The id of the shared group that this person has with that name and colour. Made only when a look has just shown that there is none,
+ * so after a lost answer the next try finds what the first one made. groups come oldest first: were there two, all trips would go to one.
+ */
+export async function groupFor(like: Pick<Group, 'name' | 'color'>): Promise<string> {
+  const { me, step } = asOne(), find = async () => ownLike(like, await step(loadGroups), me)?.id
+  const there = await find()
+  if (there) return there
+  await step(() => within(ask => ask(() => client.rpc('create_group', { name: like.name, color: like.color }))))
+  const made = await find()
+  if (!made) throw 'offline'
+  return made
+}
+
+export type Moved = { moved: number; already: number; failed: (Trip & { why: string; full?: true })[] } // full: its group is, and there is nothing wrong with the trip
+/**
+ * Puts trips of the device into the account; to: the account group for each group of the device. Safe to repeat.
+ * Whatever the answers said, only what a last reading shows with equal content counts as moved or already there. Any failure of the connection ends it, and then nothing counts.
+ */
+export async function moveTrips(trips: Trip[], to: Record<string, string>, { signal, onStep }: { signal?: AbortSignal; onStep?: (done: number) => void } = {}): Promise<Moved> {
+  const { me, step } = asOne()
+  // by the id of the row too: that is what a trip from a backup file of the account has
+  const find = (rows: Row[], t: Trip) => rows.find(r => r.id === t.id || (r.created_by === me && r.source_id === t.id))
+  const before = await step(loadRows), full = new Set<string>(), result: Moved = { moved: 0, already: 0, failed: [] }
+  const refused = new Map<Trip, Pick<Moved['failed'][number], 'why' | 'full'>>()
+  // one after the other, as they were added: that is the order of trips with equal dates
+  for (const [i, trip] of trips.entries()) {
+    if (signal?.aborted) throw 'offline'
+    const group = to[trip.group], why = unfit(trip)
+    if (why) refused.set(trip, { why })
+    else if (!find(before, trip)) {
+      if (!full.has(group)) await step(() => within((ask, me) => insert({ ...trip, group }, me, ask))).catch(e => {
+        if (e === 'full') full.add(group)
+        else if (e === 'denied') refused.set(trip, { why: 'บัญชีไม่รับทริปนี้ หรือคุณไม่มีสิทธิ์ในกลุ่มที่เลือก' })
+        else throw e
+      })
+      if (full.has(group)) refused.set(trip, { why: 'กลุ่มที่เลือกเต็มแล้ว', full: true })
+    }
+    onStep?.(i + 1)
+  }
+  const after = await step(loadRows)
+  for (const trip of trips) {
+    const row = find(after, trip), no = refused.get(trip)
+    if (no) result.failed.push({ ...trip, ...no })
+    else if (!row) result.failed.push({ ...trip, why: 'ไม่เห็นทริปนี้ในบัญชีหลังย้าย อาจอยู่ในกลุ่มที่คุณออกมาแล้ว' })
+    else if (contentOf(toRow({ ...trip, group: row.group_id })) !== contentOf(row)) result.failed.push({ ...trip, why: 'ในบัญชีมีทริปนี้อยู่แล้ว แต่ข้อมูลไม่ตรงกัน' })
+    else if (find(before, trip)) result.already++
+    else result.moved++
+  }
+  return result
+}
 
 // ---------- signing in and out
 /** Leaves for Google, which sends the browser back to that page of this site. */

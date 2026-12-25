@@ -1,5 +1,4 @@
 import { dayOf } from './draft.ts'
-import { type Group, groupOf } from './groups.ts'
 import { backUp, contentOf, DAMAGED_KEY, isTrip, KEY, type loadTrips, parseTrips, saveTrips, type Trip, withOwnIds } from './trips.ts'
 
 const APP = 'trip-tracker', VERSION = 1
@@ -26,12 +25,6 @@ export function backupFile({ trips, unreadable }: Contents, now = new Date()): F
   const text = JSON.stringify({ app: APP, version: VERSION, exportedAt: now.toISOString(), trips, unreadable })
   return new File([text], `${APP}-${dayOf(now)}.json`, { type: 'application/json' })
 }
-
-/** Trips of an account as any device can import them: its three groups are all it knows, so the real name goes beside. */
-export const forDevice = (trips: Trip[], groups: Group[]): Trip[] => trips.map(t => {
-  const { color, name, private: own } = groupOf(t, groups), { id, title, tileId, start, end, people, stops, note } = t
-  return { id, title, tileId, group: own ? 'solo' : color === 'family' ? color : 'friends', start, end, people, stops, note, groupName: name }
-})
 
 /** differing: trips of the file that are stored with other content, for example edited since. Not added. */
 export type Imported = ReturnType<typeof loadTrips> & { added: number; skipped: number; differing: Trip[]; unread: number }
