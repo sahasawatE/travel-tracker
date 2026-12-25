@@ -156,9 +156,9 @@ create trigger limit_on_update after update on public.trips referencing old tabl
 -- ---------- names
 -- One line without characters that show nothing or turn the text around; empty when nothing readable is left. The joiners stay, emoji need them.
 create function private.clean_name(given text) returns text language sql immutable set search_path = '' as $$
-  select case when c.name ~ '^[\s\u200c\u200d\ufe0f]*$' then '' else c.name end
+  select case when c.name ~ '^[\s\u200c\u200d\u2800\ufe00-\ufe0f\U000e0000-\U000e0fff]*$' then '' else c.name end
   from (select btrim(regexp_replace(
-    regexp_replace(left(given, 1000), '[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb]', '', 'g'),
+    regexp_replace(left(given, 1000), '[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a]', '', 'g'),
     '[\u0001-\u0020\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g')) as name) c
 $$;
 -- Whoever sets a name, it is cleaned here; the check of the table then refuses an empty or a long one.
@@ -284,10 +284,11 @@ grant execute on function public.ensure_account(), public.create_group(text, tex
 grant execute on function public.invite_info(text) to anon;
 
 -- For the administrator, in the SQL editor: select private.delete_account('<id>');
+-- Gives a line for every table that still mentions the person, which others can bring about, so it never stops the deletion. No rows: nothing is left.
 -- All or nothing. row_security off: were the auth tables ever closed to this role, that is an error and not zero rows.
 -- lock_timeout below deadlock_timeout (1s): when it meets a save half-way, this steps back and tries again, and the save goes through.
-create function private.delete_account(uid uuid) returns void language plpgsql security definer set search_path = '' set row_security = off set lock_timeout = '500ms' as $$
-declare gid uuid; heir uuid; mail text; tab regclass; found_in boolean;
+create function private.delete_account(uid uuid) returns setof text language plpgsql security definer set search_path = '' set row_security = off set lock_timeout = '500ms' as $$
+declare gid uuid; heir uuid; mail text; address text; tab regclass; key text; line text;
 begin
   for attempt in 1..60 loop
     begin
@@ -303,23 +304,38 @@ begin
           delete from public.invites i where i.group_id = gid;
         end if;
       end loop;
-      delete from auth.users u where u.id = uid returning lower(u.email) into mail;
+      delete from auth.users u where u.id = uid returning nullif(lower(u.email), '') into mail;
       if not found then
         raise exception 'no such account' using errcode = 'P0002';
       end if;
-      -- these name the person without a foreign key
+      -- These belong to the person without a foreign key. Only by the fields the sign-in server fills: a name can hold the id of someone else.
       delete from auth.flow_state f where uid in (f.user_id, f.linking_target_id);
-      delete from auth.audit_log_entries a where strpos(lower(a.payload::jsonb::text), uid::text) > 0 or strpos(lower(a.payload::jsonb::text), to_jsonb(mail)::text) > 0;
-      -- the sign-in server gets new tables with its updates
-      for tab in select c.oid from pg_catalog.pg_class c where c.relnamespace = 'auth'::regnamespace and c.relkind in ('r', 'p') loop
-        execute format('select exists (select 1 from %s t where strpos(lower(to_jsonb(t)::text), $1) > 0 or strpos(lower(to_jsonb(t)::text), $2) > 0)', tab) into found_in using uid::text, to_jsonb(mail)::text;
-        if found_in then
-          raise exception '% still holds this person, nothing was deleted', tab;
-        end if;
-      end loop;
-      return;
+      delete from auth.audit_log_entries a where case when pg_input_is_valid(a.payload::text, 'jsonb') then
+        uid::text in (a.payload ->> 'actor_id', a.payload -> 'traits' ->> 'user_id') or mail in (lower(a.payload ->> 'actor_username'), lower(a.payload -> 'traits' ->> 'user_email')) end;
+      exit;
     exception when lock_not_available or deadlock_detected then
       if attempt = 60 then raise; end if;
     end;
+  end loop;
+
+  -- the address as a whole, not the end of a longer one; in stored text a line break before it is written \n
+  address := '(^|[^a-z0-9._%+-]|\\[bfnrt]|\\u[0-9a-f]{4})' || regexp_replace(mail, '([^[:alnum:]])', '\\\1', 'g') || '([^a-z0-9-]|$)';
+  for tab in select c.oid from pg_catalog.pg_class c where c.relnamespace in ('auth'::regnamespace, 'public'::regnamespace) and c.relkind in ('r', 'p') order by c.oid::regclass::text loop
+    select string_agg(format('%L || this.%I::text', a.attname || '=', a.attname), ' || '' '' || ' order by a.attnum) into key
+      from pg_catalog.pg_index i join pg_catalog.pg_attribute a on a.attrelid = i.indrelid and a.attnum = any (i.indkey) where i.indrelid = tab and i.indisprimary;
+    begin
+      -- the keys of 20 rows at most, and none that holds the address itself; "offset 0" has each row read once
+      execute format($q$select format('%%s: %%s %%s, ', $1, count(*), case count(*) when 1 then 'row' else 'rows' end) || string_agg(case when strpos(lower(m.key), $3) > 0 then '(key not shown)' else m.key end, '; ') filter (where m.n <= 20)
+        from (select row_number() over () as n, r.key from (select %s as key, lower(this::text) as content from %s this offset 0) r
+          where strpos(r.content, $2) > 0 or (strpos(r.content, $3) > 0 and r.content ~ $4)) m having count(*) > 0$q$, coalesce(key, '''(no key)'''), tab)
+        into line using tab::text, uid::text, mail, address;
+    exception
+      when insufficient_privilege then raise;
+      -- such as a row that someone has made too large to be read as text
+      when others then line := format('%s: could not be searched (%s)', tab, sqlstate);
+    end;
+    if line is not null then
+      return next line;
+    end if;
   end loop;
 end $$;

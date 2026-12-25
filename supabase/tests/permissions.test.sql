@@ -135,9 +135,9 @@ select matches(pg_temp.try('member', format('update public.profiles set name = %
 
 -- the same rule for both kinds of names
 select is(pg_temp.ask('owner', format('update public.%s set name = %L where id = %s returning name', tab, given, id)), kept, format('names: %s keeps %s of %s', tab, kept, to_json(given)))
-  from (values ('profiles', '{owner}'), ('groups', '{fam}')) t(tab, id), (values (U&'\202eevil\202c', 'evil'), (U&'  a\200b\000a b\2066 ', 'a b'), (U&'\+01F468\200D\+01F469', U&'\+01F468\200D\+01F469'), (repeat('ก', 40) || U&'\200b', repeat('ก', 40))) n(given, kept);
+  from (values ('profiles', '{owner}'), ('groups', '{fam}')) t(tab, id), (values (U&'\202eevil\202c', 'evil'), (U&'  a\200b\000a b\2066 ', 'a b'), (U&'\+01F468\200D\+01F469', U&'\+01F468\200D\+01F469'), (repeat('ก', 40) || U&'\200b', repeat('ก', 40)), (U&'\2764\fe0f', U&'\2764\fe0f'), (U&'a\2800b', U&'a\2800b')) n(given, kept);
 select matches(pg_temp.try('owner', format('update public.%s set name = %L where id = %s', tab, given, id)), '^23514', format('names: %s refuses %s', tab, to_json(given)))
-  from (values ('profiles', '{owner}'), ('groups', '{fam}')) t(tab, id), unnest(array[' ', E'\n\t', U&'\200b\200d', U&'\00a0\3000', U&'\3164\feff', repeat('a', 41)]) given;
+  from (values ('profiles', '{owner}'), ('groups', '{fam}')) t(tab, id), unnest(array[' ', E'\n\t', U&'\200b\200d', U&'\00a0\3000', U&'\3164\feff', U&'\2800 \2800', U&'\fe00\fe0e', U&'\+0E0100\+0E0041\+0E007F', U&'\+01D173\180f', repeat('a', 41)]) given;
 select is(pg_temp.ask('owner', format($$select name from public.create_group(%L, 'sky')$$, U&' \202ea  b')), 'a b', 'names: create_group keeps to it');
 select matches(pg_temp.try('owner', format($$select public.create_group(%L, 'sky')$$, U&' \200b')), '^23514', 'names: create_group refuses a blank one');
 
@@ -394,12 +394,50 @@ insert into auth.audit_log_entries (id, payload) select gen_random_uuid(), p::js
   '{"action":"login","actor_id":"' || pg_temp.id('member') || '","actor_name":"member","actor_username":"co-owner@example.test"}']) p;
 insert into auth.flow_state (id, user_id, linking_target_id, provider_type, provider_access_token, authentication_method) values
   (gen_random_uuid(), pg_temp.id('owner'), null, 'google', 'token', 'oauth'), (gen_random_uuid(), null, pg_temp.id('owner'), 'google', 'token', 'oauth'), (gen_random_uuid(), pg_temp.id('member'), null, 'google', 'token', 'oauth');
-insert into auth.instances (id, raw_base_config) values (gen_random_uuid(), 'owner@example.test'); -- a place delete_account does not know
-select throws_ok(pg_temp.fill('select private.delete_account({owner})'), 'P0001', 'auth.instances still holds this person, nothing was deleted', 'delete_account: refuses to leave something behind');
+-- a role that may not touch the auth tables, with and without the right to pass RLS: whole or not at all
+create role lesser;
+create role lesser_bypass bypassrls;
+grant usage, create on schema private to lesser, lesser_bypass;
+grant usage on schema public to lesser, lesser_bypass;
+grant all on all tables in schema public to lesser, lesser_bypass;
+grant lesser, lesser_bypass to postgres;
+alter function private.delete_account(uuid) owner to lesser;
+select throws_like(pg_temp.fill('select private.delete_account({owner})'), 'query would be affected by row-level security policy for table%', 'delete_account: rows it may not see are an error, not nothing');
+alter function private.delete_account(uuid) owner to lesser_bypass;
+select throws_ok(pg_temp.fill('select private.delete_account({owner})'), '42501', 'permission denied for schema auth', 'delete_account: missing rights are an error');
 select is((select count(*)::int from public.groups where owner = pg_temp.id('owner')), 3, 'delete_account: and then nothing at all is deleted');
-delete from auth.instances;
+alter function private.delete_account(uuid) owner to postgres;
+revoke all on all tables in schema public from lesser, lesser_bypass;
+-- a table that cannot be searched: its key fails to become text, with the error it holds
+create type public.trap as enum ('42501', '54000');
+create function public.spring(t public.trap) returns text language plpgsql as $$ begin raise exception 'trap' using errcode = format('%s', t); end $$;
+create cast (public.trap as text) with function public.spring(public.trap);
+create table public.traps (id public.trap primary key);
+insert into public.traps values ('42501');
+select throws_ok(pg_temp.fill('select private.delete_account({owner})'), '42501', 'trap', 'delete_account: missing rights in the search are an error too');
+select is((select count(*)::int from public.groups where owner = pg_temp.id('owner')), 3, 'delete_account: and nothing at all is deleted then either');
+truncate public.traps;
 select throws_ok(pg_temp.fill('delete from auth.users where id = {owner}'), '23503', null, 'delete_account: the only way; a plain delete is stopped by the groups they own');
-select lives_ok(pg_temp.fill('select private.delete_account({owner})'), 'delete_account: works for the administrator');
+-- a group mate knows the id, and maybe the e-mail, and writes them wherever they can
+update auth.users set raw_user_meta_data = jsonb_build_object('note', E'x\nOwner@example.test') where id = pg_temp.id('member');
+update auth.flow_state set referrer = 'https://x.test/?owner@example.test' where user_id = pg_temp.id('member');
+insert into auth.audit_log_entries (id, payload) values (md5('mate')::uuid, json_build_object('action', 'login', 'actor_id', pg_temp.id('member'), 'actor_name', pg_temp.id('owner'), 'actor_username', 'member@example.test')),
+  (md5('nul')::uuid, '{"action":"login","actor_id":"x","actor_name":"\u0000"}'); -- text that cannot be read as jsonb
+update public.trips set note = 'owner@example.test' where id = pg_temp.id('member_trip');
+insert into auth.audit_log_entries (id, payload) values (gen_random_uuid(), json_build_object('actor_id', pg_temp.id('owner'))), (gen_random_uuid(), json_build_object('traits', json_build_object('user_id', pg_temp.id('owner')))),
+  (gen_random_uuid(), '{"actor_username":"Owner@example.test"}'), (gen_random_uuid(), '{"traits":{"user_email":"Owner@example.test"}}');
+create table public.addresses (address text primary key);
+insert into public.addresses values ('owner@example.test'), ('co-owner@example.test');
+create temp table report as select private.delete_account(pg_temp.id('owner')) as line;
+select results_eq('select line collate "C" from report order by 1', pg_temp.fill($$select v collate "C" from unnest(array['auth.audit_log_entries: 1 row, id=' || md5('mate')::uuid,
+  'auth.flow_state: 1 row, id=' || (select id from auth.flow_state where user_id = {member}), 'auth.users: 1 row, id=' || {member}, 'public.trips: 1 row, id=' || {member_trip}, 'public.addresses: 1 row, (key not shown)']) v order by 1$$),
+  'delete_account: goes through, and tells the administrator where others still mention the person');
+select is((select count(*)::int from auth.audit_log_entries where payload::text ~ pg_temp.id('member')::text), 2, 'delete_account: the log lines of a group mate stay, whatever name they gave themselves');
+update auth.users set raw_user_meta_data = '{}' where id = pg_temp.id('member');
+update auth.flow_state set referrer = null;
+delete from auth.audit_log_entries where id in (md5('mate')::uuid, md5('nul')::uuid);
+update public.trips set note = '' where id = pg_temp.id('member_trip');
+drop table public.addresses;
 select is((select owner from public.groups where id = pg_temp.id('fam')), pg_temp.id('member'), 'delete_account: a shared group passes to its oldest other member');
 select is((select count(*)::int from public.invites where group_id = pg_temp.id('fam')), 0, 'delete_account: the links of the old owner die');
 select is((select count(*)::int from public.groups where id in (pg_temp.id('lone'), pg_temp.id('owner_home'))), 0, 'delete_account: their other groups go');
@@ -421,6 +459,16 @@ select is(pg_temp.traces(pg_temp.id('member')::text) like '%auth.audit_log_entri
 select is(pg_temp.try('member', $$update public.trips set title = 'x' where id = {owner_trip}$$), '1', 'delete_account: the new owner looks after the trips');
 select is(pg_temp.try('owner', 'select 1 from public.trips'), '0', 'delete_account: a session still open reads nothing');
 select matches(pg_temp.try('owner', $$select public.create_group('x', 'sky')$$), '^23503', 'delete_account: and makes nothing');
+select is_empty(pg_temp.fill('select private.delete_account({second})'), 'delete_account: no rows when nothing is left');
+insert into auth.users (id, email) values (md5('gone')::uuid, 'gone@example.test');
+insert into public.traps values ('54000');
+select results_eq('select private.delete_account(md5(''gone'')::uuid)', array['public.traps: could not be searched (54000)'], 'delete_account: a row that someone has made too large to be searched does not stop it either');
+select is_empty('select from auth.users where id = md5(''gone'')::uuid', 'delete_account: and the account is gone');
+truncate public.traps;
+insert into auth.users (id, email) values (md5('blank')::uuid, '');
+insert into auth.audit_log_entries (id, payload) values (md5('no address')::uuid, '{"actor_username":""}');
+select is_empty('select private.delete_account(md5(''blank'')::uuid)', 'delete_account: an account without an address is not taken for everyone');
+select isnt_empty('select from auth.audit_log_entries where id = md5(''no address'')::uuid', 'delete_account: nor are the log lines without one');
 select throws_ok('select private.delete_account(gen_random_uuid())', 'P0002', 'no such account', 'delete_account: says so when there is nobody');
 
 select * from finish();

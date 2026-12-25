@@ -166,3 +166,16 @@ test('an account is deleted while its person and the others keep saving', async 
   assert.deepEqual((await call(staying, 'GET', `/rest/v1/groups?id=eq.${mine}&select=owner,members(user_id)`)).body, [{ owner: staying.id, members: [{ user_id: staying.id }] }])
   assert.deepEqual((await call(leaving, 'GET', '/rest/v1/trips')).body, [])
 })
+
+test('a group mate who writes the id and e-mail of a person into their own account does not keep that person from being deleted', async () => {
+  const [leaving, mate] = await Promise.all(['leaving', 'mate'].map(signUp))
+  const shared = (await rpc(leaving, 'create_group', { name: 'x', color: 'sky' })).body.id
+  await rpc(mate, 'join_group', { token: (await rpc(leaving, 'create_invite', { group_id: shared })).body })
+  const { email } = (await call(leaving, 'GET', '/auth/v1/user')).body
+  assert.equal((await call(mate, 'PUT', '/auth/v1/user', { data: { full_name: leaving.id, note: `${leaving.id} ${email}` } })).status, 200)
+  const report = await supabase('db', 'query', `select private.delete_account('${leaving.id}')`, '-o', 'json')
+  assert.ok(report.includes(`auth.users: 1 row, id=${mate.id}`), report)
+  assert.ok(!report.includes(email), report)
+  assert.equal((await call(leaving, 'GET', '/auth/v1/user')).status, 403)
+  assert.deepEqual((await call(mate, 'GET', `/rest/v1/groups?id=eq.${shared}&select=owner`)).body, [{ owner: mate.id }])
+})
