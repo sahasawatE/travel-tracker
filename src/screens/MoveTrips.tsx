@@ -2,10 +2,11 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type Kind, type Me, type Moved, othersIn, ownLike, placed, type Plan, type Refused, seenAsShown, type Seen, type Target, type Targets } from '../data/account.ts'
 import type { Group } from '../data/groups.ts'
-import { putAside } from '../data/move.ts'
+import { putAside, tidied } from '../data/move.ts'
 import { formatDates, placeName, type Trip } from '../data/trips.ts'
 import { leaveForMap, tripPath } from '../nav.ts'
-import { ask, onTold, retry } from '../useTrips.ts'
+import { ask, onTold } from '../session.ts'
+import { retry } from '../useTrips.ts'
 import { Back, Link, Meeple } from './pieces.tsx'
 
 const NEW = 'new' // no id of a group
@@ -51,7 +52,7 @@ const ADVICE: Record<Exclude<Kind, 'full'>, (home: string) => string> = {
 const differences = (t: Trip, there: Trip) => ([
   ['ชื่อ', x => x.title], ['จังหวัด', x => placeName(x.tileId)], ['วันที่', x => formatDates(x.start, x.end)],
   ['คนไปด้วย', x => x.people.join(', ')], ['จุดแวะ', x => x.stops.join(', ')], ['บันทึก', x => x.note],
-] as [string, (x: Trip) => string][]).filter(([, of]) => of(t) !== of(there)).map(([field, of]) => <small key={field} style={{ whiteSpace: 'pre-wrap' }}>{field}ในเครื่องนี้: {of(t) || 'ไม่มี'}</small>)
+] as [string, (x: Trip) => string][]).filter(([, of]) => of(tidied(t)) !== of(tidied(there))).map(([field, of]) => <small key={field} style={{ whiteSpace: 'pre-wrap' }}>{field}ในเครื่องนี้: {of(t) || 'ไม่มี'}</small>)
 
 function Item({ trip: t, seen, me }: { trip: Refused; seen: Seen; me: Me }) {
   const why = t.kind === 'target' ? 'กลุ่มที่เลือกไม่รับทริปนี้' : t.kind === 'left' ? 'อยู่ในบัญชีแล้ว ในกลุ่มที่คุณออกมาแล้ว' : 'ไม่เห็นทริปนี้ในบัญชีหลังย้าย'
@@ -162,7 +163,9 @@ export function MoveTrips({ me, local, trips, recount }: Props) {
         <h2 tabIndex={-1}>ย้ายขึ้นบัญชีแล้ว {moved} ทริป</h2>
         {already.size > 0 && <p>อยู่ในบัญชีก่อนแล้ว {sum(already)} ทริป และยังอยู่ที่เดิม: {list(already, seen, me)}</p>}
         {kept && <p className="error">พื้นที่ในเครื่องเต็ม ทริปที่ย้ายแล้วจึงยังแสดงในเครื่องนี้ด้วย ย้ายอีกครั้งได้ ทริปจะไม่ซ้ำ</p>}
-        {!!full && <p className="error">กลุ่มที่เลือกมีครบ 1,000 ทริปแล้ว อีก {full} ทริปยังอยู่ในเครื่องนี้</p>}
+        {groups.map(g => ({ ...g, left: failed.filter(t => t.into === g.id).length })).filter(g => g.left).map(g => (
+          <p key={g.id} className="error">กลุ่ม {nameOf(g.id, seen, me)} มีครบ 1,000 ทริปแล้ว อีก {g.left} ทริปยังอยู่ในเครื่องนี้{g.private && ' เปิดแผนที่แล้วลบทริปในกลุ่มนี้ หรือแก้ไขให้ไปอยู่กลุ่มอื่น แล้วย้ายอีกครั้ง'}</p>
+        ))}
         {more > 0 && <p>มี {more} ทริปในเครื่องนี้ที่เพิ่มหรือแก้ไขระหว่างย้าย</p>}
         {bad > 0 && <p className="error">ยังย้ายไม่ได้ {bad} ทริป ยังอยู่ในเครื่องนี้</p>}
         {(Object.keys(ADVICE) as (keyof typeof ADVICE)[]).map(kind => {
@@ -175,7 +178,7 @@ export function MoveTrips({ me, local, trips, recount }: Props) {
           )
         })}
         <button type="button" className="primary" onClick={() => leaveForMap()}>ดูแผนที่</button>
-        {(elsewhere || kept || more > 0 || failed.some(t => t.kind === 'again')) && <button type="button" className="second" onClick={onAgain}>{elsewhere ? 'เลือกกลุ่มอีกครั้ง' : 'ย้ายที่เหลือ'}</button>}
+        {(elsewhere || kept || full > 0 || more > 0 || failed.some(t => t.kind === 'again')) && <button type="button" className="second" onClick={onAgain}>{elsewhere ? 'เลือกกลุ่มอีกครั้ง' : 'ย้ายที่เหลือ'}</button>}
       </div>
     )
   } else if (!trips.length) content = <p>ไม่มีทริปในเครื่องนี้ที่ต้องย้าย</p>

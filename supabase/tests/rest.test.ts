@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { before, test } from 'node:test'
 import { promisify } from 'node:util'
+import { cleanName } from '../../src/data/clean.ts'
 
 // Of the local stack only: the keys are never written down here.
 const supabase = async (...args: string[]) => (await promisify(execFile)('pnpm', ['exec', 'supabase', ...args])).stdout
@@ -78,16 +79,52 @@ test('an outsider gets the same answer for a group that exists and one that does
   const answers = await Promise.all([group, crypto.randomUUID()].map(g => Promise.all([
     call(outsider, 'POST', '/rest/v1/trips', trip(outsider, g, 'probe')),
     rpc(outsider, 'create_invite', { group_id: g }), rpc(outsider, 'revoke_invites', { group_id: g }), rpc(outsider, 'remove_member', { group_id: g, user_id: outsider.id }),
+    rpc(outsider, 'count_invites', { group_id: g }), rpc(outsider, 'delete_group', { group_id: g, trips: [], people: [outsider.id] }),
     call(outsider, 'DELETE', `/rest/v1/groups?id=eq.${g}`),
   ])))
   assert.deepEqual(answers[0], answers[1])
-  assert.deepEqual(answers[0].map(a => a.status), [403, 403, 403, 403, 200])
+  assert.deepEqual(answers[0].map(a => a.status), [403, 403, 403, 403, 403, 403, 200])
 })
 
 test('an invite can be read signed out, and only with the right token', async () => {
   assert.deepEqual((await rpc(null, 'invite_info', { token })).body, [{ group_name: 'แก๊ง', inviter: 'owner', member_count: 2 }])
   assert.deepEqual((await rpc(null, 'invite_info', { token: `${token}x` })).body, [])
   assert.deepEqual(outcome(await rpc(null, 'join_group', { token })), { status: 401, code: '42501' })
+})
+
+test('a link tells its members and nobody else where it leads, and joins nobody', async () => {
+  assert.equal((await rpc(member, 'invited_to', { token })).body, group)
+  assert.equal((await rpc(outsider, 'invited_to', { token })).body, null)
+  assert.deepEqual(outcome(await rpc(null, 'invited_to', { token })), { status: 401, code: '42501' })
+  assert.deepEqual((await rpc(null, 'invite_info', { token })).body[0].member_count, 2)
+})
+
+test('a group that somebody joins or adds a trip to at the same moment is not deleted with more than its owner has seen', async () => {
+  for (let round = 0; round < 12; round++) {
+    const id = (await rpc(owner, 'create_group', { name: 'x', color: 'sky' })).body.id, link = (await rpc(owner, 'create_invite', { group_id: id })).body
+    const late = () => new Promise(resolve => setTimeout(resolve, round % 4))
+    const [deleted, added, joined] = await Promise.all([
+      late().then(() => rpc(owner, 'delete_group', { group_id: id, trips: [], people: [owner.id] })),
+      round % 2 ? call(owner, 'POST', '/rest/v1/trips', trip(owner, id, `last${round}`)) : null,
+      round % 2 ? null : rpc(member, 'join_group', { token: link }),
+    ])
+    assert.equal(deleted.status, 200)
+    const change = (added ?? joined)!, there = (await call(owner, 'GET', `/rest/v1/groups?id=eq.${id}&select=id`)).body.length
+    assert.equal(there, deleted.body ? 0 : 1)
+    assert.equal(change.status < 300, !deleted.body, JSON.stringify({ deleted, change }))
+    await call(owner, 'DELETE', `/rest/v1/groups?id=eq.${id}`)
+  }
+})
+
+test('the app cleans the name of a group as the database does, so that it finds it again', async () => {
+  const names = [' \u200eแก๊ง\u200b  เรา', 'a\u00a0\u3000b\tc\u0085d', '\u2800', '\u200d \ufe0f', '\u{e0041}', 'x\u{e0041}', '👨\u200d👩', '\u202eevil\u2066', '\u180e\u115f', '\ufeffก', '', 'น้ำ', 'e\u0301\u034f', '\u{1d173}y\ufffb']
+  for (const name of names) {
+    const made = await rpc(outsider, 'create_group', { name, color: 'sky' }), clean = cleanName(name)
+    if (clean) {
+      assert.equal(made.body.name, clean, JSON.stringify(name))
+      await call(outsider, 'DELETE', `/rest/v1/groups?id=eq.${made.body.id}`)
+    } else assert.equal(made.body.code, '23514', JSON.stringify(name))
+  }
 })
 
 test('a wrong link and a full house are errors of the client, each with its code', async () => {

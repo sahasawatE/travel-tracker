@@ -19,7 +19,7 @@ export const datesOf = ({ start, end }: Draft, seen?: Trip) => ({ start: start =
 /** The date on the clock of this device. */
 export const dayOf = (now = new Date()) => new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
 
-const tidy = (text: string) => (/^[\s\p{Cc}\p{DI}]*$/u.test(text) ? '' : text.replace(/\u200b/g, '').replace(/\s+/g, ' ').trim()) // DI: characters that show nothing
+export const tidy = (text: string) => (/^[\s\p{Cc}\p{DI}]*$/u.test(text) ? '' : text.replace(/\u200b/g, '').replace(/\s+/g, ' ').trim()) // DI: characters that show nothing
 /** The list with one more name, unless it is empty or already there. */
 export function withName(list: string[], text: string): string[] {
   const name = tidy(text)
@@ -57,8 +57,8 @@ export const toTrip = (d: Draft, tileId: string, group: string, seen?: Trip): Om
 export const fromTrip = ({ title, tileId, group, start, end, people, stops, note }: Trip): Draft =>
   ({ ...EMPTY, title, tileId, group, start, end, endSet: true, people, stops, note })
 
-/** Everyone named before, those of the last added trip first. */
-export const knownPeople = (trips: Trip[]): string[] => [...new Set([...trips].reverse().flatMap(t => t.people))]
+/** Everyone named before, those of the last added trip first. friends: the people of the group come before them. */
+export const knownPeople = (trips: Trip[], friends: string[] = []): string[] => [...new Set([...friends, ...[...trips].reverse().flatMap(t => t.people)])]
 
 // ---------- search
 const plain = (text: string) => text.normalize('NFKC').replace(/[\s\u200bฯ.]/g, '')

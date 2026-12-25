@@ -54,10 +54,38 @@ test('signed out, nothing is asked of another host and the sign-in code is not l
   expect(await keys(page)).toEqual(['trips'])
 })
 
+test('the address of a group asks to sign in and leads back to it; the sign-in code is not loaded before', async ({ page }) => {
+  const urls = requests(page), group = '/g/0b6a3ed0-0000-4000-8000-000000000000'
+  await open(page, group)
+  await expect(google(page)).toBeVisible()
+  await expect(page).toHaveTitle('เข้าสู่ระบบ · Trip Tracker')
+  expect(urls.filter(u => /\/assets\/account/.test(u))).toEqual([])
+  const asked = await answerWith(page, '?error=access_denied')
+  await google(page).click()
+  await expect(problem(page)).toContainText('ยกเลิก')
+  expect(new URL(asked[0].searchParams.get('redirect_to')!).pathname).toBe(group)
+})
+
+test('an invitation whose server does not answer says so, keeps the link out of the address, and the map stays in reach', async ({ page }) => {
+  await seed(page)
+  const urls = requests(page), token = 'k'.repeat(43)
+  await open(page, `/i?openExternalBrowser=1#${token}`)
+  await expect(page.locator('.invitation').getByRole('alert')).toContainText('ตรวจอินเทอร์เน็ต')
+  await expect(page).toHaveURL(`${SITE}/i`)
+  expect(urls.filter(u => u.includes(token) || !u.startsWith(SITE) && !u.startsWith(PROJECT) && !u.startsWith('data:'))).toEqual([])
+  await button(page, 'ไว้ทีหลัง').click()
+  await expect(page.getByRole('link', { name: /เดินช้าๆ/ }).first()).toBeVisible()
+  await expect(page.locator('.notices')).toBeEmpty()
+  expect(await keys(page)).toEqual(['trips'])
+  expect(await raw(page)).toBe(RAW)
+})
+
 test('without a project there is no button, and its address shows the map', async ({ page, baseURL }) => {
   await open(page, '/', baseURL)
   await expect(button(page, 'เพิ่มทริปแรก')).toBeVisible()
   await expect(button(page, 'เข้าสู่ระบบ')).toHaveCount(0)
+  await open(page, `/i#${'k'.repeat(43)}`, baseURL)
+  await expect(heading(page)).toHaveText('Trip Tracker')
   await open(page, '/account?code=x', baseURL)
   await expect(heading(page)).toHaveText('Trip Tracker')
   await expect(google(page)).toHaveCount(0)

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { formatDates, placeAndDates, placeName, type Trip, visitedCount } from '../data/trips.ts'
 import type { Scene } from '../map/render.ts'
 import { go, toBackup, tripPath } from '../nav.ts'
-import { Add, Face, Faces, type Filter, Filtered, Groups, Link, Stack } from './pieces.tsx'
+import { Add, Face, Faces, type Filter, Filtered, Groups, Link, Logo, Stack } from './pieces.tsx'
 
 const RECENT = 5
 
@@ -14,18 +14,19 @@ type Props = Filter & {
   takesFile: boolean
   onAdd: () => void
   covered: boolean
+  more?: ReactNode // beside the groups
   children: ReactNode // the notices
 }
 
 /** covered: another screen lies over it. It still takes its place, which says where the map belongs. */
-export function Home({ shown, tiles, waiting, account, takesFile, onAdd, covered, children, ...filter }: Props) {
+export function Home({ shown, tiles, waiting, account, takesFile, onAdd, covered, more, children, ...filter }: Props) {
   const { trips, groups, visible } = filter
   const empty = !waiting && !trips.length, all = visible.size === groups.length
   const newest = shown[0] as Trip | undefined
   return (
     <div className="screen home" inert={covered}>
       <header>
-        <span className="logo"><Stack layers={['none']} r={12.5} h={6.5} /><Stack layers={['solo']} r={12.5} h={12} /><Stack layers={['friends']} r={12.5} h={18.5} /></span>
+        <Logo />
         <h1 tabIndex={-1}>Trip Tracker</h1>
         <p role="status">{!waiting && <><span className="wide">{shown.length} ทริป ใน </span>{visitedCount(trips, visible)} จาก 77 จังหวัด</>}</p>
         {account && (
@@ -34,7 +35,7 @@ export function Home({ shown, tiles, waiting, account, takesFile, onAdd, covered
           </button>
         )}
       </header>
-      <Groups {...filter} />
+      <Groups {...filter}>{more}</Groups>
       <div className="notices">
         {children}
       </div>

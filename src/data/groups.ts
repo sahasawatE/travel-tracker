@@ -1,6 +1,7 @@
 import type { ColorId } from '../map/render.ts'
 
-export type Group = { id: string; name: string; color: ColorId; private: boolean; owner?: string }
+export type Member = { id: string; name: string; joined: string }
+export type Group = { id: string; name: string; color: ColorId; private: boolean; owner?: string; members?: Member[] } // owner, members: of an account only; the first to join first
 
 /** The groups of trips kept on this device. Their ids are stored with the trips and in backup files. */
 export const LOCAL_GROUPS: Group[] = [

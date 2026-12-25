@@ -5,7 +5,7 @@ import type { Draft } from './data/draft.ts'
 import type { Group } from './data/groups.ts'
 import { SAMPLE } from './data/sample.ts'
 import { addCopies, addTrip, isTrip, loadTrips, MOVED_KEY, removeTrip, type Trip, updateTrip } from './data/trips.ts'
-import { accountPath, go } from './nav.ts'
+import { accountPath, go, invitePath } from './nav.ts'
 import type { BackupProps } from './screens/Backup.tsx'
 
 // Where the trips are kept: on this device, or in the account of the person who signed in. The screens see one shape for both.
@@ -40,7 +40,9 @@ export type Trips = {
   arriving?: boolean // Google has sent the browser back, and who came is not known yet
   problem?: string // why nobody was signed in
   typed?: Typed
-  unreadable?: number
+  join?: Join // pressed by this person before Google asked who they are
+  shut?: string[] // names of groups that this person has been taken out of
+  book?: Book
   code?: Code // once it is loaded; it has the screens too
   onDevice?: { trips: Trip[]; refresh: () => Trip[] } // what is still kept there
   told?: boolean // and the person knows
@@ -152,33 +154,27 @@ function useDevice(groups: Group[]): Trips {
 // ---------- in the account
 export const PROJECT = !DEMO && !!import.meta.env.VITE_SUPABASE_URL && !!import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 
-const NO_ANSWER = 'เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง'
-const REFUSED = 'เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง'
+export const NO_ANSWER = 'เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง'
+export const REFUSED = 'เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง'
 const WAITING: Partial<Record<Failure, string>> = {
   offline: 'โหลดทริปในบัญชีไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่',
   'signed-out': 'ต้องเข้าสู่ระบบอีกครั้งเพื่อดูทริปในบัญชี',
 }
 
 /** What was not saved before the way to Google. owner: the account it is of. */
-export type Typed = { owner?: string; draft: Draft; edits: Editing[]; sent?: Sent }
-type State = Pick<Trips, 'arriving' | 'trouble' | 'problem' | 'told' | 'typed'> & {
+export type Typed = { owner?: string; draft: Draft; edits: Editing[]; sent?: Sent; join?: Join }
+export type Join = { at: number; token: string }
+type State = Pick<Trips, 'arriving' | 'trouble' | 'problem' | 'told' | 'typed' | 'join' | 'shut' | 'book'> & {
   n: number // goes up whenever another person, or nobody, is signed in: what was asked before is then dropped
   id?: string // of the person signed in
-  book?: Book
 }
 
 // USER says who is signed in, for all tabs. SESSION belongs to supabase-js, which adds keys that begin with it while a sign-in is under way.
-const USER = 'account.user', BOOK = 'account.book', TOLD = 'account.told', SESSION = 'account.session', TYPED = 'account.typed'
+const SESSION = 'account.session', TYPED = 'account.typed'
+export const USER = 'account.user', BOOK = 'account.book', TOLD = 'account.told', INVITE = 'account.invite' // INVITE: the token of an invitation, for this tab only
 const read = (key: string) => inStorage(s => s.getItem(key), null)
-const forget = (...keys: string[]) => inStorage(s => keys.forEach(k => s.removeItem(k)), undefined)
+export const forget = (...keys: string[]) => inStorage(s => keys.forEach(k => s.removeItem(k)), undefined)
 const underWay = () => inStorage(s => Object.keys(s).filter(k => k.startsWith(`${SESSION}-`)), [])
-function write(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value)
-  } catch {
-    forget(key) // no room: an old copy would be worse than none
-  }
-}
 
 function lastCopy(id: string): Book | undefined {
   try {
@@ -205,7 +201,7 @@ function typedBy(id?: string): Typed | undefined {
     const text = takeTyped()
     const typed = text ? JSON.parse(text) as Typed : undefined
     if (typed?.owner === id) return typed
-    if (typed && !typed.owner) return { draft: { ...typed.draft, group: undefined }, edits: [] }
+    if (typed && !typed.owner) return { draft: { ...typed.draft, group: undefined }, edits: [], join: typed.join }
   } catch {
     // written by another version
   }
@@ -213,9 +209,9 @@ function typedBy(id?: string): Typed | undefined {
 const entered = (n: number, id: string | null): State =>
   id ? { n, id, book: lastCopy(id), told: !!read(TOLD), typed: typedBy(id) } : { n, typed: typedBy() }
 
-let state: State = { n: 0 }
+export let state: State = { n: 0 }
 const listeners = new Set<() => void>()
-function set(next: State) {
+export function set(next: State) {
   state = next
   listeners.forEach(l => l())
 }
@@ -231,56 +227,38 @@ type Code = typeof import('./account.ts')
 let account: Promise<Code> | undefined, loaded: Code | undefined
 const loadCode = () => account ??= soon(import('./account.ts')).then(code => {
   loaded = code
-  set({ ...state })
   code.actAs(state.id ?? '')
-  code.onSignedOut(() => {
-    follow()
-    if (state.id) set({ ...state, trouble: 'signed-out' })
-  })
+  set({ ...state })
   return code
 }).catch(e => {
   account = undefined
   throw e
 })
 
-function enter(id: string | null, problem?: string) {
-  set({ ...entered(state.n + 1, id), problem })
-  void account?.then(code => code.actAs(id ?? ''), () => {})
+function enter(id: string | null, problem?: string, same?: boolean) {
+  const next = entered(state.n + 1, id)
+  loaded?.actAs(id ?? '') // first: a screen may ask as soon as it shows
+  set({ ...next, problem, join: same ? next.typed?.join : undefined })
   if (id) void reload()
 }
 /** Other tabs sign in and out too. */
-function follow() {
+export function follow() {
   const id = read(USER)
   if (!state.arriving && id !== (state.id ?? null)) enter(id)
 }
 
-const wordOf = (e: unknown) => (typeof e === 'string' ? e : 'offline') as Failure // an Error: the code could not be loaded
-
-/** The same content stays the same object, so that nothing is drawn anew. */
-const kept = <T>(old: T | undefined, now: T): T => (JSON.stringify(old) === JSON.stringify(now) ? old! : now)
-function take(book: Book) {
-  const next = { ...book, groups: kept(state.book?.groups, book.groups), trips: kept(state.book?.trips, book.trips) }
-  write(BOOK, JSON.stringify(next))
-  set({ ...state, book: next, trouble: undefined })
+const late = (n: number) => {
+  follow()
+  return n !== state.n
 }
-
-let turn = 0
-async function reload() {
-  const { n } = state, mine = ++turn
-  const late = () => {
-    follow()
-    return n !== state.n || mine !== turn
-  }
+/** Reads the account again. Signed out it only loads the code, for an invitation. */
+export async function reload() {
+  const { n } = state
   try {
     const code = await loadCode()
-    if (late()) return
-    const book = await code.loadBook()
-    if (!late()) take(book)
-  } catch (e) {
-    if (late()) return
-    const trouble = wordOf(e), denied = trouble === 'denied'
-    if (denied) forget(BOOK)
-    set({ ...state, trouble, book: denied ? undefined : state.book })
+    if (!late(n) && state.id) await code.reread()
+  } catch {
+    if (!late(n)) set({ ...state, trouble: 'offline' })
   }
 }
 export function retry() {
@@ -294,48 +272,13 @@ function onFront() {
   if (state.id) void reload()
 }
 
-const never = new Promise<never>(() => {})
+export const never = new Promise<never>(() => {})
 /** Never answers once another person, or nobody, is signed in. */
-export async function ask<T, R>(job: (code: Code) => Promise<T>, what: keyof Code['REFUSALS'], done: (result: T) => R): Promise<R | string> {
+function withCode<R>(job: (code: Code) => Promise<R>): Promise<R | string> {
   const { n } = state
-  const late = () => {
-    follow()
-    return n !== state.n
-  }
-  let refusals: Partial<Record<Failure, string>> = {} // without the code nothing was sent
-  try {
-    const code = await loadCode()
-    if (late()) return never
-    refusals = code.REFUSALS[what]
-    const result = await job(code)
-    return late() ? never : done(result)
-  } catch (e) {
-    if (late()) return never
-    const why = wordOf(e)
-    if (why === 'signed-out') set({ ...state, trouble: why })
-    if (why === 'denied') forget(BOOK) // it may hold what this person may not see any more
-    if (why === 'earlier' || why === 'changed' || why === 'gone' || why === 'denied') await reload()
-    if (late()) return never
-    if (why === 'denied' && state.trouble) set({ ...state, book: undefined })
-    return refusals[why] ?? NO_ANSWER
-  }
-}
-function saved(trip: Trip, change: (trips: AccountTrip[]) => AccountTrip[]): Saved {
-  const { n } = state
-  return {
-    trip, trips: change(state.book?.trips ?? []),
-    apply() {
-      if (n !== state.n || !state.book) return
-      take({ ...state.book, trips: change(state.book.trips) })
-      void reload()
-    },
-  }
+  return loadCode().then(code => (late(n) ? never : job(code)), () => (late(n) ? never : NO_ANSWER))
 }
 
-export function onTold() {
-  write(TOLD, '1')
-  set({ ...state, told: true })
-}
 let tries = 0
 /** Leaves for Google. In words: why not. */
 export async function signIn(returnTo: string, typed: Omit<Typed, 'owner'>): Promise<string | null> {
@@ -368,20 +311,25 @@ export async function signOut() {
   if (!read(USER)) forget(SESSION)
 }
 
-async function arrive(...answer: Parameters<Code['arrive']>) {
-  const before = read(USER)
-  let id = before, problem
-  try {
-    id = await (await loadCode()).arrive(...answer)
-    if (id !== before) forget(BOOK, TOLD)
-    write(USER, id)
-  } catch (e) {
-    const why: string = wordOf(e)
-    problem = why === 'offline' ? NO_ANSWER : why === 'denied' ? REFUSED : why
-  }
+/** Where a problem is told. An invitation tells it itself. */
+const toSignIn = () => location.pathname === invitePath || go(accountPath)
+/** What came of a sign-in. same: nobody else has been signed in here since this tab left for Google. */
+export function arrived(id: string | null, problem?: string, same?: boolean) {
   forget(...underWay())
-  enter(id, problem)
-  if (problem) go(accountPath)
+  enter(id, problem, same)
+  if (problem) toSignIn()
+}
+/** Out of the address at once: whoever has the token can join. */
+function takeInvite() {
+  const token = location.hash.slice(1)
+  if (location.pathname !== invitePath) return
+  try {
+    if (token) sessionStorage.setItem(INVITE, token)
+    history.replaceState(history.state, '', invitePath)
+    return token
+  } catch {
+    // storage is blocked: only the address can hold it
+  }
 }
 function start() {
   const query = new URLSearchParams(location.search), rest = new URLSearchParams(location.hash.slice(1)) // an error comes in either
@@ -392,15 +340,17 @@ function start() {
   if (!id) forget(SESSION, BOOK, TOLD)
   if (answered && started.length) {
     state = { n: 0, arriving: true }
-    void arrive(code, error, said('error_description'))
+    void loadCode().then(account => account.arriveAs(id, code, error, said('error_description')), () => arrived(id, NO_ANSWER))
   } else {
     state = entered(0, id)
     if (answered && !id) { // not the answer to anything that was asked here
       state.problem = REFUSED
-      go(accountPath)
+      toSignIn()
     }
-    if (id) void reload()
+    if (id || location.pathname === invitePath) void reload()
   }
+  takeInvite()
+  addEventListener('hashchange', () => takeInvite() && location.reload()) // another link in the same tab
   addEventListener('storage', follow)
   addEventListener('pageshow', e => {
     if (!e.persisted) return
@@ -417,19 +367,17 @@ export const usePerson = () => useSyncExternalStore(subscribe, () => state.n)
 
 /** groups: those of trips kept on the device. */
 export function useTrips(groups: Group[]): Trips {
-  const device = useDevice(groups), { id, book, ...now } = useSyncExternalStore(subscribe, () => state)
-  if (!id && !now.arriving) return { ...device, problem: now.problem, typed: now.typed }
+  const device = useDevice(groups), { id, ...now } = useSyncExternalStore(subscribe, () => state)
+  const { book } = now
+  if (!id && !now.arriving) return { ...device, problem: now.problem, typed: now.typed, trouble: now.trouble, code: loaded }
   return {
-    ...now, source: 'account', trips: book?.trips ?? NONE, groups: book?.groups ?? NONE, me: book?.me, unreadable: book?.unreadable.length, code: loaded, onDevice: device,
+    ...now, source: 'account', trips: book?.trips ?? NONE, groups: book?.groups ?? NONE, me: book?.me, code: loaded, onDevice: device,
     waiting: book ? undefined : now.trouble ? WAITING[now.trouble] ?? 'โหลดทริปในบัญชีไม่ได้' : 'กำลังโหลดทริปในบัญชี',
     forgets: false,
     refresh: () => state.book?.trips ?? [],
-    add: (trip, onUsed) => ask(code => code.saveNew(trip).catch(e => {
-      if (e === 'earlier') onUsed()
-      throw e
-    }), 'save', row => saved(row, trips => [...trips.filter(t => t.id !== row.id), row])),
-    edit: (trip, seen) => ask(code => code.saveEdit(trip, seen as AccountTrip), 'save', row => saved(row, trips => trips.map(t => (t.id === row.id ? row : t)))),
-    remove: seen => ask(code => code.remove(seen as AccountTrip, seen as AccountTrip), 'remove', () => saved(seen, trips => trips.filter(t => t.id !== seen.id))),
-    backup: { demo: false, read: () => book && loaded ? { trips: loaded.forDevice(book.trips, book.groups), unreadable: book.unreadable } : null, onSaved() {} },
+    add: (trip, onUsed) => withCode(code => code.add(trip, onUsed)),
+    edit: (trip, seen) => withCode(code => code.edit(trip, seen as AccountTrip)),
+    remove: seen => withCode(code => code.removeTrip(seen as AccountTrip)),
+    backup: { demo: false, read: () => book && loaded ? loaded.contentsOf(book) : null, onSaved() {} },
   }
 }

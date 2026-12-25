@@ -36,6 +36,8 @@ export function Meeple({ color, size }: { color: ColorId | 'none'; size: number 
   )
 }
 
+export const Logo = () => <span className="logo"><Stack layers={['none']} r={12.5} h={6.5} /><Stack layers={['solo']} r={12.5} h={12} /><Stack layers={['friends']} r={12.5} h={18.5} /></span>
+
 const TINTS = ['#ffd9e6', '#fff0c4', '#cff6e8', '#d9e2ff']
 /** The same person has the same colour everywhere. */
 const tint = (name: string) => TINTS[[...name].reduce((hash, c) => (hash * 36 + c.codePointAt(0)!) % 101, 0) % TINTS.length]
@@ -93,7 +95,7 @@ export function Add({ children, onAdd }: { children: ReactNode; onAdd: () => voi
 // ---------- the group filter
 export type Filter = { trips: Trip[]; groups: Group[]; visible: Set<string>; onToggle: (id: string) => void; onShowAll: () => void }
 
-export function Groups({ trips, groups, visible, onToggle }: Filter) {
+export function Groups({ trips, groups, visible, onToggle, children }: Filter & { children?: ReactNode }) {
   const chips = useRef<HTMLDivElement>(null)
   // crowded: the names do not fit side by side, each next to its box; then they may wrap. fading: even so some are out of view.
   useLayoutEffect(() => {
@@ -102,7 +104,7 @@ export function Groups({ trips, groups, visible, onToggle }: Filter) {
       const { scrollLeft, scrollTop } = row
       const tooLong = () => row.scrollWidth > row.clientWidth + 1 || row.scrollHeight > row.clientHeight + 1
       row.classList.remove('crowded', 'fading')
-      row.classList.toggle('crowded', tooLong() || [...row.children].some(e => e.querySelector('span')!.offsetTop >= e.querySelector('input')!.offsetTop + e.querySelector('input')!.offsetHeight))
+      row.classList.toggle('crowded', tooLong() || [...row.querySelectorAll('label')].some(e => e.querySelector('span')!.offsetTop >= e.querySelector('input')!.offsetTop + e.querySelector('input')!.offsetHeight))
       row.classList.toggle('fading', tooLong())
       row.scrollTo(scrollLeft, scrollTop)
     }
@@ -130,6 +132,7 @@ export function Groups({ trips, groups, visible, onToggle }: Filter) {
             <b>{trips.filter(t => t.group === g.id).length}<i> ทริป</i></b>
           </label>
         ))}
+        {children}
       </div>
     </fieldset>
   )

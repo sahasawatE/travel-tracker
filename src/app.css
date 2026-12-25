@@ -799,7 +799,7 @@ legend {
   stroke-width: 5;
 }
 
-.trip dialog {
+.screen dialog {
   border: 0;
   border-radius: 14px;
   background: #fff;
@@ -842,7 +842,7 @@ legend {
   color: #ab1c62;
 }
 
-.trip .question {
+.screen .question {
   width: min(360px, 100% - 32px);
   max-width: none;
   padding: 20px;
@@ -869,8 +869,7 @@ legend {
 }
 
 /* ---------- adding a trip */
-.add,
-.account {
+.add {
   --field: #7785c2;
 }
 
@@ -1465,7 +1464,7 @@ legend {
   margin-top: 8px;
 }
 
-/* ---------- signing in, and the account */
+/* ---------- signing in; the screens of the account are in account.css */
 .sign-in .sheet {
   display: grid;
   gap: 12px;
@@ -1526,48 +1525,6 @@ legend {
   background: none;
   color: var(--link);
   font-weight: 600;
-}
-
-.account form {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.account form .field {
-  flex: 1;
-}
-
-.account form .second {
-  flex: none;
-}
-
-.account :is(input, select) {
-  color: var(--ink);
-  font: inherit;
-  font-size: 16px;
-}
-
-.account form ~ p:not(:empty) {
-  margin-top: 8px;
-}
-
-.account form ~ .still {
-  margin-top: 16px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--tint);
-  font-size: 14px;
-}
-
-.account .sheet > .second {
-  width: 100%;
-  margin-top: 16px;
-}
-
-.save .second {
-  width: 100%;
-  margin-bottom: 13px;
 }
 
 .screen [aria-disabled='true'] {

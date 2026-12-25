@@ -156,6 +156,7 @@ test('signing out works without a connection and while the answer to a save is o
   await held.asked
   await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
   await page.route(`${API}/auth/**`, route => route.abort())
+  await pause(page) // the button lies where the one to save was
   await button(page, 'ออกจากระบบ').click()
   await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
   await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/add/TH-55'); dispatchEvent(new PopStateEvent('popstate'))`) // the same form, of the device now

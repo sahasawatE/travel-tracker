@@ -1,6 +1,7 @@
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { check, datesOf, dayOf, type Draft, type Errors, findTiles, FIRST_DAY, knownPeople, withEnd, withName, withStart } from '../data/draft.ts'
+import type { Me } from '../data/account.ts'
 import type { Group } from '../data/groups.ts'
 import { formatDates, isDate, MAX_LAYERS, placeName, type Trip } from '../data/trips.ts'
 import type { TileState } from '../map/render.ts'
@@ -85,11 +86,12 @@ type FormProps = Common & {
   onSignIn?: () => void // nothing can be saved before
   saving?: boolean // it was pressed before the form was left and opened again
   note?: ReactNode // what became of it
+  me?: Me // not to be offered as company
   onRestart?: () => void // the draft was left here earlier; back to the trip as it is stored
 }
 
 /** Step 2: everything else. */
-export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, onChange, onPlace, onSave, onSignIn, saving = false, note, onRestart, onClose }: FormProps) {
+export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, onChange, onPlace, onSave, onSignIn, saving = false, note, me, onRestart, onClose }: FormProps) {
   const [tried, setTried] = useState(false) // from then on errors come and go while typing
   const [failure, setFailure] = useState<string | null>(null)
   const [waits, setWaits] = useState(false), busy = waits || saving
@@ -196,7 +198,7 @@ export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, o
             </div>
           </fieldset>
 
-          <Names title="ไปกับใคร" one="คน" hint="พิมพ์ชื่อคนที่ไปด้วย" limit={MAX.name} known={knownPeople(trips)} chosen={draft.people} text={draft.person}
+          <Names title="ไปกับใคร" one="คน" hint="พิมพ์ชื่อคนที่ไปด้วย" limit={MAX.name} known={knownPeople(trips, group?.members?.filter(m => m.id !== me?.id).map(m => m.name))} chosen={draft.people} text={draft.person}
             onChange={(people, person) => set({ people, person })}>{n => <Face name={n} />}</Names>
           <Names title="จุดแวะ" one="จุดแวะ" hint="พิมพ์ชื่อที่เที่ยวหรือร้าน" limit={MAX.stop} known={[]} chosen={draft.stops} text={draft.stop}
             onChange={(stops, stop) => set({ stops, stop })} />

@@ -1,18 +1,22 @@
 import { type FormEvent, useState } from 'react'
 import type { Me } from '../data/account.ts'
-import { ask, retry } from '../useTrips.ts'
+import type { Group } from '../data/groups.ts'
+import { groupPath } from '../nav.ts'
+import { ask } from '../session.ts'
+import { retry } from '../useTrips.ts'
 import { Backup, type BackupProps } from './Backup.tsx'
-import { Back } from './pieces.tsx'
+import { Back, Chevron, Link, Meeple } from './pieces.tsx'
 
 type Props = {
   me: Me
+  groups: Group[]
   onDevice?: string // says that trips are still there
   onMove: () => void
   backup: BackupProps
   onSignOut: () => void
 }
 
-export function Account({ me, onDevice, onMove, backup, onSignOut }: Props) {
+export function Account({ me, groups, onDevice, onMove, backup, onSignOut }: Props) {
   const [name, setName] = useState(me.name), [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<{ failure: string | null }>()
   async function save(e: FormEvent) {
@@ -49,6 +53,12 @@ export function Account({ me, onDevice, onMove, backup, onSignOut }: Props) {
             <button type="button" id="move" className="primary" style={{ width: '100%', marginTop: 8 }} onClick={onMove}>ย้ายขึ้นบัญชี</button>
           </div>
         )}
+        <section className="your-groups">
+          <h2>กลุ่มของคุณ</h2>
+          <ul>
+            {groups.map(g => <li key={g.id}><Link to={groupPath(g.id)}><Meeple color={g.color} size={28} /><strong><bdi>{g.name}</bdi></strong><Chevron /></Link></li>)}
+          </ul>
+        </section>
         <Backup {...backup} />
         <p className="muted">ถ้าจะนำไฟล์เข้าบัญชี ให้ออกจากระบบ นำเข้าไฟล์ แล้วเข้าสู่ระบบและย้ายขึ้นบัญชี</p>
         <button type="button" className="second" onClick={onSignOut}>ออกจากระบบ</button>

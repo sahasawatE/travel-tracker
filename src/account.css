@@ -1,0 +1,271 @@
+/* The screens that src/account.ts brings along. */
+.account {
+  --field: #7785c2;
+}
+
+.account form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.account form .field {
+  flex: 1;
+}
+
+.account form .second {
+  flex: none;
+}
+
+.account :is(input, select) {
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+
+.account form ~ p:not(:empty) {
+  margin-top: 8px;
+}
+
+.account form ~ .still {
+  margin-top: 16px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--tint);
+  font-size: 14px;
+}
+
+.account .sheet > .second {
+  width: 100%;
+  margin-top: 16px;
+}
+
+.account .sheet > :is(.still, section, form, details) + :is(section, form, details) {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1.5px solid var(--line);
+}
+
+.account h2 {
+  margin-bottom: 4px;
+  font-size: 17px;
+}
+
+.your-groups {
+  margin-top: 16px;
+}
+
+.your-groups .chevron {
+  margin-left: auto;
+}
+
+/* ---------- in the form of a trip, once the session has ended */
+.save .second {
+  width: 100%;
+  margin-bottom: 13px;
+}
+
+/* ---------- on a trip: the way to its group */
+.badge a {
+  position: relative;
+}
+
+.badge a::after { /* room for a finger */
+  position: absolute;
+  inset: -12px -14px -12px -34px;
+  content: '';
+}
+
+/* ---------- a group */
+.group > header > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.group .sheet {
+  overflow-wrap: anywhere;
+}
+
+.group form {
+  display: grid;
+  gap: 12px;
+}
+
+.group form p {
+  margin: 0;
+}
+
+.group [role='status']:empty {
+  display: none;
+}
+
+.group .still {
+  padding: 10px 12px 12px;
+  border-radius: 10px;
+  background: var(--tint);
+}
+
+.group .still .primary {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.group .sheet > p + section {
+  margin-top: 14px;
+}
+
+.members li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 6px 0;
+}
+
+.members .words {
+  flex: 1;
+}
+
+.members .face {
+  flex: none;
+}
+
+.owner {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--tint);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.members .plain {
+  flex: none;
+  padding: 0 8px;
+}
+
+.invite .actions {
+  margin: 12px 0 8px;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 12px;
+  min-height: 44px;
+}
+
+.screen .link {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 9px 14px;
+  border: 1.5px solid #7785c2;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+
+.colors input:checked {
+  background: var(--ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='17' height='17' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 8.8 2.6 2.6 4.6-5.4'/%3E%3C/svg%3E");
+}
+
+.colors label:has(:focus-visible) {
+  outline: 3px solid var(--sea);
+  outline-offset: 2px;
+}
+
+.danger-zone summary {
+  min-height: 44px;
+  color: #ab1c62;
+  font-weight: 600;
+  line-height: 44px;
+  cursor: pointer;
+}
+
+.leave > button {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.leave .backup {
+  padding: 12px 0 0;
+}
+
+#new-group {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1.5px dashed #fff;
+  border-radius: 22px;
+  background: none;
+  color: #fff;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---------- above every screen */
+.shut {
+  position: fixed;
+  z-index: 3;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  right: 12px;
+  left: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 480px;
+  max-height: 50vh;
+  margin: 0 auto;
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 15px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.shut > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.shut p {
+  margin: 0;
+}
+
+.shut p:not(:last-child) {
+  font-weight: 700;
+}
+
+.shut button.close {
+  position: static;
+  display: grid;
+  background: none;
+  box-shadow: none;
+  color: #fff;
+}
+
+.shut button:focus-visible {
+  outline-color: #fff;
+  outline-offset: -3px;
+}
+
+.invitation h1 {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+@media (min-width: 900px), (min-width: 640px) and (max-height: 500px) {
+  #new-group { /* below the groups, on white */
+    border-color: #7785c2;
+    border-radius: 10px;
+    color: var(--link);
+  }
+}

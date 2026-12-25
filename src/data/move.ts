@@ -1,4 +1,5 @@
 import { digest, lastDownloaded, noteDownload } from './backup.ts'
+import { tidy } from './draft.ts'
 import { type Group, groupOf } from './groups.ts'
 import { backUp, contentOf, KEY, MOVED_KEY, parseTrips, saveTrips, type Trip } from './trips.ts'
 
@@ -22,6 +23,10 @@ export function unfit({ id, title, start, end, people, stops, note }: Trip): str
   if (stops.some(name => longer(name, 100))) return 'มีชื่อจุดแวะยาวเกิน 100 ตัวอักษร'
   if (longer(note, 5000)) return 'บันทึกยาวเกิน 5,000 ตัวอักษร'
 }
+
+/** The texts as the form of a trip would leave them. */
+export const tidied = <T extends Pick<Trip, 'title' | 'people' | 'stops' | 'note'>>(t: T): T =>
+  ({ ...t, title: tidy(t.title), people: t.people.map(tidy).filter(Boolean), stops: t.stops.map(tidy).filter(Boolean), note: t.note.trim() })
 
 const whole = (t: Trip) => t.id + contentOf(t)
 

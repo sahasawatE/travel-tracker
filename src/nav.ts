@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-// Paths: / , /p/:tileId , /t/:tripId , /t/:tripId/edit (the form) , /t/:tripId/edit/place (choose another province) , /add (choose a province) , /add/:tileId (the form) , /account (sign in, or the account) , /account/move (from this device into it). The list has no path of its own: it is an entry of the browser history on /.
+// Paths: / , /p/:tileId , /t/:tripId , /t/:tripId/edit (the form) , /t/:tripId/edit/place (choose another province) , /add (choose a province) , /add/:tileId (the form) , /account (sign in, or the account) , /account/move (from this device into it) , /g/new , /g/:groupId , /i (an invitation). The list has no path of its own: it is an entry of the browser history on /.
 type Entry = { depth: number; from?: string; list?: boolean; opener?: string; focus?: string } // depth: entries of this app before it; from: the path of the one before; opener: selector of what was pressed to leave it; focus: selector of what to go to in it, else its title
 
 const entry = (): Entry => history.state ?? { depth: 0 }
@@ -17,7 +17,8 @@ export const tripPath = (id: string) => `/t/${encodeURIComponent(id)}`
 export const editPath = (id: string) => `${tripPath(id)}/edit`
 export const editPlacePath = (id: string) => `${editPath(id)}/place`
 export const addPath = (tileId?: string) => (tileId ? `/add/${encodeURIComponent(tileId)}` : '/add')
-export const accountPath = '/account', movePath = '/account/move'
+export const accountPath = '/account', movePath = '/account/move', invitePath = '/i'
+export const groupPath = (id: string) => `/g/${encodeURIComponent(id)}`
 export const href = (path: string) => path + location.search // keeps ?demo
 
 /** The page this one was opened from. */

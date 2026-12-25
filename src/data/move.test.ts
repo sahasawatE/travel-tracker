@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { digest, lastDownloaded, noteDownload } from './backup.ts'
-import { BAD_ID, putAside, unfit } from './move.ts'
+import { BAD_ID, putAside, tidied, unfit } from './move.ts'
 import { loadTrips, type Trip } from './trips.ts'
 
 const trip = (id: string, over: Partial<Trip> = {}): Trip =>
@@ -127,4 +127,14 @@ test('what the database would refuse is said in words', () => {
     [{ title: 'a\0' }, 'ชื่อทริปมีตัวอักษรที่เสียอยู่'], [{ people: ['\ud800'] }, 'ชื่อคนมีตัวอักษรที่เสียอยู่'], [{ stops: ['\ud800'] }, 'จุดแวะมีตัวอักษรที่เสียอยู่'], [{ note: '\udc00' }, 'บันทึกมีตัวอักษรที่เสียอยู่'],
     [{ id: 'a\0' }, BAD_ID], [{ id: 'a'.repeat(101), title: '' }, BAD_ID], // first: no edit helps against it
   ] as [Partial<Trip>, string][]) expect(unfit(trip('a', over))).toBe(why)
+})
+
+test('what a form would tidy makes no other trip, and everything else does', () => {
+  const text = (over: Partial<Trip>) => JSON.stringify(tidied(trip('a', over)))
+  for (const [loose, tidy] of [
+    [{ title: ' เดิน  ช้า ' }, { title: 'เดิน ช้า' }], [{ people: ['ต้น ', '\u200b'] }, { people: ['ต้น'] }], [{ stops: ['ปัว\u00a0'] }, { stops: ['ปัว'] }], [{ note: '\nก\n\nข ' }, { note: 'ก\n\nข' }],
+  ]) expect(text(loose)).toBe(text(tidy))
+  for (const [one, other] of [
+    [{ title: 'เดินช้า' }, { title: 'เดิน ช้า' }], [{ people: ['ต้น', 'นิด'] }, { people: ['นิด', 'ต้น'] }], [{ stops: ['ปัว', 'ปัว'] }, { stops: ['ปัว'] }], [{ note: 'ก\nข' }, { note: 'ก ข' }],
+  ]) expect(text(one)).not.toBe(text(other))
 })

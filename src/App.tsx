@@ -9,7 +9,7 @@ import { type Insets, NO_INSETS, type Size } from './map/camera.ts'
 import { type MapHandle, MapView } from './map/MapView.tsx'
 import type { Drop } from './map/motion.ts'
 import type { Scene } from './map/render.ts'
-import { accountPath, addPath, back, backTo, cameFrom, current, editPath, editPlacePath, focusScreen, go, isList, leaveForMap, movePath, tilePath, toBackup, tripPath, usePath } from './nav.ts'
+import { accountPath, addPath, back, backTo, cameFrom, current, editPath, editPlacePath, focusScreen, go, invitePath, isList, leaveForMap, tilePath, toBackup, tripPath, usePath } from './nav.ts'
 import { ChoosePlace, TripForm } from './screens/AddTrip.tsx'
 import type { BackupProps } from './screens/Backup.tsx'
 import { Home } from './screens/Home.tsx'
@@ -18,7 +18,7 @@ import { ProvinceSheet } from './screens/ProvinceSheet.tsx'
 import { SignIn } from './screens/SignIn.tsx'
 import { TripList } from './screens/TripList.tsx'
 import { TripView } from './screens/TripView.tsx'
-import { type Editing, onTold, PROJECT, retry, type Sent, signIn, signOut, then, usePerson, useTrips } from './useTrips.ts'
+import { type Editing, PROJECT, retry, type Sent, signIn, signOut, then, usePerson, useTrips } from './useTrips.ts'
 
 const HIDDEN = 'ทริปนี้ซ่อนอยู่'
 const NO_GROUP = 'เปิดทริปนี้ไม่ได้' // the trip is stored, but its group does not exist
@@ -61,7 +61,7 @@ export default function App({ groups = LOCAL_GROUPS }: { groups?: Group[] }) {
 }
 
 function Main({ local, moved }: { local: Group[]; moved: boolean }) {
-  const data = useTrips(local), { source, trips: stored, groups, me, waiting, trouble, typed, code, onDevice } = data
+  const data = useTrips(local), { source, trips: stored, groups, me, waiting, trouble, typed, code } = data
   const expired = trouble === 'signed-out'
   const all = useMemo(() => new Set(groups.map(g => g.id)), [groups])
   const trips = useMemo(() => stored.filter(t => all.has(t.group)), [stored, all]) // what the screens show: each has a group with a name and a colour
@@ -110,7 +110,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   }), [tiles, tile, lifted, choosing, adding, group?.color, label])
   const stray = !editing && stored.some(t => !all.has(t.group) && (isEdited(t) || path === tripPath(t.id)))
   const lost = !tile && !choosing && /^\/([pt]|add)\//.test(path)
-  const moving = path === movePath, onAccount = PROJECT && (moving || path === accountPath), unready = onAccount && !!(waiting || !code)
+  const invited = PROJECT && path === invitePath, onAccount = PROJECT && /^\/(account(\/move)?|g\/.+)$/.test(path), unready = (onAccount || invited) && (!code || !!data.arriving || onAccount && !!waiting)
   useLayoutEffect(() => {
     const map = root.current!.querySelector('.map')!, free = root.current!.querySelector(tile ? '.free' : '.home .free')!
     const measure = () => {
@@ -128,7 +128,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   }, [path, tile, visible])
 
   const name = editing ? 'แก้ไขทริป' : adding ? 'เพิ่มทริป' : isList(path) ? 'รายการ'
-    : trip ? (visible.has(trip.group) ? trip.title : HIDDEN) : tile ? placeName(tile) : stray ? NO_GROUP : lost && !waiting ? missing(path) : onAccount ? (source !== 'account' || expired ? 'เข้าสู่ระบบ' : moving ? 'ย้ายทริปขึ้นบัญชี' : 'บัญชี') : ''
+    : trip ? (visible.has(trip.group) ? trip.title : HIDDEN) : tile ? placeName(tile) : stray ? NO_GROUP : lost && !waiting ? missing(path) : onAccount ? (source !== 'account' || expired ? 'เข้าสู่ระบบ' : code?.titleOf(path, groups) ?? '') : invited ? 'คำชวนเข้ากลุ่ม' : ''
   useEffect(() => {
     document.title = name ? `${name} · Trip Tracker` : 'Trip Tracker'
   }, [name])
@@ -307,33 +307,30 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   const filter = { trips, groups, visible, onToggle, onShowAll }
   const again = toSignIn ? <button type="button" id="sign-in" className="second" onClick={toSignIn}>เข้าสู่ระบบอีกครั้ง</button>
     : trouble && <button type="button" className="second" onClick={() => toTitle(retry)}>ลองใหม่</button>
-  const still = onDevice?.trips.length ? `มี ${onDevice.trips.length} ทริปอยู่ในเครื่องนี้ ยังไม่ได้ย้ายขึ้นบัญชี` : undefined
-  const toMove = () => go(movePath, '#move')
   // the draft may be this trip with a correction that has been made there by now
   const note = lateHere ? lateText : sent?.used && stands && <>ทริป <bdi>{stands.title}</bdi> บันทึกแล้ว วางหมุดอีกครั้งเฉพาะถ้าเป็นคนละทริป</>
 
   let screen // stays empty on home
   if (onAccount && (source !== 'account' || expired)) {
-    screen = <SignIn expired={expired} problem={data.problem} onSkip={back} onSignOut={() => leaveForMap(signOut)} onSignIn={() => signIn(moving ? path : cameFrom(), { draft, edits, sent })} />
+    screen = <SignIn expired={expired} problem={data.problem} onSkip={back} onSignOut={() => leaveForMap(signOut)} onSignIn={() => signIn(path === accountPath ? cameFrom() : path, { draft, edits, sent })} />
   } else if (unready || waiting && (lost || isList(path) || (data.arriving && path !== '/'))) screen = (
-    <SmallSheet title="ทริปในบัญชี" text={waiting ?? (trouble ? 'โหลดหน้านี้ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่' : 'กำลังโหลด')}>
+    <SmallSheet title={invited ? name : 'ทริปในบัญชี'} text={!invited && waiting || (trouble ? 'โหลดหน้านี้ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่' : 'กำลังโหลด')}>
       {again}
       {onAccount && !data.arriving && <button type="button" className="second" onClick={() => leaveForMap(signOut)}>ออกจากระบบ</button>}
     </SmallSheet>
   )
-  else if (onAccount && code) {
-    screen = moving ? <code.MoveTrips me={me!} local={local} trips={onDevice!.trips} recount={onDevice!.refresh} />
-      : <code.Account me={me!} onDevice={still} onMove={toMove} backup={backup} onSignOut={() => leaveForMap(signOut)} />
-  } else if (choosing) screen = <ChoosePlace {...{ trips, seen, waiting, onClose, onUse }} tileId={tile} state={tile ? tiles[tile] : undefined} onChoose={choose} />
+  else if (onAccount && code) screen = <code.InAccount {...{ path, data, local, backup, say }} onSignOut={() => leaveForMap(signOut)} />
+  else if (invited && code) screen = <code.Invite signedIn={source === 'account' && !expired} name={me?.name} problem={data.problem} join={data.join} onSignIn={join => signIn(path, { draft, edits, sent, join })} />
+  else if (choosing) screen = <ChoosePlace {...{ trips, seen, waiting, onClose, onUse }} tileId={tile} state={tile ? tiles[tile] : undefined} onChoose={choose} />
   else if (formTile) {
     const onPlace = () => {
       choose(formTile)
       toPlace()
     }
     screen = editing
-      ? <TripForm key={`${restarts} ${editedId}`} {...{ trips, seen, group, waiting, onClose, onPlace }} groups={isMine(editing.seen) ? groups : groups.filter(g => g.id === editing.seen.group)} onSignIn={toSignIn} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
+      ? <TripForm key={`${restarts} ${editedId}`} {...{ trips, seen, group, waiting, me, onClose, onPlace }} groups={isMine(editing.seen) ? groups : groups.filter(g => g.id === editing.seen.group)} onSignIn={toSignIn} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
           onRestart={editing.left ? onRestart : undefined} onChange={change => changeEdit(e => ({ ...e, draft: change(e.draft) }))} />
-      : <TripForm {...{ trips, draft, groups, group, waiting, saving, onSave, onClose, onPlace }} note={note} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
+      : <TripForm {...{ trips, draft, groups, group, waiting, saving, onSave, me, onClose, onPlace }} note={note} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
   } else if (isList(path)) screen = <TripList {...filter} {...{ shown, backup }} />
   else if (trip && visible.has(trip.group)) screen = <TripView key={trip.id} trip={trip} group={groupOf(trip, groups)} mayChange={isMine(trip) || groupOf(trip, groups).owner === me!.id} onEdit={() => onEdit(trip.id)} onDelete={() => onDelete(trip)} />
   else if (trip) {
@@ -350,21 +347,20 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
     <main ref={root} {...handlers}>
       {screen}
       {!tile && (
-        <Home {...filter} {...{ shown, tiles, waiting }} covered={!!screen} onAdd={() => onAdd()} takesFile={!!onImport} account={PROJECT ? { name: source === 'account' ? me?.name ?? '' : undefined, onOpen: toAccount } : undefined}>
+        <Home {...filter} {...{ shown, tiles, waiting }} covered={!!screen} onAdd={() => onAdd()} takesFile={!!onImport} more={me && code && <code.NewGroupChip />} account={PROJECT ? { name: source === 'account' ? me?.name ?? '' : undefined, onOpen: toAccount } : undefined}>
           {data.notice && <p className="notice">{data.notice}</p>}
           {stored.length > trips.length && <p className="notice">มี {stored.length - trips.length} ทริปที่ไม่แสดง เพราะกลุ่มของทริปไม่มีแล้ว ทริปยังเก็บอยู่ในเครื่องนี้</p>}
           {data.forgets && !reminded && (
             <Notice text="Safari อาจลบทริปในเครื่องนี้ ถ้าไม่ได้ใช้เว็บนี้เกิน 7 วัน" action="สำรองข้อมูล" id="open-backup" onAction={toBackup} onClose={() => toTitle(() => setReminded(true))} />
           )}
           {late && <Notice text={lateText} {...(late.path ? { action: 'เปิดดู', onAction: onLate } : { onClose: () => toTitle(() => setLate(undefined)) })} />}
-          {toSignIn ? <Notice text={waiting ?? 'หมดเวลาเข้าสู่ระบบแล้ว ข้อมูลที่เห็นอาจไม่ใช่ล่าสุด'} action="เข้าสู่ระบบอีกครั้ง" id="sign-in" onAction={toSignIn} />
-            : trouble ? <Notice text={waiting ?? 'เชื่อมต่อไม่ได้ กำลังแสดงข้อมูลล่าสุดที่โหลดไว้'} action="ลองใหม่" onAction={() => toTitle(retry)} />
-              : waiting && <p className="notice" role="status">{waiting}</p>}
-          {!!data.unreadable && <p className="notice">อ่าน {data.unreadable} รายการในบัญชีไม่ได้ ข้อมูลยังเก็บอยู่ในบัญชี</p>}
-          {still && !data.told && <Notice text={still} action="ย้ายขึ้นบัญชี" id="move" onAction={toMove} onClose={() => toTitle(onTold)} />}
+          {trouble && source === 'account' ? !expired && <Notice text={waiting ?? 'เชื่อมต่อไม่ได้ กำลังแสดงข้อมูลล่าสุดที่โหลดไว้'} action="ลองใหม่" onAction={() => toTitle(retry)} />
+            : waiting && <p className="notice" role="status">{waiting}</p>}
+          {source === 'account' && code && <code.Notices {...{ data, toSignIn, toTitle }} />}
           {PROJECT && source === 'device' && !!data.moved && !knows && <Notice text={`${data.moved} ทริปจากเครื่องนี้ย้ายขึ้นบัญชีแล้ว เข้าสู่ระบบเพื่อดู`} action="เข้าสู่ระบบ" onAction={toAccount} onClose={() => toTitle(() => setKnows(true))} />}
         </Home>
       )}
+      {data.shut && code && <code.Shut names={data.shut} toTitle={toTitle} />}
       <p className="aside" role="status"><span key={said.n}>{said.text}</span></p>
       <MapView ref={map} scene={scene} onTapTile={onTapTile} drop={drop} {...place} />
     </main>

@@ -1,8 +1,9 @@
 import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { COLORS } from '../map/render.ts'
 import type { Database } from './database.types.ts'
-import type { Group } from './groups.ts'
-import { BAD_ID, unfit } from './move.ts'
+import { cleanName } from './clean.ts'
+import type { Group, Member } from './groups.ts'
+import { BAD_ID, tidied, unfit } from './move.ts'
 import { isTrip, type Trip } from './trips.ts'
 
 // Everything that talks to Supabase. Loaded only once somebody signs in, see useTrips.ts.
@@ -36,6 +37,29 @@ export const REFUSALS = {
     denied: 'ใช้ชื่อนี้ไม่ได้ ลองชื่ออื่น',
     'signed-out': 'ยังไม่ได้เปลี่ยนชื่อ ต้องเข้าสู่ระบบอีกครั้งก่อน',
   },
+  create: {
+    offline: `ยังไม่รู้ว่าสร้างแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง กลุ่มจะไม่ซ้ำ ${LATER}`,
+    earlier: 'คุณมีกลุ่มชื่อและสีนี้อยู่แล้ว เปลี่ยนชื่อหรือสี หรือเปิดกลุ่มเดิมจากหน้าบัญชี',
+    denied: 'ใช้ชื่อนี้ไม่ได้ ลองชื่ออื่น',
+    'signed-out': 'ยังไม่ได้สร้าง ต้องเข้าสู่ระบบอีกครั้งก่อน',
+    full: 'สร้างไม่ได้ คุณมีครบ 10 กลุ่มแล้ว',
+  },
+  group: {
+    offline: `ยังไม่รู้ว่าเปลี่ยนแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ${LATER}`,
+    changed: 'ยังไม่ได้ลบ ทริปหรือสมาชิกเพิ่งเปลี่ยนไป ดูจำนวนใหม่ แล้วพิมพ์ชื่อกลุ่มอีกครั้ง',
+    denied: 'ทำไม่ได้ กลุ่มนี้ไม่เปิดให้คุณทำรายการนี้ หรือใช้ชื่อนี้ไม่ได้',
+    'signed-out': 'ยังไม่ได้เปลี่ยน ต้องเข้าสู่ระบบอีกครั้งก่อน',
+  },
+  invite: {
+    offline: `เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ${LATER}`,
+    denied: 'ทำไม่ได้ เฉพาะเจ้าของกลุ่มจัดการลิงก์ชวนได้',
+    'signed-out': 'ต้องเข้าสู่ระบบอีกครั้งก่อน',
+    full: 'มีลิงก์ที่ยังใช้ได้ครบ 20 ลิงก์แล้ว ส่งลิงก์เดิม หรือกด ยกเลิกลิงก์ทั้งหมด แล้วสร้างใหม่',
+  },
+  join: {
+    offline: `ยังไม่รู้ว่าเข้ากลุ่มแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ${LATER}`,
+    'signed-out': 'ยังไม่ได้เข้ากลุ่ม หมดเวลาเข้าสู่ระบบแล้ว กดเข้าร่วมกลุ่มเพื่อเข้าสู่ระบบอีกครั้ง',
+  },
   look: {}, // every reason reads as no connection, and trying again is all there is to do
   move: {
     offline: `ยังย้ายไม่ครบ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ทริปจะไม่ซ้ำ และทริปในเครื่องยังอยู่ครบ ${LATER}`,
@@ -67,6 +91,7 @@ let who = '', ensured = '' // ensured: the person whose account is known to be c
 export function actAs(id: string) {
   who = id
   sent.clear()
+  asked.clear()
 }
 export const onSignedOut = (listener: () => void) => void client.auth.onAuthStateChange(event => {
   if (event === 'SIGNED_OUT') listener()
@@ -115,7 +140,8 @@ async function send<T>(request: () => { abortSignal: (signal: AbortSignal) => Pr
     return data as T
   }
   if (status === 401) throw 'signed-out'
-  if (error.code === 'group_full' || error.code === 'too_many_groups') throw 'full'
+  if (['group_full', 'too_many_groups', 'too_many_links'].includes(error.code)) throw 'full'
+  if (error.code === 'invite_not_found') throw 'gone'
   throw !status || status >= 500 || status === 408 || status === 429 ? 'offline' : 'denied' // a paused project answers 540
 }
 
@@ -127,9 +153,13 @@ function fromRow(r: Row): AccountTrip | null {
   return isTrip(trip) ? { ...trip, group: r.group_id, createdBy: r.created_by, updatedAt: r.updated_at, sourceId: r.source_id } : null // isTrip knows only the groups of a device
 }
 
-async function loadGroups() {
-  const rows = await within(ask => ask(() => client.from('groups').select('id, name, color, private, owner').order('created_at').order('id')))
-  return rows.map(g => ({ ...g, color: (g.color in COLORS ? g.color : 'friends') as Group['color'] }))
+async function loadGroups(): Promise<(Group & { members: Member[] })[]> {
+  // shortcut: the server gives no more than 1,000 members of a group, read them in pages when groups grow that large
+  const rows = await within(ask => ask(() => client.from('groups').select('id, name, color, private, owner, members(joined_at, profiles(id, name))')
+    .order('created_at').order('id').order('joined_at', { referencedTable: 'members' }).order('user_id', { referencedTable: 'members' })))
+  return rows.map(({ members, ...g }) => ({
+    ...g, color: (g.color in COLORS ? g.color : 'friends') as Group['color'], members: members.map(m => ({ ...m.profiles, joined: m.joined_at })),
+  }))
 }
 /** By id, so that a trip added or deleted meanwhile moves no other over the edge of a page. */
 async function loadRows() {
@@ -231,7 +261,6 @@ export const rename = (name: string): Promise<string> => within(async (ask, me) 
   return row.name
 })
 
-// ---------- moving the trips of a device
 /** For work of many requests: each goes out only while the page still shows the person it began with. */
 function asOne() {
   const me = who, check = () => {
@@ -245,14 +274,12 @@ function asOne() {
   } }
 }
 
+// ---------- moving the trips of a device
 export type Seen = { groups: Group[]; viewers: Map<string, Me[]> } // viewers: who sees the trips of each group
 export type Plan = Seen & { rows: Map<string, Row[]>; sizes: Map<string, number> } // rows: by their own id and by that of the device; sizes: how many each group holds
 async function loadSeen(): Promise<Seen> {
-  // shortcut: one answer holds 1,000 memberships, read them in pages when groups grow that large
-  const [groups, members] = await Promise.all([loadGroups(), within(ask => ask(() => client.from('members').select('group_id, profiles(id, name)').order('joined_at')))])
-  const viewers = new Map<string, Me[]>()
-  for (const { group_id, profiles } of members) viewers.set(group_id, [...viewers.get(group_id) ?? [], profiles])
-  return { groups, viewers }
+  const groups = await loadGroups()
+  return { groups, viewers: new Map(groups.map(g => [g.id, g.members])) }
 }
 async function loadPlaces(): Promise<Pick<Plan, 'rows' | 'sizes'>> {
   const rows = new Map<string, Row[]>(), sizes = new Map<string, number>()
@@ -272,9 +299,12 @@ export type Targets = Record<string, Target> // for each group of the device
 /** The oldest: were there two of one kind, all trips would go to one. */
 export const ownLike = ({ name, color }: Pick<Group, 'name' | 'color'>, groups: Group[], me: string) => groups.find(g => g.owner === me && !g.private && g.name === name && g.color === color)
 const groupOfTarget = (target: Target, groups: Group[], me: string) => typeof target === 'string' ? groups.find(g => g.id === target) : ownLike(target, groups, me)
+/** To be asked for only when a look has just shown none of its kind: the answer may be lost, and the next look then finds it. */
+const makeGroup = ({ name, color }: Pick<Group, 'name' | 'color'>) => within(ask => ask(() => client.rpc('create_group', { name, color })))
 export const othersIn = (group: Group | undefined, { viewers }: Seen, me: string) => (viewers.get(group?.id ?? '') ?? []).filter(p => p.id !== me)
 
-const same = (trip: Trip, row: Row) => contentOf(toRow({ ...trip, group: row.group_id })) === contentOf(row)
+/** But for spaces that the form of a trip tidies: nobody could make them equal there. */
+const same = (trip: Trip, row: Row) => contentOf(tidied(toRow({ ...trip, group: row.group_id }))) === contentOf(tidied(row))
 /**
  * The row that this trip is already, one with equal content first. By the id of the row too: that is what a trip from a backup file of the account has.
  * Those of others count, as two people may have one file; but not for the private group, where a person asks for a copy of their own.
@@ -305,7 +335,7 @@ export function seenAsShown(to: Targets, shown: Seen, now: Seen, me: string): bo
 
 /** What helps, if anything does. edit: another version on the device. differs: another one in the account. theirs: the same, of somebody else. target: another group. left: it is where this person sees it no more. */
 export type Kind = 'edit' | 'differs' | 'theirs' | 'target' | 'full' | 'again' | 'left' | 'stuck'
-export type Refused = Trip & { kind: Kind; why?: string; there?: AccountTrip } // there: the one in the account
+export type Refused = Trip & { kind: Kind; why?: string; into?: string; there?: AccountTrip } // into: the group that is full; there: the one in the account
 export type Moved = { moved: number; already: Map<string, number>; failed: Refused[]; seen: Seen } // already: how many each group held before
 /**
  * Puts trips of the device into the account. Safe to repeat: a group is made only when a look has just shown that there is none of its kind, and a trip is sent only when it is not there.
@@ -321,13 +351,13 @@ export async function moveTrips(trips: Trip[], to: Targets, shown: Plan, { signa
   for (const target of new Set(trips.filter(t => !unfit(t) && !isThere(t)).map(t => to[t.group]))) {
     if (typeof target === 'string' || ownLike(target, seen.groups, me)) continue
     if (signal?.aborted) throw 'offline'
-    await step(() => within(ask => ask(() => client.rpc('create_group', { name: target.name, color: target.color }))))
+    await step(() => makeGroup(target))
     seen = await step(loadSeen)
     if (!ownLike(target, seen.groups, me)) throw 'offline'
   }
   if (!seenAsShown(to, shown, seen, me)) return { ...before, ...seen }
 
-  const full = new Set<string>(), refused = new Map<Trip, Pick<Refused, 'kind' | 'why'>>(), ignored = new Set<Trip>()
+  const full = new Set<string>(), refused = new Map<Trip, Pick<Refused, 'kind' | 'why' | 'into'>>(), ignored = new Set<Trip>()
   // one after the other, as they were added: that is the order of trips with equal dates
   for (const [i, trip] of trips.entries()) {
     if (signal?.aborted) throw 'offline'
@@ -340,7 +370,7 @@ export async function moveTrips(trips: Trip[], to: Targets, shown: Plan, { signa
         else if (e === 'denied') refused.set(trip, own ? { kind: 'stuck', why: 'บัญชีไม่รับทริปนี้' } : { kind: 'target' })
         else throw e
       })
-      if (full.has(group)) refused.set(trip, { kind: 'full' })
+      if (full.has(group)) refused.set(trip, { kind: 'full', into: group })
     }
     onStep?.(i + 1)
   }
@@ -357,6 +387,70 @@ export async function moveTrips(trips: Trip[], to: Targets, shown: Plan, { signa
   return result
 }
 
+// ---------- groups
+const asked = new Set<string>() // kinds of groups that were to be made, with no answer yet
+/** Gives its id. A repeated press finds the group of the one before it. One that was there already is not taken for it: others may be in that one. */
+export async function createGroup(name: string, color: Group['color']): Promise<string> {
+  const { me, step } = asOne(), kind = { name: cleanName(name), color }, key = color + kind.name
+  const there = ownLike(kind, await step(loadGroups), me)
+  if (there && (!asked.has(key) || there.members!.length > 1)) throw 'earlier'
+  asked.add(key)
+  const { id } = there ?? await step(() => makeGroup(kind))
+  asked.delete(key)
+  return id
+}
+export const changeGroup = (id: string, name: string, color: Group['color']): Promise<void> => within(async ask => {
+  if (!(await ask(() => client.from('groups').update({ name: cleanName(name), color }).eq('id', id).select('id'))).length) throw 'denied'
+})
+/** Of the owner, or by a person themselves. */
+export const removeMember = (group_id: string, user_id: string): Promise<void> => within(async (ask, me) => {
+  try {
+    await ask(() => client.rpc('remove_member', { group_id, user_id }))
+  } catch (e) {
+    // whoever is out already is refused too: an earlier answer was lost, or the owner was faster
+    if (e !== 'denied' || user_id !== me || (await ask(() => client.from('members').select('user_id').match({ group_id, user_id }))).length) throw e
+  }
+})
+/** trips, people: the ids the owner has been shown. The database deletes only while they are exactly these. */
+export const deleteGroup = (group_id: string, trips: string[], people: string[]): Promise<void> => within(async ask => {
+  let deleted = true
+  try {
+    deleted = await ask(() => client.rpc('delete_group', { group_id, trips, people }))
+  } catch (e) {
+    if (e !== 'denied' || (await ask(() => client.from('groups').select('id').eq('id', group_id))).length) throw e // likewise
+  }
+  if (!deleted) throw 'changed'
+})
+
+// ---------- invitations
+/** Of the site it runs on. LINE opens a link with that word in the browser of the phone. The token stands behind the #, which no server gets to see. */
+export const linkOf = (token: string) => `${location.origin}/i?openExternalBrowser=1#${token}`
+export const createInvite = (group_id: string): Promise<string> => within(ask => ask(() => client.rpc('create_invite', { group_id })))
+export const countInvites = (group_id: string): Promise<number> => within(ask => ask(() => client.rpc('count_invites', { group_id })))
+export const revokeInvites = (group_id: string): Promise<void> => within(ask => ask(() => client.rpc('revoke_invites', { group_id })))
+
+const anyone = createClient<Database>(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY, { db: { retry: false }, accessToken: async () => null })
+export type Invitation = { group_name: string; inviter: string; member_count: number }
+async function infoOf(token: string): Promise<Invitation | undefined> {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), LIMIT)
+  const { data, error } = await anyone.rpc('invite_info', { token }).abortSignal(stop.signal)
+  clearTimeout(timer)
+  if (error) throw 'offline'
+  return data[0]
+}
+/** member: the group, when this person is in it already. null: the link is wrong, expired or revoked. */
+export async function lookAt(token: string): Promise<Invitation | { member: string } | null> {
+  const [info, member] = await Promise.all([infoOf(token), who && within(ask => ask(() => client.rpc('invited_to', { token }))).catch(e => {
+    if (e !== 'signed-out') throw e // else the page asks them to sign in, and that is soon enough
+  })])
+  return member ? { member } : info ?? null
+}
+/** Gives the id of the group, null when the link is not valid any more. */
+export const join = (token: string): Promise<string | null> => within(ask => ask(() => client.rpc('join_group', { token }))).catch(e => {
+  if (e === 'gone') return null
+  throw e
+})
+
 // ---------- signing in and out
 /** Leaves for Google, which sends the browser back to that page of this site. */
 export async function signIn(returnTo: string): Promise<void> {
@@ -371,10 +465,11 @@ export async function signIn(returnTo: string): Promise<void> {
   const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, queryParams: { prompt: 'select_account' } } }) // else a shared phone goes on with the last person
   if (error) throw 'offline'
 }
+export const NOT_LISTED = 'อีเมลนี้ยังไม่ได้รับอนุญาต ขอให้เจ้าของแอปเพิ่มอีเมลก่อน'
 /** Ends a sign-in with what Google's answer brought, and gives the id of the person. Throws a failure, or what the person should read. */
 export async function arrive(code: string | null, error: string | null, description: string | null): Promise<string> {
   if (code === null) {
-    throw description === 'email_not_allowed' ? 'อีเมลนี้ยังไม่ได้รับอนุญาต ขอให้เจ้าของแอปเพิ่มอีเมลก่อน' // said by private.allow_listed
+    throw description === 'email_not_allowed' ? NOT_LISTED // said by private.allow_listed
       : error === 'access_denied' ? 'ยังไม่ได้เข้าสู่ระบบ เพราะยกเลิกที่หน้าของ Google' : 'denied'
   }
   let late = false

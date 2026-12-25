@@ -302,7 +302,7 @@ test('a full group takes what it can, says how many are left, and the rest can g
   page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/rest/v1/trips')) posts++ })
   await go(page).click()
   await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 3 ทริป')
-  await expect(result(page)).toContainText('กลุ่มที่เลือกมีครบ 1,000 ทริปแล้ว อีก 4 ทริปยังอยู่ในเครื่องนี้')
+  await expect(result(page)).toContainText('กลุ่ม แก๊งเพื่อน มีครบ 1,000 ทริปแล้ว อีก 4 ทริปยังอยู่ในเครื่องนี้')
   await expect(result(page).getByRole('listitem')).toHaveCount(0)
   expect(posts).toBe(4) // nothing more is sent to a full group
   expect(await ids(page)).toEqual(['n2', 'n3', 'n4', 'n5'])
@@ -315,6 +315,35 @@ test('a full group takes what it can, says how many are left, and the rest can g
   await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 4 ทริป')
   expect(await listed(page)).toEqual([])
   expect(await ids(page, 'trips.moved')).toEqual(['c', 'n0', 'n1', 'n2', 'n3', 'n4', 'n5'])
+  await page.context().close()
+})
+
+test('the private group is full: it is named, and there is a way to go on once there is room', async ({ browser }) => {
+  await call(min, 'POST', '/rest/v1/trips', Array.from({ length: 1000 }, (_, i) => ({ source_id: `old${i}`, group_id: min.home, created_by: min.id, title: 'เก่า', tile_id: 'TH-55', start_on: '2025-01-01', end_on: '2025-01-01', people: [], stops: [], note: '' })))
+  const page = await start(browser, min, [trip('c', 'solo')])
+  await go(page).click()
+  await expect(result(page)).toContainText('กลุ่ม ส่วนตัว มีครบ 1,000 ทริปแล้ว อีก 1 ทริปยังอยู่ในเครื่องนี้')
+  await expect(result(page)).toContainText('ลบทริปในกลุ่มนี้')
+  await call(min, 'DELETE', '/rest/v1/trips?source_id=eq.old0')
+  await pause(page)
+  await button(page, 'ย้ายที่เหลือ').click()
+  await pause(page)
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 1 ทริป')
+  await page.context().close()
+})
+
+test('a trip whose texts differ only in spaces that the form tidies counts as there; other content does not', async ({ browser }) => {
+  const loose = trip('a', 'solo', { title: ' เดิน  ช้า ', people: ['ต้น ', 'นิด'], stops: [' ปัว'], note: 'ฝน\nตก\n ' }), other = trip('b', 'solo', { note: 'ฝน ตก' })
+  await put(min, 'เดิน ช้า', { source_id: 'a', people: ['ต้น', 'นิด'], stops: ['ปัว'], note: 'ฝน\nตก' })
+  await put(min, 'ทริป b', { source_id: 'b', people: ['นิด', 'ต้น'], stops: ['ปัว'], note: 'ฝน\nตก' })
+  const page = await start(browser, min, [loose, other])
+  await go(page).click()
+  await expect(result(page)).toContainText('อยู่ในบัญชีก่อนแล้ว 1 ทริป')
+  await expect(result(page).getByRole('listitem')).toHaveCount(1)
+  await expect(result(page).getByRole('listitem')).toContainText('บันทึกในเครื่องนี้: ฝน ตก')
+  await expect(result(page).getByRole('listitem').locator('small')).toHaveCount(2) // where it is, and the one field that differs
+  expect(await ids(page)).toEqual(['b'])
   await page.context().close()
 })
 

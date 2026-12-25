@@ -2,10 +2,10 @@ import { type MouseEvent, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Group } from '../data/groups.ts'
 import { placeAndDates, type Trip } from '../data/trips.ts'
-import { back } from '../nav.ts'
+import { back, groupPath } from '../nav.ts'
 import { then } from '../useTrips.ts'
 import { chipColors } from './colors.ts'
-import { Back, Close, Face, Meeple, Stack, WholeMap } from './pieces.tsx'
+import { Back, Close, Face, Link, Meeple, Stack, WholeMap } from './pieces.tsx'
 
 type Props = { trip: Trip; group: Group; mayChange: boolean; onEdit: () => void; onDelete: () => string | null | Promise<string | null> } // why it was not deleted
 
@@ -21,7 +21,7 @@ export function TripView({ trip, group, mayChange, onEdit, onDelete }: Props) {
         <Close onClick={back} />
         <h1 tabIndex={-1}>{title}</h1>
         <p className="muted">{placeAndDates(trip)}</p>
-        <p className="badge" style={chipColors(group.color)}><Meeple color={group.color} size={20} />{group.name}</p>
+        <p className="badge" style={chipColors(group.color)}><Meeple color={group.color} size={20} />{group.owner ? <Link to={groupPath(group.id)}>{group.name}</Link> : group.name}</p>
         {note && <p className="note">{note}</p>}
         {stops.length > 0 && (
           <section>

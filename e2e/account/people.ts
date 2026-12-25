@@ -33,6 +33,7 @@ export async function share(owner: Person, name: string, color: string, ...other
   for (const other of others) await call(other, 'POST', '/rest/v1/rpc/join_group', { token })
   return id
 }
+export const rpc = (who: Person | null, name: string, args: object) => call(who, 'POST', `/rest/v1/rpc/${name}`, args)
 export const row = (who: Person, title: string, over: object = {}) => ({
   source_id: randomUUID(), group_id: who.home, created_by: who.id, title, tile_id: 'TH-55', start_on: '2025-01-01', end_on: '2025-01-02', people: [], stops: [], note: '', ...over,
 })
@@ -49,10 +50,11 @@ export function codeFor(who: Person, challenge: string): string {
   { stdio: 'ignore', env: { ...process.env, SUPABASE_TELEMETRY_DISABLED: '1' } })
   return code
 }
-/** Google, where who is the person that signs in. Gives the codes sent back. */
-export async function google(page: Page, who: Person) {
+/** Google, where who is the person that signs in. Gives the codes sent back. meanwhile: what happens before the browser is sent back. */
+export async function google(page: Page, who: Person, meanwhile = async () => {}) {
   const codes: string[] = []
-  await page.route(`${API}/auth/v1/authorize?**`, route => {
+  await page.route(`${API}/auth/v1/authorize?**`, async route => {
+    await meanwhile()
     const q = new URL(route.request().url()).searchParams, code = codeFor(who, q.get('code_challenge')!)
     codes.push(code)
     return route.fulfill({ status: 302, headers: { location: `${q.get('redirect_to')}?code=${code}` } })

@@ -117,7 +117,10 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "create_group":
+            "count_invites":
+{ Args: { "group_id": string }; Returns: number
+                           },
+"create_group":
 { Args: { "color": string,"name": string }; Returns: {
               "color": string,
 "created_at": string,
@@ -135,6 +138,9 @@ isOneToOne: false
 "create_invite":
 { Args: { "group_id": string }; Returns: string
                            },
+"delete_group":
+{ Args: { "group_id": string,"people": (string)[],"trips": (string)[] }; Returns: boolean
+                           },
 "ensure_account":
 { Args: Record<PropertyKey, never>; Returns: undefined
                            },
@@ -142,6 +148,9 @@ isOneToOne: false
 { Args: { "token": string }; Returns: {
               "group_name": string,"inviter": string,"member_count": number
             }[]
+                           },
+"invited_to":
+{ Args: { "token": string }; Returns: string
                            },
 "join_group":
 { Args: { "token": string }; Returns: string

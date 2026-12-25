@@ -222,7 +222,7 @@ select is(pg_temp.try('outsider', replace(sql, '{g}', '{fam}')), pg_temp.try('ou
   pg_temp.trip('g', 'outsider', 'other_trip', 'on conflict (created_by, source_id) do update set group_id = excluded.group_id'), replace(pg_temp.trip('g', 'outsider'), '2026-01-02', '2020-01-01'),
   'update public.trips set group_id = {g} where id = {other_trip}', 'update public.trips set group_id = {g}',
   $$update public.groups set name = 'x' where id = {g}$$, 'delete from public.groups where id = {g}', 'select 1 from public.groups where id = {g}', 'select 1 from public.members where group_id = {g}', 'select 1 from public.trips where group_id = {g}',
-  'select public.create_invite({g})', 'select public.revoke_invites({g})', 'select public.remove_member({g}, {member})', 'select public.remove_member({g}, {outsider})', 'select public.remove_member({g}, {owner})']) sql;
+  'select public.create_invite({g})', 'select public.revoke_invites({g})', 'select public.remove_member({g}, {member})', 'select public.remove_member({g}, {outsider})', 'select public.remove_member({g}, {owner})', 'select public.count_invites({g})', $$select public.delete_group({g}, '{}', '{}')$$]) sql;
 select is(pg_temp.ask('outsider', 'select private.is_member({fam}) or private.is_owner({fam}) or private.is_member({random}) or private.is_owner({random})'), 'false', 'the helpers do not tell either');
 
 -- ---------- create_group
@@ -278,9 +278,37 @@ select is(pg_temp.try(who, format('select public.remove_member({fam}, {%s})', wh
   from (values ('owner', 'owner'), ('member', 'owner'), ('member', 'second'), ('outsider', 'member'), ('outsider', 'outsider'), ('removed', 'member'), ('removed', 'removed')) v(who, whom);
 select is(pg_temp.try('owner', 'select public.remove_member({owner_home}, {owner})'), '42501 not allowed', 'remove_member: nobody leaves their private group');
 
+-- ---------- count_invites
+select is(pg_temp.ask('owner', 'select public.count_invites({fam}) || ''/'' || public.count_invites({lone}) || ''/'' || public.count_invites({owner_home})'), '3/0/0', 'count_invites: the live ones of that group; the expired one does not count');
+select is(pg_temp.ask('owner', 'select public.create_invite({fam}); select public.count_invites({fam})'), '4', 'count_invites: goes up with each link');
+select is(pg_temp.ask('owner', 'select public.create_invite({fam}); select public.revoke_invites({fam}); select public.count_invites({fam})'), '0', 'count_invites: and to none');
+select is(pg_temp.try(who, 'select public.count_invites({fam})'), '42501 not allowed', 'count_invites: refused for ' || who) from unnest(array['member', 'outsider', 'removed']) who;
+select is(pg_temp.try('owner', 'select public.count_invites(null)'), '42501 not allowed', 'count_invites: refused for no group');
+
+-- ---------- invited_to
+select is(pg_temp.ask(who, $$select public.invited_to('live') = {fam}$$), 'true', 'invited_to: tells the group to its ' || who) from unnest(array['owner', 'member']) who;
+select is(pg_temp.ask(who, $$select public.invited_to('live')$$), 'null', 'invited_to: tells nothing to ' || who) from unnest(array['outsider', 'removed']) who;
+select is(pg_temp.ask('member', format('select public.invited_to(%L)', t)), 'null', 'invited_to: nothing for ' || coalesce(t, 'null')) from unnest(array['expired', 'wrong', '', null]) t;
+select is(pg_temp.ask('outsider', $$select public.invited_to('live'); select count(*) from public.members where group_id = {fam}$$), '0', 'invited_to: joins nobody');
+
+-- ---------- delete_group
+create function pg_temp.delete_fam(trips text, people text) returns text language sql as $$ select format('select public.delete_group({fam}, array[%s]::uuid[], array[%s]::uuid[])', trips, people) $$;
+create temp table shown as select '{owner_trip}, {member_trip}, {removed_trip}'::text as trips, '{owner}, {member}, {second}'::text as people;
+select is(pg_temp.ask('owner', pg_temp.delete_fam(trips, people)), 'true', 'delete_group: with exactly what was shown') from shown;
+select is(pg_temp.ask('owner', pg_temp.delete_fam('{removed_trip}, {member_trip}, {owner_trip}, {owner_trip}', '{second}, {owner}, {member}')), 'true', 'delete_group: in any order');
+select is(pg_temp.ask('owner', pg_temp.delete_fam(trips, people) || '; select (select count(*) from public.groups where id = {fam}) || ''/'' || (select count(*) from public.trips) || ''/'' || (select count(*) from public.groups)'), '0/1/2', 'delete_group: takes its trips along and nothing else') from shown;
+select is(pg_temp.ask('member', 'select count(*) from public.trips'), '3', 'delete_group: undone by the test');
+select is(pg_temp.ask('owner', pg_temp.delete_fam(t, p) || '; select count(*) from public.trips where group_id = {fam}'), '3', 'delete_group: nothing is deleted: ' || what) from shown, lateral (values
+  ('a trip more', '{owner_trip}, {member_trip}', people), ('a trip fewer', trips || ', {random}', people), ('another trip', '{owner_trip}, {member_trip}, {random}', people), ('no trips', '', people), ('trips null', 'null', people),
+  ('a person more', trips, '{owner}, {member}'), ('a person fewer', trips, people || ', {outsider}'), ('another person', trips, '{owner}, {member}, {outsider}'), ('no people', trips, ''), ('people null', trips, 'null')) v(what, t, p);
+select is(pg_temp.ask('owner', 'select public.delete_group({fam}, null, null)'), 'false', 'delete_group: null is not what was shown');
+select is(pg_temp.try(who, pg_temp.delete_fam(trips, people)), '42501 not allowed', 'delete_group: refused for ' || who) from shown, unnest(array['member', 'second', 'outsider', 'removed']) who;
+select is(pg_temp.try('owner', 'select public.delete_group({owner_home}, array[{private_trip}]::uuid[], array[{owner}]::uuid[])'), '42501 not allowed', 'delete_group: never a private one');
+
 -- ---------- signed out, and the functions that are not for clients
 select matches(pg_temp.try('anon', sql), '^42501 permission denied for (function|schema)', 'signed out: ' || sql) from unnest(array[
   $$select public.create_group('x', 'sky')$$, 'select public.create_invite({fam})', 'select public.revoke_invites({fam})', $$select public.join_group('live')$$, 'select public.remove_member({fam}, {member})',
+  'select public.count_invites({fam})', $$select public.invited_to('live')$$, 'select public.delete_group({fam}, null, null)',
   'select private.is_member({fam})', 'select private.is_owner({fam})', 'select private.delete_account({member})']) sql;
 select is(pg_temp.try(who, format('select private.%s', f)), '42501 permission denied for function ' || split_part(f, '(', 1), format('%s cannot call %s', who, f))
   from unnest(array['owner', 'member', 'outsider']) who, unnest(array['delete_account({member})', 'make_account({member})', 'new_account()', 'trip_changed()', 'check_trip_limit()', 'clean_names()', $$clean_name('x')$$, $$given_name('{}')$$]) f;
@@ -288,6 +316,7 @@ select is(pg_temp.try(who, format('select private.%s', f)), '42501 permission de
 select is(pg_temp.ask('outsider', $$create temp table members as select {fam} as group_id, {outsider} as user_id; create temp table groups as select {fam} as id, {outsider} as owner, false as private;
   set local search_path = pg_temp, public; select private.is_member({fam}) or private.is_owner({fam}) or exists (select 1 from public.trips where group_id = {fam})$$), 'false', 'search_path: no way in');
 select is(pg_temp.try('outsider', $$create temp table groups as select {fam} as id, {outsider} as owner, false as private; set local search_path = pg_temp, public; select public.create_invite({fam})$$), '42501 not allowed', 'search_path: no invite');
+select is(pg_temp.try('outsider', $$create temp table groups as select {fam} as id, {outsider} as owner, false as private; set local search_path = pg_temp, public; select public.delete_group({fam}, '{}', '{}')$$), '42501 not allowed', 'search_path: no deletion');
 
 -- ---------- at most 1,000 trips in a group
 insert into public.trips (source_id, group_id, created_by, title, tile_id, start_on, end_on, people, stops, note)
@@ -391,7 +420,7 @@ select results_eq($$select v collate "C" from (
     left join pg_roles r on r.oid = a.grantee
     where a.grantee <> o.owner and not exists (select 1 from pg_depend d where d.classid = o.kind and d.objid = o.oid and d.deptype = 'e')
   ) g(v) order by 1$$, $$select v collate "C" from unnest(array[
-    'anon EXECUTE invite_info(text)', 'authenticated EXECUTE create_group(text,text)', 'authenticated EXECUTE create_invite(uuid)', 'authenticated EXECUTE ensure_account()', 'authenticated EXECUTE invite_info(text)',
+    'anon EXECUTE invite_info(text)', 'authenticated EXECUTE count_invites(uuid)', 'authenticated EXECUTE delete_group(uuid,uuid[],uuid[])', 'authenticated EXECUTE invited_to(text)', 'authenticated EXECUTE create_group(text,text)', 'authenticated EXECUTE create_invite(uuid)', 'authenticated EXECUTE ensure_account()', 'authenticated EXECUTE invite_info(text)',
     'authenticated EXECUTE private.is_member(uuid)', 'authenticated EXECUTE private.is_owner(uuid)', 'authenticated EXECUTE join_group(text)', 'authenticated EXECUTE remove_member(uuid,uuid)', 'authenticated EXECUTE revoke_invites(uuid)',
     'authenticated SELECT groups', 'authenticated SELECT members', 'authenticated SELECT profiles', 'authenticated SELECT trips', 'authenticated DELETE groups', 'authenticated DELETE trips',
     'authenticated UPDATE profiles.name', 'authenticated UPDATE groups.name', 'authenticated UPDATE groups.color',
