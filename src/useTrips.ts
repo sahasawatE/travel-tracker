@@ -14,8 +14,12 @@ export type Saved = { trip: Trip; trips: Trip[]; apply: () => void } // trips: a
 type Answer = Saved | string // why nothing came of it
 /** seen: the trip as it was when its form opened. picked: the province looked at in the step that changes it. left: its form was left without saving, and opened again. */
 export type Editing = { seen: Trip; draft: Draft; picked?: string; left?: boolean }
-/** A new trip that may have been stored although nobody said so. left: its form was left since. */
-export type Sent = { id: string; left?: boolean }
+/**
+ * A new trip that may have been stored although nobody said so. path: of its form.
+ * Its id goes with every save from the form, whatever is typed or chosen by then, until the server has shown that a trip is stored under it.
+ * Only the server can tell, and it never puts one trip in the place of another: see saveNew.
+ */
+export type Sent = { id: string; path: string }
 export type Trips = {
   source: 'device' | 'account' | 'demo'
   trips: (Trip & Partial<AccountTrip>)[]
@@ -24,10 +28,10 @@ export type Trips = {
   waiting?: string // why trips and groups are not known yet
   notice?: string
   forgets: boolean // trips that Safari may delete are in no backup file
-  add: (trip: Trip, left?: boolean) => Answer | Promise<Answer>
+  add: (trip: Trip, onUsed: () => void) => Answer | Promise<Answer> // onUsed: another trip is stored under this id
   edit: (trip: Trip, seen: Trip) => Answer | Promise<Answer>
   remove: (seen: Trip) => Answer | Promise<Answer>
-  refresh: () => Trip[] // the trips as they are now
+  refresh: () => Trips['trips'] // the trips as they are now
   backup: BackupProps
   // of an account only
   trouble?: Failure // the last reading failed: what shows may be old
@@ -419,7 +423,10 @@ export function useTrips(groups: Group[]): Trips {
     waiting: book ? undefined : now.trouble ? WAITING[now.trouble] ?? 'โหลดทริปในบัญชีไม่ได้' : 'กำลังโหลดทริปในบัญชี',
     forgets: false,
     refresh: () => state.book?.trips ?? [],
-    add: (trip, left) => ask(code => code.saveNew(trip, left), 'save', row => saved(row, trips => [...trips.filter(t => t.id !== row.id), row])),
+    add: (trip, onUsed) => ask(code => code.saveNew(trip).catch(e => {
+      if (e === 'earlier') onUsed()
+      throw e
+    }), 'save', row => saved(row, trips => [...trips.filter(t => t.id !== row.id), row])),
     edit: (trip, seen) => ask(code => code.saveEdit(trip, seen as AccountTrip), 'save', row => saved(row, trips => trips.map(t => (t.id === row.id ? row : t)))),
     remove: seen => ask(code => code.remove(seen as AccountTrip, seen as AccountTrip), 'remove', () => saved(seen, trips => trips.filter(t => t.id !== seen.id))),
     backup: { demo: false, read: () => book ? { trips: forDevice(book.trips, book.groups), unreadable: book.unreadable } : null, onSaved() {} },

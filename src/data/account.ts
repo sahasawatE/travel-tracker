@@ -9,7 +9,7 @@ import { isTrip, type Trip } from './trips.ts'
 export type Me = { id: string; name: string }
 export type AccountTrip = Trip & { createdBy: string | null; updatedAt: string; sourceId: string } // sourceId: the id the device gave it before it was saved
 export type Book = { me: Me; groups: Group[]; trips: AccountTrip[]; unreadable: string[] } // unreadable: rows this version cannot show, as they came
-/** Why nothing came of it. offline: no answer, so a write may have arrived all the same. earlier: the trip sent before under this id did arrive, and this is another. */
+/** Why nothing came of it. offline: no answer, so a write may have arrived all the same. earlier: a trip is stored under this id, and this is another. */
 export type Failure = 'offline' | 'earlier' | 'changed' | 'gone' | 'denied' | 'signed-out' | 'full'
 
 const LATER = 'ถ้าเน็ตหลุดไปนาน อาจต้องรอถึงหนึ่งนาที' // auth-js renews no session for a minute after its tries have failed
@@ -17,7 +17,7 @@ const LATER = 'ถ้าเน็ตหลุดไปนาน อาจต้�
 export const REFUSALS = {
   save: {
     offline: `ยังไม่รู้ว่าบันทึกแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ทริปจะไม่ซ้ำ ${LATER}`,
-    earlier: 'ยังไม่ได้บันทึกทริปนี้ ทริปก่อนหน้าบันทึกไว้แล้ว กดอีกครั้งถ้าเป็นคนละทริป',
+    earlier: 'ยังไม่ได้บันทึกทริปนี้ ทริปก่อนหน้าบันทึกไว้แล้ว กดอีกครั้งถ้าเป็นคนละทริป ถ้าเป็นทริปเดิม เปิดทริปนั้นแล้วแก้ไข',
     changed: 'บันทึกไม่ได้ ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว คัดลอกสิ่งที่พิมพ์ไว้ แล้วย้อนกลับไปแก้ไขจากฉบับล่าสุด',
     gone: 'บันทึกไม่ได้ ทริปนี้ถูกลบแล้ว หรือคุณไม่ได้อยู่ในกลุ่มของทริปแล้ว สิ่งที่พิมพ์ไว้ยังอยู่ในหน้านี้',
     denied: 'บันทึกไม่ได้ บัญชีนี้ไม่มีสิทธิ์บันทึกในกลุ่มหรือทริปนี้ หรือข้อมูลยาวเกินไป สิ่งที่พิมพ์ไว้ยังอยู่ในหน้านี้',
@@ -163,7 +163,7 @@ const toRow = (t: Trip) => ({ group_id: t.group, title: t.title, tile_id: t.tile
 type Content = ReturnType<typeof toRow>
 const contentOf = ({ group_id, title, tile_id, start_on, end_on, people, stops, note }: Content) => JSON.stringify([group_id, title, tile_id, start_on, end_on, people, stops, note])
 
-/** What was sent for a trip and not answered yet. Found on the server, it is our own and may be written over. */
+/** What was sent as an edit and not answered yet. Found on the server, it is our own and may be written over. */
 const sent = new Map<string, Set<string>>()
 const note = (id: string, content: Content) => sent.set(id, new Set(sent.get(id)).add(contentOf(content)))
 
@@ -182,16 +182,14 @@ function done(id: string, row: Row): AccountTrip {
   return fromRow(row)!
 }
 
-/** Safe to repeat with the same id: it stays one trip. left: the form was left since the last try, so another content may be another trip. */
-export const saveNew = (trip: Trip, left?: boolean): Promise<AccountTrip> => within(async (ask, me) => {
-  const { id } = trip, content = toRow(trip), mine = { created_by: me, source_id: id }
-  note(id, content)
+/** Safe to repeat with the same id: the same content stays one trip, and another never takes its place. */
+export const saveNew = (trip: Trip): Promise<AccountTrip> => within(async (ask, me) => {
+  const content = toRow(trip), mine = { created_by: me, source_id: trip.id }
   const [row] = await ask(() => client.from('trips').upsert({ ...mine, ...content }, { onConflict: 'created_by,source_id', ignoreDuplicates: true }).select(COLUMNS))
-  if (row) return done(id, row)
-  const [there] = await ask(() => client.from('trips').select(COLUMNS).match(mine))
-  if (!there) throw 'denied' // it went into a group this person has left since
-  if (left && contentOf(there) !== contentOf(content)) throw 'earlier'
-  return done(id, await goOn(id, there, content, ask))
+  if (row) return fromRow(row)!
+  const [there] = await ask(() => client.from('trips').select(COLUMNS).match(mine)) // none: it is in a group this person has left since
+  if (!there || contentOf(there) !== contentOf(content)) throw 'earlier'
+  return fromRow(there)!
 })
 
 const find = (id: string, ask: Ask) => ask(() => client.from('trips').select(COLUMNS).eq('id', id))

@@ -176,13 +176,12 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
     if (tileId) choose(tileId)
     go(addPath(tileId), '.primary')
   }
-  // left: what is typed from now on may be another trip. Once the account shows that it had arrived, the form is not to offer it again.
-  if (sent && !sent.left && (!adding || editing)) setSent({ ...sent, left: true })
-  const arrived = sent?.left && !saving && stored.find(t => t.sourceId === sent.id)
-  if (arrived) {
+  const stands = sent && stored.find(t => t.sourceId === sent.id)
+  // Its form was left, and the draft is still this trip, for which another province may have been chosen since: it is not to be offered again.
+  if (stands && !saving && path !== sent.path && contentOf({ ...stands, ...toTrip(draft, stands.tileId, draft.group ?? stands.group) }) === contentOf(stands)) {
     setSent(undefined)
-    setLate({ title: arrived.title, text: 'บันทึกแล้ว' })
-    if (contentOf({ ...arrived, ...toTrip(draft, arrived.tileId, arrived.group) }) === contentOf(arrived)) setDraft(emptied) // another province may have been chosen for it since
+    setLate({ title: stands.title, text: 'บันทึกแล้ว' })
+    setDraft(emptied)
   }
   const left = useRef(false) // the form, since saving was pressed
   useLayoutEffect(() => {
@@ -192,16 +191,20 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   function onSave() {
     const id = sent?.id ?? newId()
     const trip: Trip = { id, ...toTrip(draft, formTile!, group!.id) } // the form saves only with a group
-    if (source === 'account' && !sent) setSent({ id })
+    if (source === 'account') setSent({ id, path })
     left.current = false
-    const answer = data.add(trip, sent?.left)
+    let used = false
+    const answer = data.add(trip, () => { used = true })
     if (answer instanceof Promise) setSaving(true)
     if (lateHere) setLate(undefined)
     return then(answer, next => {
       const here = !left.current
       setSaving(false)
       if (typeof next === 'string') {
+        const first = used && data.refresh().find(t => t.sourceId === id)
+        if (used) setSent(undefined)
         if (!here) setLate({ title: trip.title, text: next, path })
+        else if (first) setLate({ title: first.title, text: 'บันทึกแล้ว' })
         return next
       }
       const land = () => {

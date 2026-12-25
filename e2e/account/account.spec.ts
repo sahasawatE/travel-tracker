@@ -16,6 +16,7 @@ const EXPIRE = `{ const s = JSON.parse(localStorage['account.session']); localSt
 /** Out of date, but the server would renew it. */
 const STALE = `{ const s = JSON.parse(localStorage['account.session']); localStorage['account.session'] = JSON.stringify({ ...s, expires_at: 1 }) }`
 const TOKEN = `${API}/auth/v1/token?**`
+const EARLIER = 'ยังไม่ได้บันทึกทริปนี้ ทริปก่อนหน้าบันทึกไว้แล้ว กดอีกครั้งถ้าเป็นคนละทริป ถ้าเป็นทริปเดิม เปิดทริปนั้นแล้วแก้ไข'
 const DEVICE = JSON.stringify([{ id: 'd1', title: 'ทริปในเครื่อง', tileId: 'TH-10', group: 'family', start: '2024-01-01', end: '2024-01-02', people: [], stops: [], note: '' }])
 
 async function fill(page: Page, name: string) {
@@ -354,7 +355,7 @@ test('two devices see the same trips: added, edited, moved to another group, del
   await two.context().close()
 })
 
-test('the answer to a save is lost: pressing again makes one trip, also with a corrected title', async ({ browser }) => {
+test('the answer to a save is lost: pressing again makes one trip', async ({ browser }) => {
   const page = await device(browser, min)
   await add(page, 'หายไประหว่างทาง')
   let found = await loseAnswers(page, 'POST')
@@ -363,19 +364,198 @@ test('the answer to a save is lost: pressing again makes one trip, also with a c
   await expect(title(page)).toHaveValue('หายไประหว่างทาง')
   expect(await titles(min)).toEqual(['หายไประหว่างทาง'])
   await found()
+  const read = page.waitForResponse(r => r.url().includes('/rest/v1/trips?') && r.request().method() === 'GET')
+  await front(page)
+  await (await read).finished()
+  await page.waitForTimeout(300)
+  await expect(title(page)).toHaveValue('หายไประหว่างทาง') // the open form is not emptied beside its message
   await saveNew(page).click()
   await expect(said(page)).toHaveText('วางทริป หายไประหว่างทาง ที่น่านแล้ว')
   expect(await titles(min)).toEqual(['หายไประหว่างทาง'])
+  await page.context().close()
+})
 
-  await add(page, 'ผิด')
-  found = await loseAnswers(page, 'POST')
+// ---------- a trip whose answer was lost: see Sent in src/useTrips.ts
+/** Saves a trip whose answer is lost although it was stored. */
+async function lost(page: Page, name: string) {
+  const found = await loseAnswers(page, 'POST')
+  await pause(page)
   await saveNew(page).click()
-  await expect(failure(page)).toBeVisible()
+  await expect(failure(page)).toContainText('ยังไม่รู้ว่าบันทึกแล้วหรือไม่')
+  expect(await titles(min)).toContain(name)
   await found()
-  await title(page).fill('ถูก')
+}
+/** Another trip is refused once, in words, and then stored beside the first. */
+async function second(page: Page, first: string, other: string) {
+  await pause(page)
   await saveNew(page).click()
-  await expect(said(page)).toHaveText('วางทริป ถูก ที่น่านแล้ว')
-  expect(await titles(min)).toEqual(['ถูก', 'หายไประหว่างทาง'])
+  await expect(failure(page)).toHaveText(EARLIER)
+  await expect(title(page)).toHaveValue(other)
+  expect(await titles(min)).toEqual([first])
+  await saveNew(page).click()
+  await expect(said(page)).toContainText(`วางทริป ${other} `)
+  expect((await titles(min)).sort()).toEqual([first, other].sort())
+}
+const groupOf = async (name: string) => (await call(min, 'GET', '/rest/v1/trips?select=title,group_id')).find((t: { title: string }) => t.title === name).group_id
+
+test('answer lost, then back and another province: another trip does not take the place of the first', async ({ browser }) => {
+  const page = await device(browser, min)
+  await open(page, '/')
+  await expect(button(page, 'บัญชีของ มิน')).toBeVisible()
+  await button(page, 'เพิ่มทริปแรก').click()
+  const place = async (name: string) => {
+    await page.getByRole('searchbox').fill(name)
+    await page.keyboard.press('Enter')
+    await pause(page)
+    await button(page, 'ใช้จังหวัดนี้').click()
+  }
+  await place('น่าน')
+  await fill(page, 'หนึ่ง')
+  await lost(page, 'หนึ่ง')
+  await page.goBack()
+  await place('เลย')
+  await expect(title(page)).toHaveValue('หนึ่ง')
+  await fill(page, 'สอง')
+  await second(page, 'หนึ่ง', 'สอง')
+  await page.context().close()
+})
+
+test('answer lost, then another title in the same form: the first trip stays as it was stored', async ({ browser }) => {
+  const page = await device(browser, min)
+  await add(page, 'หนึ่ง')
+  await lost(page, 'หนึ่ง')
+  await front(page) // it has been read by now, and what is typed is still another trip
+  await title(page).fill('สอง')
+  await second(page, 'หนึ่ง', 'สอง')
+  await page.context().close()
+})
+
+test('answer lost, then another group: the first trip does not move, and the choice is not lost', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'sky'), page = await device(browser, min)
+  await add(page, 'หนึ่ง')
+  await lost(page, 'หนึ่ง')
+  await choose(page, 'แก๊ง')
+  await page.locator('header').getByRole('button').last().click()
+  await front(page)
+  await expect(page.getByRole('link', { name: /หนึ่ง/ }).first()).toBeVisible() // it has been read by now
+  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/add/TH-55'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await expect(title(page)).toHaveValue('หนึ่ง')
+  await expect(page.getByRole('radio', { name: 'แก๊ง' })).toBeChecked()
+  await pause(page)
+  await saveNew(page).click()
+  await expect(failure(page)).toHaveText(EARLIER)
+  expect(await groupOf('หนึ่ง')).toBe(min.home)
+  await title(page).fill('สอง')
+  await saveNew(page).click()
+  await expect(said(page)).toContainText('วางทริป สอง ')
+  expect(await groupOf('สอง')).toBe(gang)
+  expect(await groupOf('หนึ่ง')).toBe(min.home)
+  await page.context().close()
+})
+
+test('answer lost, then removed from the group: later trips can be saved', async ({ browser }) => {
+  const friend = await signUp('ต้น'), gang = await share(friend, 'แก๊ง', 'sky', min), page = await device(browser, min)
+  await add(page, 'หนึ่ง')
+  await choose(page, 'แก๊ง')
+  await lost(page, 'หนึ่ง')
+  await call(friend, 'POST', '/rest/v1/rpc/remove_member', { group_id: gang, user_id: min.id })
+  await saveNew(page).click()
+  await expect(failure(page)).toContainText('บัญชีนี้ไม่มีสิทธิ์บันทึก')
+  await expect(page.getByText('กลุ่มที่เลือกไว้ไม่มีแล้ว เลือกกลุ่มใหม่')).toBeVisible()
+  await choose(page, 'ส่วนตัว')
+  await title(page).fill('สอง')
+  await pause(page)
+  await saveNew(page).click()
+  await expect(failure(page)).toHaveText(EARLIER)
+  await saveNew(page).click()
+  await expect(said(page)).toContainText('วางทริป สอง ')
+  expect(await titles(min)).toEqual(['สอง'])
+  expect(await titles(friend)).toEqual(['หนึ่ง'])
+  await add(page, 'สาม')
+  await saveNew(page).click()
+  await expect(said(page)).toContainText('วางทริป สาม ')
+  await page.context().close()
+})
+
+test('answer lost and nothing can be read: the second press still stores the other trip', async ({ browser }) => {
+  const page = await device(browser, min)
+  await add(page, 'หนึ่ง')
+  await lost(page, 'หนึ่ง')
+  await page.locator('header').getByRole('button').last().click()
+  await pause(page)
+  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/add/TH-10'); dispatchEvent(new PopStateEvent('popstate'))`)
+  // the book is read by group and id, a trip that was sent by its own: only the book fails
+  await page.route(url => url.pathname === '/rest/v1/groups', route => route.abort())
+  await fill(page, 'สอง')
+  await second(page, 'หนึ่ง', 'สอง')
+  await page.context().close()
+})
+
+test('answer lost, then the session ends: signing in and pressing again makes one trip', async ({ browser }) => {
+  const page = await device(browser, min)
+  await google(page, min)
+  await add(page, 'หนึ่ง')
+  await lost(page, 'หนึ่ง')
+  await page.evaluate(`delete localStorage['account.session']`)
+  await saveNew(page).click()
+  await button(page, 'เข้าสู่ระบบอีกครั้ง').click()
+  await pause(page)
+  await button(page, 'เข้าสู่ระบบด้วย Google').click()
+  await expect(page).toHaveURL('/add/TH-55')
+  await expect(page.locator('.unsaved').or(saveNew(page)).first()).toBeVisible()
+  await page.waitForTimeout(800)
+  if (await title(page).inputValue()) {
+    await saveNew(page).click()
+    await expect(said(page)).toContainText('วางทริป หนึ่ง ')
+  } else await expect(page.locator('.unsaved')).toContainText('ทริป หนึ่ง บันทึกแล้ว')
+  expect(await titles(min)).toEqual(['หนึ่ง'])
+  await page.context().close()
+})
+
+for (const [status, code] of [[409, 'group_full'], [403, '42501'], [400, '23514'], [540, '']] as const) {
+  test(`not stored, answered with ${status} ${code}: the next press stores what is typed by then, once`, async ({ browser }) => {
+    await share(min, 'แก๊ง', 'sky')
+    const page = await device(browser, min)
+    await add(page, 'หนึ่ง')
+    await answer(page, 'POST', status, code)
+    await saveNew(page).click()
+    await expect(failure(page)).toBeVisible()
+    await page.unroute(TRIPS)
+    await choose(page, 'แก๊ง')
+    await title(page).fill('แก้แล้ว')
+    await pause(page)
+    await saveNew(page).click()
+    await expect(said(page)).toContainText('วางทริป แก้แล้ว ')
+    expect(await titles(min)).toEqual(['แก้แล้ว'])
+    await page.context().close()
+  })
+}
+
+test('the time is up, but the trip arrives later: pressing again makes one trip', async ({ browser }) => {
+  const page = await device(browser, min)
+  await page.clock.install()
+  await add(page, 'หนึ่ง')
+  let arrive = () => {}
+  const gate = new Promise<void>(open => { arrive = open })
+  let arrived = Promise.resolve<unknown>(undefined)
+  const slow = async (route: Route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    const request = route.request()
+    arrived = gate.then(() => page.request.fetch(request.url(), { method: 'POST', headers: request.headers(), data: request.postData()! }))
+  }
+  await page.route(TRIPS, slow)
+  await saveNew(page).click()
+  await expect(button(page, 'กำลังบันทึก…')).toBeVisible()
+  await page.waitForTimeout(300)
+  await page.clock.fastForward(15_500)
+  await expect(failure(page)).toContainText('ยังไม่รู้ว่าบันทึกแล้วหรือไม่')
+  await page.unroute(TRIPS, slow)
+  arrive()
+  await arrived
+  expect(await titles(min)).toEqual(['หนึ่ง'])
+  await saveNew(page).click()
+  await expect(said(page)).toContainText('วางทริป หนึ่ง ')
+  expect(await titles(min)).toEqual(['หนึ่ง'])
   await page.context().close()
 })
 
@@ -398,7 +578,7 @@ test('the answer is lost and the form left: the same trip stays one, another tri
   await fill(page, 'สอง')
   await pause(page)
   await saveNew(page).click()
-  await expect(failure(page)).toHaveText('ยังไม่ได้บันทึกทริปนี้ ทริปก่อนหน้าบันทึกไว้แล้ว กดอีกครั้งถ้าเป็นคนละทริป')
+  await expect(failure(page)).toHaveText(EARLIER)
   await expect(page.locator('.unsaved')).toContainText('ทริป หนึ่ง บันทึกแล้ว')
   await saveNew(page).click()
   await expect(said(page)).toHaveText('วางทริป สอง ที่น่านแล้ว')
