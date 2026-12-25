@@ -204,6 +204,8 @@ Behaviour
 
 ### Task 6: Daily backup and a real restore
 
+**Dropped by the owner on 2026-12-25.** Nothing of it was built.
+
 **Files:** Create `backup/daily.yml`, `backup/dump.sh`, `backup/restore.sh`, `backup/README.md` (copied by the user into a private repository)
 
 - [ ] **Step 1:** `dump.sh` writes data of the `public` schema and `id, email` of `auth.users`, nothing else of `auth`: no tokens, no sessions. It fails loudly on an empty or partial dump. It uses the session pooler (IPv4) and a read-only database role made by a migration
