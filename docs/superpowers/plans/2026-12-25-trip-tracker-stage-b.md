@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-สถานะ: **รออนุมัติ** 25 ธ.ค. 2569
+สถานะ: **อนุมัติแล้ว** 25 ธ.ค. 2569
 
 **Goal:** เพื่อนและครอบครัวล็อกอินด้วย Google เห็นทริปของกลุ่มเดียวกัน แก้และลบทริปได้ และแนบรูปได้
 
