@@ -135,55 +135,89 @@ create trigger trip_changed before update on public.trips for each row execute f
 
 -- After the statement: the policy has spoken by then, and a repeated save that added nothing does not count.
 create function private.check_trip_limit() returns trigger language plpgsql security definer set search_path = '' as $$
-declare gid uuid;
+declare gid uuid; gids uuid[];
 begin
-  for gid in select distinct n.group_id from new_trips n order by 1 loop
+  if tg_op = 'INSERT' then
+    gids := array(select distinct n.group_id from new_trips n order by 1);
+  else
+    gids := array(select distinct n.group_id from new_trips n join old_trips o on o.id = n.id where n.group_id <> o.group_id order by 1); -- an edit locks no group
+  end if;
+  foreach gid in array gids loop
     perform 1 from public.groups g where g.id = gid for no key update; -- two requests at once count one after the other
     if (select count(*) from public.trips t where t.group_id = gid) > 1000 then
-      raise exception 'group is full' using errcode = '54000';
+      raise sqlstate 'PGRST' using message = '{"code":"group_full","message":"group is full"}', detail = '{"status":409,"headers":{}}';
     end if;
   end loop;
   return null;
 end $$;
 create trigger limit_on_insert after insert on public.trips referencing new table as new_trips for each statement execute function private.check_trip_limit();
-create trigger limit_on_update after update on public.trips referencing new table as new_trips for each statement execute function private.check_trip_limit();
+create trigger limit_on_update after update on public.trips referencing old table as old_trips new table as new_trips for each statement execute function private.check_trip_limit();
+
+-- ---------- names
+-- One line without characters that show nothing or turn the text around; empty when nothing readable is left. The joiners stay, emoji need them.
+create function private.clean_name(given text) returns text language sql immutable set search_path = '' as $$
+  select case when c.name ~ '^[\s\u200c\u200d\ufe0f]*$' then '' else c.name end
+  from (select btrim(regexp_replace(
+    regexp_replace(left(given, 1000), '[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb]', '', 'g'),
+    '[\u0001-\u0020\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g')) as name) c
+$$;
+-- Whoever sets a name, it is cleaned here; the check of the table then refuses an empty or a long one.
+create function private.clean_names() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  new.name := private.clean_name(new.name);
+  return new;
+end $$;
+create trigger clean_names before insert or update of name on public.profiles for each row execute function private.clean_names();
+create trigger clean_names before insert or update of name on public.groups for each row execute function private.clean_names();
 
 -- ---------- sign-up
--- The person or Google writes the name, so it can hold anything. Null when nothing readable is left.
-create function private.clean_name(given jsonb) returns text language sql immutable set search_path = '' as $$
-  select case when s.name !~ '^[\s\u200c\u200d\ufe0f]*$' then rtrim(s.name) end
-  from (select substring(
-    btrim(regexp_replace(
-      -- characters that show nothing or turn the text around; the joiners stay, emoji need them
-      regexp_replace(left(given #>> '{}', 1000), '[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb]', '', 'g'),
-      '[\u0001-\u0020\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'))
-    -- At most 40, cut neither before a mark that belongs to the letter (Thai, Lao, accents, parts of an emoji), nor after a leading vowel or a joiner, nor between the halves of a flag.
-    from '^.{1,40}(?<![\u0e40-\u0e44\u200d])(?:(?<![\U0001f1e6-\U0001f1ff])|(?![\U0001f1e6-\U0001f1ff]))(?![\u0300-\u036f\u0e31\u0e33-\u0e3a\u0e47-\u0e4e\u0eb1\u0eb3-\u0ebc\u0ec8-\u0ece\u200c\u200d\u20d0-\u20ff\ufe00-\ufe0f\U0001f3fb-\U0001f3ff\U000e0020-\U000e007f])'
-  ) as name) s
-  where jsonb_typeof(given) = 'string'
+-- The person or Google writes this, so it can hold anything.
+-- At most 40, cut neither before a mark that belongs to the letter (Thai, Lao, accents, parts of an emoji), nor after a leading vowel or a joiner, nor between the halves of a flag.
+create function private.given_name(meta jsonb) returns text language sql immutable set search_path = '' as $$
+  select coalesce((
+    select k.name from (select n, private.clean_name(substring(private.clean_name(v #>> '{}') from
+      '^.{1,40}(?<![\u0e40-\u0e44\u200d])(?:(?<![\U0001f1e6-\U0001f1ff])|(?![\U0001f1e6-\U0001f1ff]))(?![\u0300-\u036f\u0e31\u0e33-\u0e3a\u0e47-\u0e4e\u0eb1\u0eb3-\u0ebc\u0ec8-\u0ece\u200c\u200d\u20d0-\u20ff\ufe00-\ufe0f\U0001f3fb-\U0001f3ff\U000e0020-\U000e007f])')) as name
+      from (values (1, meta -> 'full_name'), (2, meta -> 'name')) g(n, v) where jsonb_typeof(v) = 'string') k
+    where k.name <> '' order by k.n limit 1), 'ไม่มีชื่อ')
 $$;
 
-create function private.new_account() returns trigger language plpgsql security definer set search_path = '' as $$
+create function private.make_account(uid uuid) returns void language plpgsql security definer set search_path = '' as $$
 declare gid uuid;
 begin
-  insert into public.profiles (id, name) values (new.id,
-    coalesce(private.clean_name(new.raw_user_meta_data -> 'full_name'), private.clean_name(new.raw_user_meta_data -> 'name'), 'ไม่มีชื่อ'));
-  insert into public.groups (name, color, private, owner) values ('ส่วนตัว', 'solo', true, new.id) returning id into gid;
-  insert into public.members (group_id, user_id) values (gid, new.id);
+  insert into public.profiles (id, name) select u.id, private.given_name(u.raw_user_meta_data) from auth.users u where u.id = uid on conflict do nothing;
+  perform 1 from public.profiles p where p.id = uid for no key update; -- two requests at once make one group
+  if not found then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.groups g where g.owner = uid and g.private) then
+    insert into public.groups (name, color, private, owner) values ('ส่วนตัว', 'solo', true, uid) returning id into gid;
+    insert into public.members (group_id, user_id) values (gid, uid);
+  end if;
+end $$;
+
+create function private.new_account() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.make_account(new.id);
   return null;
 exception when others then
-  raise warning 'no profile for %: % %', new.id, sqlstate, sqlerrm; -- never a reason to refuse the sign-up
+  raise warning 'no profile for %: % %', new.id, sqlstate, sqlerrm; -- never a reason to refuse the sign-up; ensure_account repairs it
   return null;
 end $$;
 create trigger new_account after insert on auth.users for each row execute function private.new_account();
 
 -- ---------- functions for the app
+-- SQLSTATE PGRST: the rest API answers with the code and the status given here. https://docs.postgrest.org/en/stable/references/errors.html
+-- The app calls this at start: whoever signed up while new_account failed gets the profile and the private group now.
+create function public.ensure_account() returns void language sql security definer set search_path = '' as $$
+  select private.make_account((select auth.uid()))
+$$;
+
 create function public.create_group(name text, color text) returns public.groups language plpgsql security definer set search_path = '' as $$
 declare made public.groups;
 begin
   perform 1 from public.profiles p where p.id = auth.uid() for no key update; -- two requests at once count one after the other
   if (select count(*) from public.groups g where g.owner = auth.uid()) >= 10 then
-    raise exception 'too many groups' using errcode = '54000';
+    raise sqlstate 'PGRST' using message = '{"code":"too_many_groups","message":"too many groups"}', detail = '{"status":409,"headers":{}}';
   end if;
   insert into public.groups as g (name, color, private, owner) values (create_group.name, create_group.color, false, auth.uid()) returning g.* into made;
   insert into public.members (group_id, user_id) values (made.id, made.owner);
@@ -193,8 +227,13 @@ end $$;
 create function public.create_invite(group_id uuid) returns text language plpgsql security definer set search_path = '' as $$
 declare token text := rtrim(translate(encode(extensions.gen_random_bytes(32), 'base64'), '+/', '-_'), '=');
 begin
-  if not exists (select 1 from public.groups g where g.id = create_invite.group_id and g.owner = auth.uid() and not g.private) then
+  perform 1 from public.groups g where g.id = create_invite.group_id and g.owner = auth.uid() and not g.private for no key update; -- two requests at once count one after the other
+  if not found then
     raise exception 'not allowed' using errcode = '42501';
+  end if;
+  delete from public.invites i where i.group_id = create_invite.group_id and i.expires_at <= now();
+  if (select count(*) from public.invites i where i.group_id = create_invite.group_id) >= 20 then
+    raise sqlstate 'PGRST' using message = '{"code":"too_many_links","message":"too many links"}', detail = '{"status":409,"headers":{}}';
   end if;
   insert into public.invites (group_id, token_hash) values (create_invite.group_id, sha256(convert_to(token, 'UTF8')));
   return token;
@@ -221,7 +260,7 @@ begin
   -- the lock makes a removal that revokes the links wait, and then see the new member
   select i.group_id into gid from public.invites i where i.token_hash = sha256(convert_to(join_group.token, 'UTF8')) and i.expires_at > now() for share;
   if gid is null then
-    raise exception 'invite not found' using errcode = 'P0002';
+    raise sqlstate 'PGRST' using message = '{"code":"invite_not_found","message":"invite not found"}', detail = '{"status":404,"headers":{}}';
   end if;
   insert into public.members (group_id, user_id) values (gid, auth.uid()) on conflict do nothing;
   return gid;
@@ -241,25 +280,46 @@ begin
   delete from public.members m where m.group_id = remove_member.group_id and m.user_id = remove_member.user_id;
 end $$;
 
-grant execute on function public.create_group(text, text), public.create_invite(uuid), public.revoke_invites(uuid), public.invite_info(text), public.join_group(text), public.remove_member(uuid, uuid) to authenticated;
+grant execute on function public.ensure_account(), public.create_group(text, text), public.create_invite(uuid), public.revoke_invites(uuid), public.invite_info(text), public.join_group(text), public.remove_member(uuid, uuid) to authenticated;
 grant execute on function public.invite_info(text) to anon;
 
 -- For the administrator, in the SQL editor: select private.delete_account('<id>');
-create function private.delete_account(uid uuid) returns void language plpgsql security definer set search_path = '' as $$
-declare gid uuid; heir uuid;
+-- All or nothing. row_security off: were the auth tables ever closed to this role, that is an error and not zero rows.
+-- lock_timeout below deadlock_timeout (1s): when it meets a save half-way, this steps back and tries again, and the save goes through.
+create function private.delete_account(uid uuid) returns void language plpgsql security definer set search_path = '' set row_security = off set lock_timeout = '500ms' as $$
+declare gid uuid; heir uuid; mail text; tab regclass; found_in boolean;
 begin
-  perform 1 from public.profiles p where p.id = uid for update; -- create_group waits, and then finds nobody
-  for gid in select g.id from public.groups g where g.owner = uid for no key update loop
-    select m.user_id into heir from public.members m where m.group_id = gid and m.user_id <> uid order by m.joined_at, m.user_id limit 1;
-    if heir is null then
-      delete from public.groups g where g.id = gid;
-    else
-      update public.groups g set owner = heir where g.id = gid;
-      delete from public.invites i where i.group_id = gid;
-    end if;
+  for attempt in 1..60 loop
+    begin
+      -- groups before the profile, as a save does
+      perform 1 from public.groups g where g.owner = uid order by g.id for update;
+      perform 1 from public.profiles p where p.id = uid for update;
+      for gid in select g.id from public.groups g where g.owner = uid loop
+        select m.user_id into heir from public.members m where m.group_id = gid and m.user_id <> uid order by m.joined_at, m.user_id limit 1;
+        if heir is null then
+          delete from public.groups g where g.id = gid;
+        else
+          update public.groups g set owner = heir where g.id = gid;
+          delete from public.invites i where i.group_id = gid;
+        end if;
+      end loop;
+      delete from auth.users u where u.id = uid returning lower(u.email) into mail;
+      if not found then
+        raise exception 'no such account' using errcode = 'P0002';
+      end if;
+      -- these name the person without a foreign key
+      delete from auth.flow_state f where uid in (f.user_id, f.linking_target_id);
+      delete from auth.audit_log_entries a where strpos(lower(a.payload::jsonb::text), uid::text) > 0 or strpos(lower(a.payload::jsonb::text), to_jsonb(mail)::text) > 0;
+      -- the sign-in server gets new tables with its updates
+      for tab in select c.oid from pg_catalog.pg_class c where c.relnamespace = 'auth'::regnamespace and c.relkind in ('r', 'p') loop
+        execute format('select exists (select 1 from %s t where strpos(lower(to_jsonb(t)::text), $1) > 0 or strpos(lower(to_jsonb(t)::text), $2) > 0)', tab) into found_in using uid::text, to_jsonb(mail)::text;
+        if found_in then
+          raise exception '% still holds this person, nothing was deleted', tab;
+        end if;
+      end loop;
+      return;
+    exception when lock_not_available or deadlock_detected then
+      if attempt = 60 then raise; end if;
+    end;
   end loop;
-  delete from auth.users u where u.id = uid;
-  if not found then
-    raise exception 'no such account' using errcode = 'P0002';
-  end if;
 end $$;

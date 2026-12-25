@@ -133,6 +133,14 @@ select is(pg_temp.try('member', $$update public.profiles set name = 'x'$$), '1',
 select is(pg_temp.try('member', 'update public.profiles set id = {outsider} where id = {member}'), '42501 permission denied for table profiles', 'profiles: the id stays');
 select matches(pg_temp.try('member', format('update public.profiles set name = %L where id = {member}', n)), '^23514', 'profiles: a name has 1 to 40 characters') from unnest(array['', repeat('ก', 41)]) n;
 
+-- the same rule for both kinds of names
+select is(pg_temp.ask('owner', format('update public.%s set name = %L where id = %s returning name', tab, given, id)), kept, format('names: %s keeps %s of %s', tab, kept, to_json(given)))
+  from (values ('profiles', '{owner}'), ('groups', '{fam}')) t(tab, id), (values (U&'\202eevil\202c', 'evil'), (U&'  a\200b\000a b\2066 ', 'a b'), (U&'\+01F468\200D\+01F469', U&'\+01F468\200D\+01F469'), (repeat('ก', 40) || U&'\200b', repeat('ก', 40))) n(given, kept);
+select matches(pg_temp.try('owner', format('update public.%s set name = %L where id = %s', tab, given, id)), '^23514', format('names: %s refuses %s', tab, to_json(given)))
+  from (values ('profiles', '{owner}'), ('groups', '{fam}')) t(tab, id), unnest(array[' ', E'\n\t', U&'\200b\200d', U&'\00a0\3000', U&'\3164\feff', repeat('a', 41)]) given;
+select is(pg_temp.ask('owner', format($$select name from public.create_group(%L, 'sky')$$, U&' \202ea  b')), 'a b', 'names: create_group keeps to it');
+select matches(pg_temp.try('owner', format($$select public.create_group(%L, 'sky')$$, U&' \200b')), '^23514', 'names: create_group refuses a blank one');
+
 -- ---------- groups: update and delete
 select is(pg_temp.try('owner', $$update public.groups set name = 'x', color = 'purple' where id = {fam}$$), '1', 'groups: the owner renames and recolours');
 select is(pg_temp.try('owner', 'delete from public.groups where id = {fam}'), '1', 'groups: the owner deletes');
@@ -222,7 +230,7 @@ select is(pg_temp.ask('member', $$select row_to_json(g)::jsonb - 'id' - 'created
 select matches(pg_temp.try('member', sql), '^(23514|23502)', 'create_group: refused: ' || left(sql, 60)) from unnest(array[
   $$select public.create_group('x', 'solo')$$, $$select public.create_group('x', 'red')$$, $$select public.create_group('x', null)$$, $$select public.create_group('', 'sky')$$, $$select public.create_group(null, 'sky')$$, format($$select public.create_group(%L, 'sky')$$, repeat('ก', 41))]) sql;
 select is(pg_temp.try('second', $$select public.create_group('x', 'sky') from generate_series(1, 9)$$), '9', 'create_group: 10 with the private one');
-select is(pg_temp.try('second', $$select public.create_group('x', 'sky') from generate_series(1, 10)$$), '54000 too many groups', 'create_group: not 11');
+select is(pg_temp.try('second', $$select public.create_group('x', 'sky') from generate_series(1, 10)$$), 'PGRST {"code":"too_many_groups","message":"too many groups"}', 'create_group: not 11');
 select is(pg_temp.ask('second', $$select public.create_group('x', 'sky'); select count(*) from public.members m join public.groups g on g.id = m.group_id and g.name = 'x' where m.user_id = {second}$$), '1', 'create_group: the caller is a member');
 
 -- ---------- invites
@@ -245,6 +253,14 @@ select is(pg_temp.try('owner', 'select public.create_invite({owner_home})'), '42
 select is(pg_temp.try(who, format('select public.%s({fam})', f)), '42501 not allowed', f || ': refused for ' || who) from unnest(array['create_invite', 'revoke_invites']) f, unnest(array['member', 'outsider', 'removed']) who;
 select is(pg_temp.ask('owner', 'select public.revoke_invites({fam}); select count(*) from public.invite_info(''live'')'), '0', 'revoke_invites: the link is dead');
 
+select is(pg_temp.try('owner', 'select public.create_invite({fam}) from generate_series(1, 18)'), '18', 'create_invite: 20 live ones, the expired one does not count');
+select is(pg_temp.try('owner', 'select public.create_invite({fam}) from generate_series(1, 19)'), 'PGRST {"code":"too_many_links","message":"too many links"}', 'create_invite: not 21');
+select is(pg_temp.try('owner', 'select public.create_invite({lone}) from generate_series(1, 20)'), '20', 'create_invite: 20 for each group');
+insert into public.invites (group_id, token_hash, expires_at) values (pg_temp.id('other'), sha256('elsewhere'), now());
+do $$ begin perform pg_temp.invite(); perform set_config('role', 'postgres', true); end $$;
+select is((select string_agg(encode(token_hash, 'hex'), ',') from public.invites where expires_at <= now()), encode(sha256('elsewhere'), 'hex'), 'create_invite: clears the expired ones of its group only');
+insert into public.invites (group_id, token_hash, expires_at) values (pg_temp.id('fam'), sha256('expired'), now());
+
 select is(pg_temp.ask(who, $$select group_name || '/' || inviter || '/' || member_count from public.invite_info('live')$$), 'fam/owner/3', 'invite_info: for ' || who) from unnest(array['anon', 'outsider', 'member']) who;
 select is(pg_temp.try(who, sql), '0', 'invite_info: no row for ' || who || ': ' || sql) from unnest(array['anon', 'outsider']) who, unnest(array[
   $$select * from public.invite_info('expired')$$, $$select * from public.invite_info('wrong')$$, $$select * from public.invite_info('')$$, $$select * from public.invite_info(null)$$, $$select * from public.invite_info('%\x')$$,
@@ -253,7 +269,7 @@ select is(pg_temp.try(who, sql), '0', 'invite_info: no row for ' || who || ': ' 
 select is(pg_temp.ask('outsider', $$select public.join_group('live') = {fam}$$), 'true', 'join_group: gives the group');
 select is(pg_temp.ask('outsider', $$select public.join_group('live'); select public.join_group('live'); select count(*) from public.members where group_id = {fam}$$), '4', 'join_group: twice is once');
 select is(pg_temp.ask('member', $$select public.join_group('live'); select joined_at::date from public.members where group_id = {fam} and user_id = {member}$$), '2026-01-02', 'join_group: a member stays as they were');
-select is(pg_temp.try('outsider', format('select public.join_group(%L)', t)), 'P0002 invite not found', 'join_group: refused: ' || coalesce(t, 'null')) from unnest(array['expired', 'wrong', '', null]) t;
+select is(pg_temp.try('outsider', format('select public.join_group(%L)', t)), 'PGRST {"code":"invite_not_found","message":"invite not found"}', 'join_group: refused: ' || coalesce(t, 'null')) from unnest(array['expired', 'wrong', '', null]) t;
 
 -- ---------- remove_member
 select is(pg_temp.ask('owner', $$select public.remove_member({fam}, {member}); select (select count(*) from public.members where group_id = {fam}) || '/' || (select count(*) from public.invite_info('live'))$$), '2/0', 'remove_member: the owner removes a member, and the links die');
@@ -267,7 +283,7 @@ select matches(pg_temp.try('anon', sql), '^42501 permission denied for (function
   $$select public.create_group('x', 'sky')$$, 'select public.create_invite({fam})', 'select public.revoke_invites({fam})', $$select public.join_group('live')$$, 'select public.remove_member({fam}, {member})',
   'select private.is_member({fam})', 'select private.is_owner({fam})', 'select private.delete_account({member})']) sql;
 select is(pg_temp.try(who, format('select private.%s', f)), '42501 permission denied for function ' || split_part(f, '(', 1), format('%s cannot call %s', who, f))
-  from unnest(array['owner', 'member', 'outsider']) who, unnest(array['delete_account({member})', 'new_account()', 'trip_changed()', 'check_trip_limit()', $$clean_name('"x"')$$]) f;
+  from unnest(array['owner', 'member', 'outsider']) who, unnest(array['delete_account({member})', 'make_account({member})', 'new_account()', 'trip_changed()', 'check_trip_limit()', 'clean_names()', $$clean_name('x')$$, $$given_name('{}')$$]) f;
 -- tables of the caller's own must not stand in for the real ones
 select is(pg_temp.ask('outsider', $$create temp table members as select {fam} as group_id, {outsider} as user_id; create temp table groups as select {fam} as id, {outsider} as owner, false as private;
   set local search_path = pg_temp, public; select private.is_member({fam}) or private.is_owner({fam}) or exists (select 1 from public.trips where group_id = {fam})$$), 'false', 'search_path: no way in');
@@ -277,10 +293,10 @@ select is(pg_temp.try('outsider', $$create temp table groups as select {fam} as 
 insert into public.trips (source_id, group_id, created_by, title, tile_id, start_on, end_on, people, stops, note)
   select 'n' || n, pg_temp.id('lone'), pg_temp.id('owner'), 't', 'TH-10', '2026-01-01', '2026-01-01', '{}', '{}', '' from generate_series(1, 999) n;
 select is(pg_temp.try('owner', pg_temp.trip('lone', 'owner')), '1', 'limit: the 1,000th fits');
-select is(pg_temp.try('owner', pg_temp.trip('lone', 'owner', 'a') || replace(split_part(pg_temp.trip('lone', 'owner', 'b'), 'values', 2), '(''b''', ', (''b''')), '54000 group is full', 'limit: two at once do not');
+select is(pg_temp.try('owner', pg_temp.trip('lone', 'owner', 'a') || replace(split_part(pg_temp.trip('lone', 'owner', 'b'), 'values', 2), '(''b''', ', (''b''')), 'PGRST {"code":"group_full","message":"group is full"}', 'limit: two at once do not');
 insert into public.trips (source_id, group_id, created_by, title, tile_id, start_on, end_on, people, stops, note) select 'last', group_id, created_by, title, tile_id, start_on, end_on, people, stops, note from public.trips where source_id = 'n1' and group_id = pg_temp.id('lone');
-select is(pg_temp.try('owner', pg_temp.trip('lone', 'owner')), '54000 group is full', 'limit: no 1,001st');
-select is(pg_temp.try('owner', 'update public.trips set group_id = {lone} where id = {owner_trip}'), '54000 group is full', 'limit: none moved in');
+select is(pg_temp.try('owner', pg_temp.trip('lone', 'owner')), 'PGRST {"code":"group_full","message":"group is full"}', 'limit: no 1,001st');
+select is(pg_temp.try('owner', 'update public.trips set group_id = {lone} where id = {owner_trip}'), 'PGRST {"code":"group_full","message":"group is full"}', 'limit: none moved in');
 select is(pg_temp.try('owner', pg_temp.trip('lone', 'owner', 'last', 'on conflict (created_by, source_id) do nothing')), '0', 'limit: a repeated save is no error in a full group');
 select is(pg_temp.try('owner', $$update public.trips set title = 'x' where group_id = {lone}$$), '1000', 'limit: a full group can be edited');
 select is(pg_temp.try('outsider', pg_temp.trip('lone', 'outsider')), '42501 new row violates row-level security policy for table "trips"', 'limit: an outsider does not learn that a group is full');
@@ -297,6 +313,7 @@ insert into signups (meta, name) values
   (jsonb_build_object('full_name', repeat('ก', 38) || 'ที่'), repeat('ก', 38)), -- a vowel and a tone mark on the 39th letter
   (jsonb_build_object('full_name', repeat('ก', 39) || 'น้ำ'), repeat('ก', 39)), (jsonb_build_object('full_name', repeat('ก', 39) || 'เก'), repeat('ก', 39)),
   (jsonb_build_object('full_name', repeat('ก', 38) || '👨‍👩‍👧'), repeat('ก', 38)), (jsonb_build_object('full_name', repeat('ก', 39) || '🇹🇭'), repeat('ก', 39)), (jsonb_build_object('full_name', repeat('ก', 39) || '👍🏽'), repeat('ก', 39)),
+  (jsonb_build_object('full_name', repeat(U&'\fe0f', 40) || 'a', 'name', 'Ann'), 'Ann'),
   (jsonb_build_object('full_name', repeat('ก', 38) || '👍🏽x'), repeat('ก', 38) || '👍🏽'), (jsonb_build_object('full_name', 'e' || repeat(E'\u0301', 60)), 'ไม่มีชื่อ');
 insert into auth.users (id, email, raw_user_meta_data) select md5('signup' || n)::uuid, 'signup' || n || '@example.test', meta from signups;
 select is((select p.name from public.profiles p where p.id = md5('signup' || n)::uuid), s.name, 'sign-up: name from ' || coalesce(left(meta::text, 60), 'nothing')) from signups s order by n;
@@ -308,6 +325,20 @@ select lives_ok($$insert into auth.users (id, email) values (md5('unlucky')::uui
 reset client_min_messages;
 alter table public.groups drop constraint broken;
 
+-- the repair: 'unlucky' has a sign-in and nothing else
+insert into ids values ('unlucky', md5('unlucky')::uuid);
+select matches(pg_temp.try('unlucky', $$select public.create_group('x', 'sky')$$), '^23503', 'ensure_account: without it no group can be made');
+update auth.users set raw_user_meta_data = '{"full_name": "Lucky"}' where id = pg_temp.id('unlucky');
+select is(pg_temp.ask('unlucky', $$select public.ensure_account(); select public.ensure_account(); select (select string_agg(name, ',') from public.profiles) || '/' || string_agg(g.name || g.color || g.private || (g.owner = {unlucky}) || (select count(*) from public.members), ',') from public.groups g$$),
+  'Lucky/ส่วนตัวsolotruetrue1', 'ensure_account: makes the profile and the private group, once');
+insert into public.profiles (id, name) values (pg_temp.id('unlucky'), 'Mine');
+select is(pg_temp.ask('unlucky', $$select public.ensure_account(); select (select name from public.profiles) || '/' || count(*) from public.groups$$), 'Mine/1', 'ensure_account: a profile that is there stays, a missing group comes');
+delete from public.profiles where id = pg_temp.id('unlucky');
+select is(pg_temp.ask('member', $$update public.profiles set name = 'Changed' where id = {member}; select public.ensure_account(); select (select name from public.profiles where id = {member}) || '/' || count(*) from public.groups where private$$), 'Changed/1', 'ensure_account: changes nothing of a whole account');
+select matches(pg_temp.try('anon', 'select public.ensure_account()'), '^42501 permission denied for function', 'ensure_account: not signed out');
+insert into ids values ('ghost', gen_random_uuid());
+select is(pg_temp.try('ghost', 'select public.ensure_account()'), '42501 not allowed', 'ensure_account: nothing for an account that is gone');
+
 -- ---------- guards
 select is_empty($$select c.oid::regclass from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relrowsecurity$$, 'guard: every public table has RLS');
 select is_empty($$select p.oid::regprocedure from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false)$$, 'guard: every security definer function has an empty search_path');
@@ -318,30 +349,55 @@ select is_empty($$select c.conrelid::regclass, c.conname from pg_constraint c wh
 analyze public.profiles, public.groups, public.members, public.invites, public.trips;
 select is_empty($$select tablename, attname from pg_stats where schemaname = 'public'$$, 'guard: no statistics are kept of what people wrote');
 select is_empty($$select a.attrelid::regclass, a.attname from pg_attribute a join pg_class c on c.oid = a.attrelid where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'm') and a.attnum > 0 and not a.attisdropped and a.attstattarget is distinct from 0$$, 'guard: nor will be of a column added later');
--- all that clients may do at all; whoever changes this list has to mean it
+-- All that anyone but the owner may do, PUBLIC as well; whoever changes this list has to mean it. Of other schemas what a migration made there: the platform's own is owned by its roles.
+create temp view ours as
+  select c.oid, c.relname::text as name, c.relowner as owner, c.relacl as acl, 'pg_class'::regclass as kind from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname in ('public', 'private') or (c.relowner = to_regrole('postgres') and n.nspname !~ '^(pg_|information_schema)')
+  union all select p.oid, p.oid::regprocedure::text, p.proowner, coalesce(p.proacl, acldefault('f', p.proowner)), 'pg_proc'::regclass from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname in ('public', 'private') or (p.proowner = to_regrole('postgres') and n.nspname !~ '^(pg_|information_schema)');
 select results_eq($$select v collate "C" from (
-  select r.rolname || ' ' || a.privilege_type || ' ' || c.relname || coalesce('.' || t.attname, '') from pg_class c
-    left join pg_attribute t on t.attrelid = c.oid and t.attacl is not null
-    cross join lateral (select * from aclexplode(c.relacl) where t.attname is null union all select * from aclexplode(t.attacl)) a join pg_roles r on r.oid = a.grantee
-    where c.relnamespace in ('public'::regnamespace, 'private'::regnamespace) and r.rolname <> 'postgres'
-  union select r.rolname || ' ' || a.privilege_type || ' ' || c.relname from pg_class c cross join lateral aclexplode(c.relacl) a join pg_roles r on r.oid = a.grantee
-    where c.relnamespace in ('public'::regnamespace, 'private'::regnamespace) and r.rolname <> 'postgres'
-  union select r.rolname || ' ' || a.privilege_type || ' ' || p.proname || '()' from pg_proc p cross join lateral aclexplode(p.proacl) a join pg_roles r on r.oid = a.grantee
-    where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and r.rolname <> 'postgres'
+  select coalesce(r.rolname, 'PUBLIC') || ' ' || a.privilege_type || ' ' || o.name || coalesce('.' || a.col, '') from ours o
+    cross join lateral (select null as col, x.* from aclexplode(o.acl) x union all select t.attname, x.* from pg_attribute t, aclexplode(t.attacl) x where o.kind = 'pg_class'::regclass and t.attrelid = o.oid) a
+    left join pg_roles r on r.oid = a.grantee
+    where a.grantee <> o.owner and not exists (select 1 from pg_depend d where d.classid = o.kind and d.objid = o.oid and d.deptype = 'e')
   ) g(v) order by 1$$, $$select v collate "C" from unnest(array[
-    'anon EXECUTE invite_info()', 'authenticated EXECUTE create_group()', 'authenticated EXECUTE create_invite()', 'authenticated EXECUTE invite_info()', 'authenticated EXECUTE is_member()', 'authenticated EXECUTE is_owner()',
-    'authenticated EXECUTE join_group()', 'authenticated EXECUTE remove_member()', 'authenticated EXECUTE revoke_invites()',
+    'anon EXECUTE invite_info(text)', 'authenticated EXECUTE create_group(text,text)', 'authenticated EXECUTE create_invite(uuid)', 'authenticated EXECUTE ensure_account()', 'authenticated EXECUTE invite_info(text)',
+    'authenticated EXECUTE private.is_member(uuid)', 'authenticated EXECUTE private.is_owner(uuid)', 'authenticated EXECUTE join_group(text)', 'authenticated EXECUTE remove_member(uuid,uuid)', 'authenticated EXECUTE revoke_invites(uuid)',
     'authenticated SELECT groups', 'authenticated SELECT members', 'authenticated SELECT profiles', 'authenticated SELECT trips', 'authenticated DELETE groups', 'authenticated DELETE trips',
     'authenticated UPDATE profiles.name', 'authenticated UPDATE groups.name', 'authenticated UPDATE groups.color',
     'authenticated INSERT trips.source_id', 'authenticated INSERT trips.group_id', 'authenticated INSERT trips.created_by', 'authenticated INSERT trips.title', 'authenticated INSERT trips.tile_id', 'authenticated INSERT trips.start_on', 'authenticated INSERT trips.end_on', 'authenticated INSERT trips.people', 'authenticated INSERT trips.stops', 'authenticated INSERT trips.note',
     'authenticated UPDATE trips.group_id', 'authenticated UPDATE trips.title', 'authenticated UPDATE trips.tile_id', 'authenticated UPDATE trips.start_on', 'authenticated UPDATE trips.end_on', 'authenticated UPDATE trips.people', 'authenticated UPDATE trips.stops', 'authenticated UPDATE trips.note']) v order by 1$$, 'guard: the grants are exactly these');
-select ok(not has_schema_privilege('anon', 'private', 'usage') and has_schema_privilege('authenticated', 'private', 'usage') and not has_schema_privilege('service_role', 'private', 'usage'), 'guard: only signed-in people pass into private');
+select results_eq($$select v collate "C" from (select concat_ws(' | ', schemaname || '.' || tablename, policyname, permissive, cmd, roles::text, 'using ' || regexp_replace(qual, '\s+', ' ', 'g'), 'check ' || regexp_replace(with_check, '\s+', ' ', 'g')) from pg_policies) p(v) order by 1$$, $$select v collate "C" from unnest(array[
+    'public.groups | members read | PERMISSIVE | SELECT | {authenticated} | using (id = ANY (ARRAY( SELECT m.group_id FROM members m WHERE (m.user_id = ( SELECT auth.uid() AS uid)))))',
+    'public.groups | owner changes | PERMISSIVE | UPDATE | {authenticated} | using ((NOT private) AND private.is_owner(id)) | check ((NOT private) AND private.is_owner(id))',
+    'public.groups | owner deletes | PERMISSIVE | DELETE | {authenticated} | using ((NOT private) AND private.is_owner(id))',
+    'public.members | members read | PERMISSIVE | SELECT | {authenticated} | using private.is_member(group_id)',
+    'public.profiles | own and those of shared groups | PERMISSIVE | SELECT | {authenticated} | using ((id = ( SELECT auth.uid() AS uid)) OR (EXISTS ( SELECT 1 FROM members m WHERE (m.user_id = profiles.id))))',
+    'public.profiles | own name | PERMISSIVE | UPDATE | {authenticated} | using (id = ( SELECT auth.uid() AS uid)) | check (id = ( SELECT auth.uid() AS uid))',
+    'public.trips | creator or owner changes | PERMISSIVE | UPDATE | {authenticated} | using (((created_by = ( SELECT auth.uid() AS uid)) AND private.is_member(group_id)) OR private.is_owner(group_id)) | check (((created_by = ( SELECT auth.uid() AS uid)) AND private.is_member(group_id)) OR private.is_owner(group_id))',
+    'public.trips | creator or owner deletes | PERMISSIVE | DELETE | {authenticated} | using (((created_by = ( SELECT auth.uid() AS uid)) AND private.is_member(group_id)) OR private.is_owner(group_id))',
+    'public.trips | members add their own | PERMISSIVE | INSERT | {authenticated} | check ((created_by = ( SELECT auth.uid() AS uid)) AND private.is_member(group_id))',
+    'public.trips | members read | PERMISSIVE | SELECT | {authenticated} | using (group_id = ANY (ARRAY( SELECT m.group_id FROM members m WHERE (m.user_id = ( SELECT auth.uid() AS uid)))))']) v order by 1$$, 'guard: the policies are exactly these');
+select ok(not has_schema_privilege('anon', 'private', 'usage') and has_schema_privilege('authenticated', 'private', 'usage') and not has_schema_privilege('service_role', 'private', 'usage') and not has_schema_privilege('authenticated', 'public', 'create') and not has_schema_privilege('authenticated', 'private', 'create'), 'guard: only signed-in people pass into private');
 create table public.later (id int generated by default as identity);
 create function public.later() returns int language sql as 'select 1';
 select ok(not has_table_privilege(r, 'public.later', 'select, insert, update, delete, truncate, references, trigger, maintain') and not has_sequence_privilege(r, 'public.later_id_seq', 'usage, select, update')
   and not has_function_privilege(r, 'public.later()', 'execute'), 'guard: what is made later is closed to ' || r) from unnest(array['anon', 'authenticated', 'service_role']) r;
 
 -- ---------- delete_account, last: it changes the people above
+-- what the sign-in server keeps about them, in its own words; a name nothing else has
+update public.profiles set name = 'Somsri 7f3a' where id = pg_temp.id('owner');
+update auth.users set raw_user_meta_data = '{"full_name": "Somsri 7f3a"}' where id = pg_temp.id('owner');
+insert into auth.audit_log_entries (id, payload) select gen_random_uuid(), p::json from unnest(array[
+  pg_temp.fill(replace('{"action":"login","actor_id":{owner},"actor_name":"Somsri 7f3a","actor_username":"owner@example.test","log_type":"account"}', '{owner}', '"' || pg_temp.id('owner') || '"')),
+  '{"action":"user_signedup","actor_username":"service_role","traits":{"user_email":"Owner@example.test"}}',
+  '{"action":"login","actor_id":"' || pg_temp.id('member') || '","actor_name":"member","actor_username":"co-owner@example.test"}']) p;
+insert into auth.flow_state (id, user_id, linking_target_id, provider_type, provider_access_token, authentication_method) values
+  (gen_random_uuid(), pg_temp.id('owner'), null, 'google', 'token', 'oauth'), (gen_random_uuid(), null, pg_temp.id('owner'), 'google', 'token', 'oauth'), (gen_random_uuid(), pg_temp.id('member'), null, 'google', 'token', 'oauth');
+insert into auth.instances (id, raw_base_config) values (gen_random_uuid(), 'owner@example.test'); -- a place delete_account does not know
+select throws_ok(pg_temp.fill('select private.delete_account({owner})'), 'P0001', 'auth.instances still holds this person, nothing was deleted', 'delete_account: refuses to leave something behind');
+select is((select count(*)::int from public.groups where owner = pg_temp.id('owner')), 3, 'delete_account: and then nothing at all is deleted');
+delete from auth.instances;
 select throws_ok(pg_temp.fill('delete from auth.users where id = {owner}'), '23503', null, 'delete_account: the only way; a plain delete is stopped by the groups they own');
 select lives_ok(pg_temp.fill('select private.delete_account({owner})'), 'delete_account: works for the administrator');
 select is((select owner from public.groups where id = pg_temp.id('fam')), pg_temp.id('member'), 'delete_account: a shared group passes to its oldest other member');
@@ -349,6 +405,19 @@ select is((select count(*)::int from public.invites where group_id = pg_temp.id(
 select is((select count(*)::int from public.groups where id in (pg_temp.id('lone'), pg_temp.id('owner_home'))), 0, 'delete_account: their other groups go');
 select is((select string_agg(title || '/' || coalesce(created_by::text, 'nobody'), ',' order by title) from public.trips where title in ('owner_trip', 'private_trip')), 'owner_trip/nobody', 'delete_account: their trips stay in the shared group only');
 select is((select count(*)::int from auth.users u full join public.profiles p on p.id = u.id where coalesce(u.id, p.id) = pg_temp.id('owner')), 0, 'delete_account: the person is gone');
+create function pg_temp.traces(what text) returns text language plpgsql as $$
+declare t regclass; found bigint; list text := '';
+begin
+  for t in select c.oid from pg_class c where c.relnamespace in ('auth'::regnamespace, 'public'::regnamespace) and c.relkind = 'r' order by c.oid::regclass::text loop
+    execute format('select count(*) from %s x where to_jsonb(x)::text ilike $1', t) into found using '%' || what || '%';
+    if found > 0 then list := list || t || ':' || found || ' '; end if;
+  end loop;
+  return list;
+end $$;
+select is(pg_temp.traces(pg_temp.id('owner')::text), '', 'delete_account: no table holds the id');
+select is(pg_temp.traces('"owner@example.test"'), '', 'delete_account: nor the e-mail');
+select is(pg_temp.traces('Somsri 7f3a'), '', 'delete_account: nor the name');
+select is(pg_temp.traces(pg_temp.id('member')::text) like '%auth.audit_log_entries:1 auth.flow_state:1%', true, 'delete_account: what is kept of others stays');
 select is(pg_temp.try('member', $$update public.trips set title = 'x' where id = {owner_trip}$$), '1', 'delete_account: the new owner looks after the trips');
 select is(pg_temp.try('owner', 'select 1 from public.trips'), '0', 'delete_account: a session still open reads nothing');
 select matches(pg_temp.try('owner', $$select public.create_group('x', 'sky')$$), '^23503', 'delete_account: and makes nothing');

@@ -135,6 +135,9 @@ isOneToOne: false
 "create_invite":
 { Args: { "group_id": string }; Returns: string
                            },
+"ensure_account":
+{ Args: Record<PropertyKey, never>; Returns: undefined
+                           },
 "invite_info":
 { Args: { "token": string }; Returns: {
               "group_name": string,"inviter": string,"member_count": number

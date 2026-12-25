@@ -1,11 +1,14 @@
 // The rules once more, from where an attacker stands: over HTTP, with people made by the sign-in server. Run by `pnpm db:test`.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { before, test } from 'node:test'
+import { promisify } from 'node:util'
 
 // Of the local stack only: the keys are never written down here.
-const { API_URL, PUBLISHABLE_KEY } = JSON.parse(execFileSync('pnpm', ['exec', 'supabase', 'status', '-o', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))
+const supabase = async (...args: string[]) => (await promisify(execFile)('pnpm', ['exec', 'supabase', ...args])).stdout
+const { API_URL, PUBLISHABLE_KEY, SECRET_KEY } = JSON.parse(await supabase('status', '-o', 'json'))
 assert.equal(new URL(API_URL).hostname, '127.0.0.1')
+const sql = (text: string) => supabase('db', 'query', text) // as the administrator; one statement, on the local database only
 
 type Person = { id: string; token: string; home: string }
 type Answer = { status: number; body: any }
@@ -21,7 +24,11 @@ async function call(who: Person | null, method: string, path: string, body?: unk
 const rpc = (who: Person | null, name: string, args: object = {}) => call(who, 'POST', `/rest/v1/rpc/${name}`, args)
 
 async function signUp(name: string): Promise<Person> {
-  const { status, body } = await call(null, 'POST', '/auth/v1/signup', { email: `${name}-${crypto.randomUUID()}@example.test`, password: crypto.randomUUID(), data: { full_name: name } })
+  // e-mail sign-in is off, so the administrator makes the account and the link that signs it in
+  const email = `${name}-${crypto.randomUUID()}@example.test`, admin = { apikey: SECRET_KEY, Authorization: `Bearer ${SECRET_KEY}` }
+  await call(null, 'POST', '/auth/v1/admin/users', { email, email_confirm: true, user_metadata: { full_name: name } }, admin)
+  const link = await call(null, 'POST', '/auth/v1/admin/generate_link', { type: 'magiclink', email }, admin)
+  const { status, body } = await call(null, 'POST', '/auth/v1/verify', { type: 'magiclink', token_hash: link.body.hashed_token })
   assert.equal(status, 200, JSON.stringify(body))
   const person = { id: body.user.id, token: body.access_token, home: '' }
   const groups = await call(person, 'GET', '/rest/v1/groups?select=id,name,private')
@@ -83,6 +90,18 @@ test('an invite can be read signed out, and only with the right token', async ()
   assert.deepEqual(outcome(await rpc(null, 'join_group', { token })), { status: 401, code: '42501' })
 })
 
+test('a wrong link and a full house are errors of the client, each with its code', async () => {
+  const wrong = await rpc(member, 'join_group', { token: 'wrong' })
+  assert.deepEqual([wrong.status, wrong.body.code, wrong.body.message], [404, 'invite_not_found', 'invite not found'])
+  const links = await Promise.all(Array.from({ length: 30 }, () => rpc(owner, 'create_invite', { group_id: group })))
+  assert.equal(links.filter(a => a.status === 200).length, 19) // and the first one
+  assert.ok(links.every(a => a.status === 200 || (a.status === 409 && a.body.code === 'too_many_links')), JSON.stringify(links))
+})
+
+test('nobody signs up by e-mail', async () => {
+  assert.equal((await call(null, 'POST', '/auth/v1/signup', { email: `${crypto.randomUUID()}@example.test`, password: crypto.randomUUID() })).status, 400)
+})
+
 test('what is not for clients cannot be called', async () => {
   for (const name of ['new_account', 'trip_changed', 'check_trip_limit', 'clean_name', 'is_member', 'delete_account'])
     assert.equal((await rpc(member, name, name === 'delete_account' ? { uid: owner.id } : {})).status, 404, name)
@@ -98,11 +117,52 @@ test('a repeated save adds nothing', async () => {
 test('the limits hold when requests arrive at once', async () => {
   const groups = await Promise.all(Array.from({ length: 20 }, () => rpc(outsider, 'create_group', { name: 'x', color: 'sky' })))
   assert.equal(groups.filter(a => a.status === 200).length, 9) // and the private one
-  assert.ok(groups.every(a => a.status === 200 || a.body.code === '54000'), JSON.stringify(groups))
+  assert.ok(groups.every(a => a.status === 200 || (a.status === 409 && a.body.code === 'too_many_groups')), JSON.stringify(groups))
 
   const full = await call(outsider, 'POST', '/rest/v1/trips', Array.from({ length: 995 }, (_, n) => trip(outsider, outsider.home, `n${n}`)), { Prefer: 'return=minimal' })
   assert.equal(full.status, 201, JSON.stringify(full.body))
   const trips = await Promise.all(Array.from({ length: 20 }, (_, n) => call(outsider, 'POST', '/rest/v1/trips', trip(outsider, outsider.home, `more${n}`))))
   assert.equal(trips.filter(a => a.status === 201).length, 5)
-  assert.ok(trips.every(a => a.status === 201 || a.body.code === '54000'), JSON.stringify(trips))
+  assert.ok(trips.every(a => a.status === 201 || (a.status === 409 && a.body.code === 'group_full')), JSON.stringify(trips))
+})
+
+for (const missing of ['private group', 'profile and private group']) {
+  test(`an account without its ${missing} is repaired once, however often it asks at once`, async () => {
+    const unlucky = await signUp('unlucky')
+    await sql(`delete from public.groups where owner = '${unlucky.id}'`)
+    if (missing.startsWith('profile')) await sql(`delete from public.profiles where id = '${unlucky.id}'`)
+    const repairs = await Promise.all(Array.from({ length: 20 }, () => rpc(unlucky, 'ensure_account')))
+    assert.ok(repairs.every(a => a.status === 204), JSON.stringify(repairs))
+    assert.deepEqual((await call(unlucky, 'GET', '/rest/v1/groups?select=name,private,members(profiles(name))')).body, [{ name: 'ส่วนตัว', private: true, members: [{ profiles: { name: 'unlucky' } }] }])
+  })
+}
+
+test('an account is deleted while its person and the others keep saving', async () => {
+  const [leaving, staying] = await Promise.all(['leaving', 'staying'].map(signUp))
+  const [mine, theirs] = await Promise.all([leaving, staying].map(async who => (await rpc(who, 'create_group', { name: 'x', color: 'sky' })).body.id as string))
+  await rpc(staying, 'join_group', { token: (await rpc(leaving, 'create_invite', { group_id: mine })).body })
+  await rpc(leaving, 'join_group', { token: (await rpc(staying, 'create_invite', { group_id: theirs })).body })
+  let done = false
+  const answers: Answer[] = []
+  const busy = [leaving, staying].flatMap(who => [mine, theirs, who.home].flatMap(g => [0, 1].map(async () => {
+    for (let n = 0; !done || n === 0; n++) {
+      const added = await call(who, 'POST', '/rest/v1/trips', trip(who, g, crypto.randomUUID())), one = `/rest/v1/trips?id=eq.${added.body?.[0]?.id}`
+      answers.push(added)
+      if (added.status !== 201) continue // the group or the account is gone
+      answers.push(await call(who, 'PATCH', one, { note: `${n}` }))
+      // a move locks the trip and then the group, the other way round than the deletion
+      answers.push(await call(who, 'PATCH', one, { group_id: g === mine ? theirs : mine }))
+    }
+  })))
+  await new Promise(resolve => setTimeout(resolve, 300))
+  try {
+    await sql(`select private.delete_account('${leaving.id}')`)
+  } finally {
+    done = true
+    await Promise.all(busy)
+  }
+  const broken = answers.filter(a => a.status >= 500)
+  assert.deepEqual(broken, [])
+  assert.deepEqual((await call(staying, 'GET', `/rest/v1/groups?id=eq.${mine}&select=owner,members(user_id)`)).body, [{ owner: staying.id, members: [{ user_id: staying.id }] }])
+  assert.deepEqual((await call(leaving, 'GET', '/rest/v1/trips')).body, [])
 })

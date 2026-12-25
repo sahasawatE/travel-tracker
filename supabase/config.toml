@@ -22,9 +22,8 @@ enabled = true
 site_url = "http://127.0.0.1:5173"
 enable_signup = true
 
-[auth.email] # for the users of the tests; people sign in with Google
-enabled = true
-enable_confirmations = false
+[auth.email] # people sign in with Google only, as on the hosted project
+enabled = false
 
 [studio]
 enabled = false
