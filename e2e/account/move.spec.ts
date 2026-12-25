@@ -218,9 +218,17 @@ test('a server that says yes and stores nothing, or something else, takes no tri
   await go(page).click()
   await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 1 ทริป')
   await expect(result(page).getByRole('listitem')).toHaveCount(2)
-  await expect(result(page).getByRole('listitem').nth(1)).toContainText('ในบัญชีมีทริปนี้อยู่แล้ว แต่ข้อมูลไม่ตรงกัน')
+  await expect(result(page).getByRole('listitem').filter({ hasText: 'ทริป b' })).toContainText('อยู่ในกลุ่ม ครอบครัว แล้ว แต่รายละเอียดไม่ตรงกัน')
   expect(await listed(page)).toEqual(JSON.parse(raw).slice(0, 2))
   expect(await ids(page, 'trips.moved')).toEqual(['c'])
+  await expect(result(page).getByRole('listitem').filter({ hasText: 'ทริป a' })).toContainText('ไม่เห็นทริปนี้ในบัญชีหลังย้าย')
+  await page.unroute(TRIPS)
+  await pause(page)
+  await button(page, 'ย้ายที่เหลือ').click()
+  await pause(page)
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 1 ทริป')
+  expect(await ids(page)).toEqual(['b'])
   await page.context().close()
 })
 
@@ -241,7 +249,7 @@ test('a trip counts as there only when it is the same one and can be seen', asyn
   await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 1 ทริป')
   await expect(result(page)).toContainText('อยู่ในบัญชีก่อนแล้ว 2 ทริป')
   const items = result(page).getByRole('listitem')
-  await expect(items).toHaveText([/ทริป edited.*ข้อมูลไม่ตรงกัน/, /ทริป hidden.*กลุ่มที่คุณออกมาแล้ว/, /เก่ากว่า.*ข้อมูลไม่ตรงกัน/])
+  await expect(items).toHaveText([/ทริป edited.*รายละเอียดไม่ตรงกัน/, /เก่ากว่า.*รายละเอียดไม่ตรงกัน/, /ทริป hidden.*กลุ่มที่คุณออกมาแล้ว/])
   expect(await ids(page)).toEqual(['edited', 'hidden', old.id].sort())
   expect(await ids(page, 'trips.moved')).toEqual(['same', 'theirs', own.id].sort())
   expect(await titles(min)).toEqual(['ทริป edited', 'ทริป file', 'ทริป same', 'ทริป theirs', 'ใหม่กว่า'].sort())
@@ -258,7 +266,7 @@ test('trips the database refuses stay, each with its reason, and all others move
   const bad: [Local, string][] = [
     [trip('b1', 'solo', { title: '' }), 'ไม่มีชื่อทริป'], [trip('b2', 'solo', { title: long(201) }), 'ชื่อทริปยาวเกิน 200 ตัวอักษร'], [trip('b3', 'solo', { people: many(101) }), 'มีคนไปด้วยเกิน 100 คน'],
     [trip('b4', 'solo', { stops: many(101) }), 'มีจุดแวะเกิน 100 แห่ง'], [trip('b5', 'solo', { note: long(5001) }), 'บันทึกยาวเกิน 5,000 ตัวอักษร'], [trip('b6', 'solo', { start: '0000-01-01' }), 'วันที่ไม่ถูกต้อง'],
-    [trip('b7', 'solo', { start: '+010000-01' }), 'วันที่ไม่ถูกต้อง'], [trip('b8', 'solo', { note: 'a\0b' }), 'มีตัวอักษรที่เสียอยู่'], [trip('b9', 'solo', { people: ['\ud800'] }), 'มีตัวอักษรที่เสียอยู่'],
+    [trip('b7', 'solo', { start: '+010000-01' }), 'วันที่ไม่ถูกต้อง'], [trip('b8', 'solo', { note: 'a\0b' }), 'บันทึกมีตัวอักษรที่เสียอยู่'], [trip('b9', 'solo', { people: ['\ud800'] }), 'ชื่อคนมีตัวอักษรที่เสียอยู่'],
   ]
   const page = await start(browser, min, [...bad.map(([t]) => t), ...good])
   await go(page).click()
@@ -281,7 +289,7 @@ test('one the server refuses for a reason of its own is listed, and the others m
     ? route.fulfill({ status: 400, json: { code: '23514', message: 'x' }, headers: { 'access-control-allow-origin': '*' } }) : route.fallback())
   await go(page).click()
   await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 2 ทริป')
-  await expect(result(page).getByRole('listitem')).toHaveText(/ทริป b.*บัญชีไม่รับทริปนี้/)
+  await expect(result(page).getByRole('listitem')).toHaveText(/ทริป b.*กลุ่มที่เลือกไม่รับทริปนี้/)
   expect(await ids(page)).toEqual(['b'])
   await page.context().close()
 })
@@ -299,7 +307,7 @@ test('a full group takes what it can, says how many are left, and the rest can g
   expect(posts).toBe(4) // nothing more is sent to a full group
   expect(await ids(page)).toEqual(['n2', 'n3', 'n4', 'n5'])
   await pause(page)
-  await button(page, 'ย้ายที่เหลือ').click()
+  await button(page, 'เลือกกลุ่มอีกครั้ง').click()
   await expect(go(page)).toHaveText('ย้าย 4 ทริป')
   await target(page, 'แก๊งเพื่อน').selectOption({ label: 'ส่วนตัว' })
   await pause(page)
@@ -321,6 +329,311 @@ test('ten groups already: no new one can be made, nothing is moved, and another 
   await pause(page)
   await go(page).click()
   await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 3 ทริป')
+  await page.context().close()
+})
+
+// ---------- two people with one file
+const join = async (owner: Person, group: string, who: Person) =>
+  call(who, 'POST', '/rest/v1/rpc/join_group', { token: await call(owner, 'POST', '/rest/v1/rpc/create_invite', { group_id: group }) })
+const card = (page: Page, name: string) => page.locator('.move li').filter({ hasText: name }).first()
+const CHANGED = 'ยังไม่ได้ส่งทริป'
+
+test('two people move one file: what the first one brought into their group is there for the second one too', async ({ browser }) => {
+  const friend = await signUp('ต้น'), gang = await share(friend, 'แก๊งเพื่อน', 'friends', min)
+  const file = [trip('a'), trip('b'), trip('d', 'family'), trip('c', 'solo')]
+  const first = await start(browser, friend, file)
+  await go(first).click()
+  await expect(result(first)).toContainText('ย้ายขึ้นบัญชีแล้ว 4 ทริป')
+
+  // proposed: a new group. Nothing would go into it, so it is not made
+  const page = await start(browser, min, [file[0], { ...file[1], note: 'ของมิน' }, file[2], file[3]])
+  await expect(target(page, 'แก๊งเพื่อน')).toHaveValue('new')
+  await expect(card(page, 'แก๊งเพื่อน')).toContainText('1 ทริปอยู่ในบัญชีแล้ว และจะอยู่ที่เดิม: แก๊งเพื่อน 1 ทริป')
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 2 ทริป') // d: the friend keeps it in a group that is not seen; c: a copy of one's own
+  await expect(result(page)).toContainText('อยู่ในบัญชีก่อนแล้ว 1 ทริป และยังอยู่ที่เดิม: แก๊งเพื่อน 1 ทริป')
+  await expect(result(page).getByRole('listitem')).toHaveText(/ทริป b.*อยู่ในกลุ่ม แก๊งเพื่อน แล้ว แต่รายละเอียดไม่ตรงกัน/)
+  expect((await groups(min)).map(g => g.name)).toEqual(['ส่วนตัว', 'แก๊งเพื่อน', 'ครอบครัว'])
+  expect((await rows(min)).map(r => [r.source_id, r.created_by]).sort()).toEqual([['a', friend.id], ['b', friend.id], ['c', min.id], ['d', min.id]].sort())
+  expect((await rows(min)).filter(r => r.group_id === gang)).toHaveLength(2)
+  expect((await listed(page)).map(t => [t.id, t.note])).toEqual([['b', 'ของมิน']])
+  expect(await ids(page, 'trips.moved')).toEqual(['a', 'c', 'd'])
+
+  // as advised: a copy of one's own in the private group
+  await expect(result(page)).toContainText('แล้วเลือก ส่วนตัว')
+  await pause(page)
+  await button(page, 'เลือกกลุ่มอีกครั้ง').click()
+  await target(page, 'แก๊งเพื่อน').selectOption({ label: 'ส่วนตัว' })
+  await pause(page)
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 1 ทริป')
+  expect((await rows(min)).filter(r => r.source_id === 'b').map(r => [r.created_by, r.note]).sort()).toEqual([[friend.id, 'ฝน\nตก'], [min.id, 'ของมิน']].sort())
+  expect(await listed(page)).toEqual([])
+  await first.context().close()
+  await page.context().close()
+})
+
+test('the same file into the shared group itself, by its trips and by the ids of an account backup; a private target asks for copies', async ({ browser }) => {
+  const friend = await signUp('ต้น'), gang = await share(friend, 'แก๊งดำน้ำ', 'sky', min), same = { group_id: gang, people: ['นิด', 'ต้น'], stops: ['ปัว'], note: 'ฝน\nตก' }
+  await put(friend, 'ทริป a', { source_id: 'a', ...same })
+  const other = await put(friend, 'ทริป x', { source_id: 'elsewhere', ...same })
+  const file = [trip('a'), trip(other.id, 'friends', { title: 'ทริป x' }), trip('n')]
+  let page = await start(browser, min, file)
+  await target(page, 'แก๊งเพื่อน').selectOption({ label: 'แก๊งดำน้ำ' })
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 1 ทริป')
+  await expect(result(page)).toContainText('อยู่ในบัญชีก่อนแล้ว 2 ทริป และยังอยู่ที่เดิม: แก๊งดำน้ำ 2 ทริป')
+  expect(await titles(friend)).toEqual(['ทริป a', 'ทริป n', 'ทริป x'])
+  await page.context().close()
+
+  page = await start(browser, min, file.slice(0, 2).map(t => ({ ...t, group: 'solo' })))
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 2 ทริป')
+  expect((await rows(min)).filter(r => r.group_id === min.home).map(r => r.title)).toEqual(['ทริป a', 'ทริป x'])
+  await page.context().close()
+})
+
+// ---------- who will see them
+test('somebody joins between showing and pressing: nothing is sent, the screen names them and asks again', async ({ browser }) => {
+  const friend = await signUp('ต้น'), gang = await share(min, 'แก๊งเพื่อน', 'friends')
+  const page = await start(browser, min), posts: string[] = []
+  page.on('request', r => { if (r.method() === 'POST' && r.url().startsWith(API)) posts.push(r.url()) })
+  await expect(card(page, 'แก๊งเพื่อน')).toContainText('ตอนนี้เห็นเฉพาะคุณ')
+  await join(min, gang, friend)
+  // the second tap of an impatient person: what is new has not been read yet
+  await page.evaluate(`new MutationObserver((_, o) => {
+    if (!document.querySelector('.move [role=alert]')) return
+    o.disconnect()
+    setTimeout(() => { document.querySelector('.move .primary').click(); window.tapped = true }, 100)
+  }).observe(document.body, { subtree: true, childList: true })`)
+  await go(page).click()
+  await expect.poll(() => page.evaluate('window.tapped')).toBe(true)
+  await page.waitForTimeout(500)
+  await expect(alert(page)).toContainText(CHANGED)
+  await expect(card(page, 'แก๊งเพื่อน')).toContainText('คนที่จะเห็น: คุณ, ต้น')
+  expect(posts).toEqual([])
+  expect(await stored(page)).toBe(JSON.stringify(THREE))
+  await pause(page)
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 3 ทริป')
+  expect(await titles(friend)).toEqual(['ทริป a'])
+  await page.context().close()
+})
+
+test('a group of that kind made elsewhere meanwhile is used unasked only while nobody else sees it, and one that is gone is not', async ({ browser }) => {
+  const friend = await signUp('ต้น'), gone = await share(friend, 'แก๊งดำน้ำ', 'sky', min)
+  const page = await start(browser, min)
+  await target(page, 'ครอบครัว').selectOption({ label: 'แก๊งดำน้ำ' })
+  await share(min, 'แก๊งเพื่อน', 'friends', friend)
+  await go(page).click()
+  await expect(alert(page)).toContainText(CHANGED)
+  await expect(target(page, 'แก๊งเพื่อน')).not.toHaveValue('new')
+  await expect(card(page, 'แก๊งเพื่อน')).toContainText('คนที่จะเห็น: คุณ, ต้น')
+  expect(await rows(min)).toEqual([])
+  await target(page, 'แก๊งเพื่อน').selectOption({ label: 'ส่วนตัว' })
+
+  await call(friend, 'DELETE', `/rest/v1/groups?id=eq.${gone}`)
+  await pause(page)
+  await go(page).click()
+  await expect(alert(page)).toContainText(CHANGED)
+  await expect(target(page, 'ครอบครัว')).toHaveValue('new')
+  expect(await rows(min)).toEqual([])
+
+  const mine = await share(min, 'ครอบครัว', 'family') // by another device of this person
+  await pause(page)
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 3 ทริป')
+  expect((await rows(min)).map(r => r.group_id)).toEqual([min.home, mine, min.home])
+  await page.context().close()
+})
+
+test('somebody joins while a new group is being made, or after a move has stopped: the rest is not sent unasked', async ({ browser }) => {
+  const friend = await signUp('ต้น')
+  const page = await start(browser, min, [trip('a'), trip('b'), trip('c')])
+  await page.route(`${API}/rest/v1/rpc/create_group`, async route => {
+    const answer = await route.fetch()
+    await join(min, (await answer.json()).id, friend)
+    return route.fulfill({ response: answer })
+  })
+  await go(page).click()
+  await expect(alert(page)).toContainText(CHANGED)
+  await expect(card(page, 'แก๊งเพื่อน')).toContainText('คนที่จะเห็น: คุณ, ต้น')
+  expect(await rows(min)).toEqual([])
+
+  const third = await signUp('นิด'), [, gang] = await groups(min)
+  await page.route(TRIPS, route => (route.request().method() === 'POST' && route.request().postDataJSON().source_id === 'b' ? route.abort() : route.fallback()))
+  await pause(page)
+  await go(page).click()
+  await expect(alert(page)).toContainText(OFFLINE)
+  await page.unroute(TRIPS)
+  await join(min, gang.id, third)
+  await pause(page)
+  await go(page).click()
+  await expect(alert(page)).toContainText(CHANGED)
+  await expect(card(page, 'แก๊งเพื่อน')).toContainText('คนที่จะเห็น: คุณ, ต้น, นิด')
+  expect(await titles(min)).toEqual(['ทริป a'])
+  await pause(page)
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 2 ทริป')
+  await page.context().close()
+})
+
+test('a stopped move and then another target: the screen names the group that holds what was sent', async ({ browser }) => {
+  const friend = await signUp('ต้น')
+  await share(min, 'แก๊งเพื่อน', 'friends', friend)
+  const page = await start(browser, min, [trip('a'), trip('b'), trip('c')])
+  await page.route(TRIPS, route => (route.request().method() === 'POST' && route.request().postDataJSON().source_id === 'c' ? route.abort() : route.fallback()))
+  await go(page).click()
+  await expect(alert(page)).toContainText(OFFLINE)
+  await page.unroute(TRIPS)
+  await target(page, 'แก๊งเพื่อน').selectOption({ label: 'ส่วนตัว' })
+  await expect(card(page, 'แก๊งเพื่อน')).toContainText('2 ทริปอยู่ในบัญชีแล้ว และจะอยู่ที่เดิม: แก๊งเพื่อน 2 ทริป')
+  await pause(page)
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 1 ทริป')
+  await expect(result(page)).toContainText('อยู่ในบัญชีก่อนแล้ว 2 ทริป และยังอยู่ที่เดิม: แก๊งเพื่อน 2 ทริป')
+  expect(await titles(friend)).toEqual(['ทริป a', 'ทริป b'])
+  await page.context().close()
+})
+
+test('a stopped move whose rest cannot be looked at: with another target it asks before it goes on', async ({ browser }) => {
+  const page = await start(browser, min, [trip('a'), trip('b'), trip('c')])
+  let down = false
+  await page.route(REST, route => {
+    if (route.request().method() === 'POST' && route.request().url().includes('/trips') && route.request().postDataJSON().source_id === 'c') down = true
+    return down ? route.abort() : route.fallback()
+  })
+  await go(page).click()
+  await expect(alert(page)).toContainText(OFFLINE)
+  await page.waitForTimeout(500)
+  await target(page, 'แก๊งเพื่อน').selectOption({ label: 'ส่วนตัว' })
+  await page.unroute(REST)
+  await pause(page)
+  await go(page).click()
+  await expect(alert(page)).toContainText(CHANGED)
+  await expect(card(page, 'แก๊งเพื่อน')).toContainText('2 ทริปอยู่ในบัญชีแล้ว และจะอยู่ที่เดิม: แก๊งเพื่อน 2 ทริป')
+  expect(await titles(min)).toEqual(['ทริป a', 'ทริป b'])
+  await page.context().close()
+})
+
+test('groups of one name can be told apart', async ({ browser }) => {
+  const friend = await signUp('ต้น'), one = await share(min, 'ทะเล', 'sky')
+  await share(min, 'ทะเล', 'sky')
+  await share(friend, 'ทะเล', 'sky', min)
+  await share(min, 'ภูเขา', 'sky')
+  await put(min, 'เก่า', { group_id: one })
+  const page = await start(browser, min), names = await target(page, 'แก๊งเพื่อน').getByRole('option').allTextContents()
+  expect(names).toEqual(['สร้างกลุ่มใหม่ แก๊งเพื่อน', 'ส่วนตัว', 'ทะเล (เฉพาะคุณ, 1 ทริป)', 'ทะเล (เฉพาะคุณ, 0 ทริป)', 'ทะเล (คุณ, ต้น, 0 ทริป)', 'ภูเขา'])
+  await page.context().close()
+})
+
+test('progress is said a few times, not at every trip, with a line to keep the page open', async ({ browser }) => {
+  const page = await start(browser, min, Array.from({ length: 20 }, (_, i) => trip(`n${i}`, 'solo')))
+  await page.evaluate(`{ const live = document.querySelector('.move [role=status]'); window.said = []
+    new MutationObserver(() => said.at(-1) !== live.textContent && said.push(live.textContent)).observe(live, { childList: true, subtree: true, characterData: true }) }`)
+  let told = false
+  await page.route(TRIPS, async route => {
+    if (route.request().method() === 'POST' && !told) told = await page.getByText('เปิดหน้านี้ไว้จนกว่าจะย้ายเสร็จ').isVisible()
+    return route.fallback()
+  })
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 20 ทริป')
+  expect(told).toBe(true)
+  expect((await page.evaluate<string[]>('said')).filter(Boolean)).toEqual(['เริ่มย้ายแล้ว', 'ย้ายแล้ว 25%', 'ย้ายแล้ว 50%', 'ย้ายแล้ว 75%', 'ย้ายแล้ว 100%'])
+  await page.context().close()
+})
+
+// ---------- advice that is followed
+const save = (page: Page) => button(page, 'บันทึกการแก้ไข')
+test('other details in the account: the screen says which, the trip opens from there, and once they are equal it counts as moved', async ({ browser }) => {
+  await put(min, 'ทริป a', { source_id: 'a', people: ['นิด', 'ต้น'], stops: ['ปัว'], note: 'เก่า' })
+  const page = await start(browser, min, [trip('a', 'solo', { note: 'ใหม่' }), trip('b', 'solo')]), tab = await page.context().newPage()
+  await open(tab)
+  await page.route(TRIPS, async route => { // edited while it moves
+    if (route.request().method() === 'POST') await tab.evaluate(`{ const t = JSON.parse(localStorage.trips); t[1].note = 'แก้ระหว่างย้าย'; localStorage.trips = JSON.stringify(t) }`)
+    return route.fallback()
+  })
+  await go(page).click()
+  await expect(result(page).getByRole('listitem')).toHaveText(/ทริป a.*บันทึกในเครื่องนี้: ใหม่/)
+  await expect(result(page)).not.toContainText('ออกจากระบบ')
+  await page.unroute(TRIPS)
+  await tab.close()
+
+  await pause(page)
+  await button(page, 'ย้ายที่เหลือ').click()
+  await pause(page)
+  await go(page).click()
+  const items = result(page).getByRole('listitem')
+  await expect(items).toHaveText([/ทริป a.*บันทึกในเครื่องนี้: ใหม่/, /ทริป b.*บันทึกในเครื่องนี้: แก้ระหว่างย้าย/])
+  for (const [title, note] of [['ทริป a', 'ใหม่'], ['ทริป b', 'แก้ระหว่างย้าย']]) {
+    await pause(page)
+    await items.filter({ hasText: title }).getByRole('link', { name: 'เปิดทริปในบัญชี' }).click()
+    await expect(heading(page)).toHaveText(title)
+    await button(page, 'ตัวเลือกของทริป').click()
+    await button(page, 'แก้ไข').click()
+    await page.getByLabel('บันทึก', { exact: true }).fill(note)
+    await pause(page)
+    await save(page).click()
+    await expect(heading(page)).toHaveText(title)
+    await open(page, '/account/move')
+    await go(page).click()
+    await expect(result(page)).toContainText('อยู่ในบัญชีก่อนแล้ว 1 ทริป และยังอยู่ที่เดิม: ส่วนตัว 1 ทริป')
+  }
+  expect(await listed(page)).toEqual([])
+  expect(await rows(min)).toHaveLength(2)
+  await page.context().close()
+})
+
+test('put out of the group in the middle: another group can be chosen, and takes the rest', async ({ browser }) => {
+  const friend = await signUp('ต้น'), gang = await share(friend, 'แก๊งดำน้ำ', 'sky', min), page = await start(browser, min, [trip('a'), trip('b'), trip('c')])
+  await target(page, 'แก๊งเพื่อน').selectOption({ label: 'แก๊งดำน้ำ' })
+  await page.route(TRIPS, async route => {
+    if (route.request().method() === 'POST' && route.request().postDataJSON().source_id === 'b') await call(friend, 'POST', '/rest/v1/rpc/remove_member', { group_id: gang, user_id: min.id })
+    return route.fallback()
+  })
+  await go(page).click()
+  const items = result(page).getByRole('listitem')
+  await expect(items).toHaveText([/ทริป b.*กลุ่มที่เลือกไม่รับทริปนี้/, /ทริป c.*กลุ่มที่เลือกไม่รับทริปนี้/, /ทริป a/])
+  expect(await ids(page)).toEqual(['a', 'b', 'c'])
+  await page.unroute(TRIPS)
+  await pause(page)
+  await button(page, 'เลือกกลุ่มอีกครั้ง').click()
+  await expect(target(page, 'แก๊งเพื่อน')).toHaveValue('new')
+  await pause(page)
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 2 ทริป')
+  // a is in the group that was left: nothing can be done about it here, and nothing is advised
+  await expect(items).toHaveText(/ทริป a.*กลุ่มที่คุณออกมาแล้ว/)
+  await expect(result(page)).toContainText('ยังอยู่ในเครื่องนี้ครบ')
+  await expect(result(page)).not.toContainText('ออกจากระบบ')
+  await expect(button(page, 'เลือกกลุ่มอีกครั้ง')).toHaveCount(0)
+  expect(await ids(page)).toEqual(['a'])
+  await page.context().close()
+})
+
+test('what the database refuses can be put right on the device as told, and what cannot is said to be safe', async ({ browser }) => {
+  const long = 'x'.repeat(101), page = await start(browser, min, [trip('a', 'solo', { note: 'เสีย\0' }), trip(long, 'solo', { title: 'รหัสยาว' })])
+  await go(page).click()
+  await expect(result(page).getByRole('listitem')).toHaveText([/ทริป a.*บันทึกมีตัวอักษรที่เสียอยู่/, /รหัสยาว.*รหัสของทริปใช้กับบัญชีไม่ได้/])
+  await expect(result(page)).toContainText('ออกจากระบบ แก้ทริปในเครื่องนี้')
+  await expect(result(page)).toContainText('ยังอยู่ในเครื่องนี้ครบ')
+  await pause(page)
+  await button(page, 'ดูแผนที่').click()
+  await pause(page)
+  await button(page, 'บัญชีของ มิน').click()
+  await pause(page)
+  await button(page, 'ออกจากระบบ').click()
+  await expect(button(page, 'เข้าสู่ระบบ').first()).toBeVisible()
+  await open(page, '/t/a/edit')
+  await page.getByLabel('บันทึก', { exact: true }).fill('ดีแล้ว')
+  await save(page).click()
+  await expect(heading(page)).toHaveText('ทริป a')
+  await google(page, min)
+  await open(page, '/account/move')
+  await button(page, 'เข้าสู่ระบบด้วย Google').click()
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 1 ทริป')
+  expect(await ids(page)).toEqual([long])
   await page.context().close()
 })
 

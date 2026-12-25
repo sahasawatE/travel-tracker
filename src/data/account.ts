@@ -2,7 +2,7 @@ import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { COLORS } from '../map/render.ts'
 import type { Database } from './database.types.ts'
 import type { Group } from './groups.ts'
-import { unfit } from './move.ts'
+import { BAD_ID, unfit } from './move.ts'
 import { isTrip, type Trip } from './trips.ts'
 
 // Everything that talks to Supabase. Loaded only once somebody signs in, see useTrips.ts.
@@ -245,64 +245,113 @@ function asOne() {
   } }
 }
 
-export type Plan = { groups: Group[]; viewers: Map<string, Me[]> } // viewers: who sees the trips of each group
-export async function loadPlan(): Promise<Plan> {
+export type Seen = { groups: Group[]; viewers: Map<string, Me[]> } // viewers: who sees the trips of each group
+export type Plan = Seen & { rows: Map<string, Row[]>; sizes: Map<string, number> } // rows: by their own id and by that of the device; sizes: how many each group holds
+async function loadSeen(): Promise<Seen> {
   // shortcut: one answer holds 1,000 memberships, read them in pages when groups grow that large
   const [groups, members] = await Promise.all([loadGroups(), within(ask => ask(() => client.from('members').select('group_id, profiles(id, name)').order('joined_at')))])
   const viewers = new Map<string, Me[]>()
   for (const { group_id, profiles } of members) viewers.set(group_id, [...viewers.get(group_id) ?? [], profiles])
   return { groups, viewers }
 }
-
-export const ownLike = ({ name, color }: Pick<Group, 'name' | 'color'>, groups: Group[], me: string) => groups.find(g => g.owner === me && !g.private && g.name === name && g.color === color)
-
-/**
- * The id of the shared group that this person has with that name and colour. Made only when a look has just shown that there is none,
- * so after a lost answer the next try finds what the first one made. groups come oldest first: were there two, all trips would go to one.
- */
-export async function groupFor(like: Pick<Group, 'name' | 'color'>): Promise<string> {
-  const { me, step } = asOne(), find = async () => ownLike(like, await step(loadGroups), me)?.id
-  const there = await find()
-  if (there) return there
-  await step(() => within(ask => ask(() => client.rpc('create_group', { name: like.name, color: like.color }))))
-  const made = await find()
-  if (!made) throw 'offline'
-  return made
+async function loadPlaces(): Promise<Pick<Plan, 'rows' | 'sizes'>> {
+  const rows = new Map<string, Row[]>(), sizes = new Map<string, number>()
+  for (const row of await loadRows()) {
+    sizes.set(row.group_id, (sizes.get(row.group_id) ?? 0) + 1)
+    for (const id of new Set([row.id, row.source_id])) rows.set(id, [...rows.get(id) ?? [], row])
+  }
+  return { rows, sizes }
+}
+export async function loadPlan(): Promise<Plan> {
+  const [seen, places] = await Promise.all([loadSeen(), loadPlaces()])
+  return { ...seen, ...places }
 }
 
-export type Moved = { moved: number; already: number; failed: (Trip & { why: string; full?: true })[] } // full: its group is, and there is nothing wrong with the trip
+export type Target = string | Pick<Group, 'name' | 'color'> // the id of a group, or what a new one is to be like
+export type Targets = Record<string, Target> // for each group of the device
+/** The oldest: were there two of one kind, all trips would go to one. */
+export const ownLike = ({ name, color }: Pick<Group, 'name' | 'color'>, groups: Group[], me: string) => groups.find(g => g.owner === me && !g.private && g.name === name && g.color === color)
+const groupOfTarget = (target: Target, groups: Group[], me: string) => typeof target === 'string' ? groups.find(g => g.id === target) : ownLike(target, groups, me)
+export const othersIn = (group: Group | undefined, { viewers }: Seen, me: string) => (viewers.get(group?.id ?? '') ?? []).filter(p => p.id !== me)
+
+const same = (trip: Trip, row: Row) => contentOf(toRow({ ...trip, group: row.group_id })) === contentOf(row)
 /**
- * Puts trips of the device into the account; to: the account group for each group of the device. Safe to repeat.
- * Whatever the answers said, only what a last reading shows with equal content counts as moved or already there. Any failure of the connection ends it, and then nothing counts.
+ * The row that this trip is already, one with equal content first. By the id of the row too: that is what a trip from a backup file of the account has.
+ * Those of others count, as two people may have one file; but not for the private group, where a person asks for a copy of their own.
  */
-export async function moveTrips(trips: Trip[], to: Record<string, string>, { signal, onStep }: { signal?: AbortSignal; onStep?: (done: number) => void } = {}): Promise<Moved> {
-  const { me, step } = asOne()
-  // by the id of the row too: that is what a trip from a backup file of the account has
-  const find = (rows: Row[], t: Trip) => rows.find(r => r.id === t.id || (r.created_by === me && r.source_id === t.id))
-  const before = await step(loadRows), full = new Set<string>(), result: Moved = { moved: 0, already: 0, failed: [] }
-  const refused = new Map<Trip, Pick<Moved['failed'][number], 'why' | 'full'>>()
+function rowOf(trip: Trip, to: Targets, { groups }: Seen, rows: Plan['rows'], me: string): Row | undefined {
+  const own = groupOfTarget(to[trip.group], groups, me)?.private, found = (rows.get(trip.id) ?? []).filter(r => r.created_by === me || !own)
+  return found.find(r => same(trip, r)) ?? found.find(r => r.created_by === me) ?? found[0]
+}
+/** How many of the trips each group of the account holds already. elsewhere: only those that would have gone to another. */
+export function placed(trips: Trip[], to: Targets, plan: Plan, me: string, elsewhere = false): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const trip of trips) {
+    const row = rowOf(trip, to, plan, plan.rows, me)
+    if (!row || !same(trip, row) || (elsewhere && row.group_id === groupOfTarget(to[trip.group], plan.groups, me)?.id)) continue
+    counts.set(row.group_id, (counts.get(row.group_id) ?? 0) + 1)
+  }
+  return counts
+}
+
+/** Whether exactly those whom the screen has named would see the trips. For a new group it has named nobody, and one that is there by now is held to that. */
+export function seenAsShown(to: Targets, shown: Seen, now: Seen, me: string): boolean {
+  const names = (group: Group | undefined, seen: Seen) => othersIn(group, seen, me).map(p => p.id).sort().join()
+  return Object.values(to).every(target => {
+    const group = groupOfTarget(target, now.groups, me)
+    return typeof target === 'string' ? group && names(group, now) === names(group, shown) : !names(group, now)
+  })
+}
+
+/** What helps, if anything does. edit: another version on the device. differs: another one in the account. theirs: the same, of somebody else. target: another group. left: it is where this person sees it no more. */
+export type Kind = 'edit' | 'differs' | 'theirs' | 'target' | 'full' | 'again' | 'left' | 'stuck'
+export type Refused = Trip & { kind: Kind; why?: string; there?: AccountTrip } // there: the one in the account
+export type Moved = { moved: number; already: Map<string, number>; failed: Refused[]; seen: Seen } // already: how many each group held before
+/**
+ * Puts trips of the device into the account. Safe to repeat: a group is made only when a look has just shown that there is none of its kind, and a trip is sent only when it is not there.
+ * Whatever the answers said, only what a last reading shows with equal content counts as moved or already there. Any failure of the connection ends it, and then nothing counts.
+ * shown: what the person has read. When that is no longer so nothing is sent, and the answer is what to show instead.
+ */
+export async function moveTrips(trips: Trip[], to: Targets, shown: Plan, { signal, onStep }: { signal?: AbortSignal; onStep?: (done: number) => void } = {}): Promise<Moved | Plan> {
+  const { me, step } = asOne(), before = await step(loadPlan)
+  const elsewhere = (plan: Plan) => JSON.stringify([...placed(trips, to, plan, me, true)].sort())
+  if (!seenAsShown(to, shown, before, me) || elsewhere(before) !== elsewhere(shown)) return before
+  let seen: Seen = before
+  const isThere = (trip: Trip) => rowOf(trip, to, before, before.rows, me)
+  for (const target of new Set(trips.filter(t => !unfit(t) && !isThere(t)).map(t => to[t.group]))) {
+    if (typeof target === 'string' || ownLike(target, seen.groups, me)) continue
+    if (signal?.aborted) throw 'offline'
+    await step(() => within(ask => ask(() => client.rpc('create_group', { name: target.name, color: target.color }))))
+    seen = await step(loadSeen)
+    if (!ownLike(target, seen.groups, me)) throw 'offline'
+  }
+  if (!seenAsShown(to, shown, seen, me)) return { ...before, ...seen }
+
+  const full = new Set<string>(), refused = new Map<Trip, Pick<Refused, 'kind' | 'why'>>(), ignored = new Set<Trip>()
   // one after the other, as they were added: that is the order of trips with equal dates
   for (const [i, trip] of trips.entries()) {
     if (signal?.aborted) throw 'offline'
-    const group = to[trip.group], why = unfit(trip)
-    if (why) refused.set(trip, { why })
-    else if (!find(before, trip)) {
-      if (!full.has(group)) await step(() => within((ask, me) => insert({ ...trip, group }, me, ask))).catch(e => {
+    const why = unfit(trip)
+    if (why) refused.set(trip, { kind: why === BAD_ID ? 'stuck' : 'edit', why })
+    else if (!isThere(trip)) {
+      const { id: group, private: own } = groupOfTarget(to[trip.group], seen.groups, me)!
+      if (!full.has(group)) await step(() => within((ask, me) => insert({ ...trip, group }, me, ask))).then(rows => rows.length || ignored.add(trip), e => {
         if (e === 'full') full.add(group)
-        else if (e === 'denied') refused.set(trip, { why: 'บัญชีไม่รับทริปนี้ หรือคุณไม่มีสิทธิ์ในกลุ่มที่เลือก' })
+        else if (e === 'denied') refused.set(trip, own ? { kind: 'stuck', why: 'บัญชีไม่รับทริปนี้' } : { kind: 'target' })
         else throw e
       })
-      if (full.has(group)) refused.set(trip, { why: 'กลุ่มที่เลือกเต็มแล้ว', full: true })
+      if (full.has(group)) refused.set(trip, { kind: 'full' })
     }
     onStep?.(i + 1)
   }
-  const after = await step(loadRows)
+  const { rows } = await step(loadPlaces), result: Moved = { moved: 0, already: new Map(), failed: [], seen }
   for (const trip of trips) {
-    const row = find(after, trip), no = refused.get(trip)
+    const row = rowOf(trip, to, seen, rows, me), there = row && fromRow(row), no = refused.get(trip)
     if (no) result.failed.push({ ...trip, ...no })
-    else if (!row) result.failed.push({ ...trip, why: 'ไม่เห็นทริปนี้ในบัญชีหลังย้าย อาจอยู่ในกลุ่มที่คุณออกมาแล้ว' })
-    else if (contentOf(toRow({ ...trip, group: row.group_id })) !== contentOf(row)) result.failed.push({ ...trip, why: 'ในบัญชีมีทริปนี้อยู่แล้ว แต่ข้อมูลไม่ตรงกัน' })
-    else if (find(before, trip)) result.already++
+    else if (!row) result.failed.push({ ...trip, kind: ignored.has(trip) ? 'left' : 'again' }) // nothing was added as it is there, yet it is not seen
+    else if (!there) result.failed.push({ ...trip, kind: 'stuck', why: 'แอปนี้อ่านฉบับในบัญชีไม่ได้' })
+    else if (!same(trip, row)) result.failed.push({ ...trip, kind: row.created_by === me ? 'differs' : 'theirs', there })
+    else if (isThere(trip)) result.already.set(row.group_id, (result.already.get(row.group_id) ?? 0) + 1)
     else result.moved++
   }
   return result

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { digest, lastDownloaded, noteDownload } from './backup.ts'
-import { putAside, unfit } from './move.ts'
+import { BAD_ID, putAside, unfit } from './move.ts'
 import { loadTrips, type Trip } from './trips.ts'
 
 const trip = (id: string, over: Partial<Trip> = {}): Trip =>
@@ -85,6 +85,13 @@ test('trips that cannot be read stay in their copy, and a moved list that cannot
   expect(copies.sort()).toEqual(['earlier', raw, '{oops'].sort())
 })
 
+test('what is no trip in the moved list keeps nothing from leaving, and stays in it', () => {
+  const odd = [null, 7, 'x', [], {}, { id: 'half' }], s = storage({ trips: JSON.stringify([trip('a'), trip('b')]), 'trips.moved': JSON.stringify(odd) })
+  expect(putAside(s, [trip('a')], 'me')).toBe(true)
+  expect(ids(s, 'trips')).toEqual(['b'])
+  expect(list(s, 'trips.moved')).toEqual([...odd, { ...trip('a'), movedTo: 'me' }])
+})
+
 test('two trips with one id in the storage are told apart as the app shows them', () => {
   const s = storage({ trips: JSON.stringify([trip('x', { title: '1' }), trip('x', { title: '2' })]) }), [, second] = loadTrips(s).trips
   expect(putAside(s, [second], 'me')).toBe(true)
@@ -117,7 +124,7 @@ test('what the database would refuse is said in words', () => {
     [{ people: ['ก'.repeat(101)] }, 'มีชื่อคนยาวเกิน 100 ตัวอักษร'], [{ stops: ['ก'.repeat(101)] }, 'มีชื่อจุดแวะยาวเกิน 100 ตัวอักษร'],
     [{ note: 'ก'.repeat(5001) }, 'บันทึกยาวเกิน 5,000 ตัวอักษร'],
     [{ start: '0000-01-01' }, 'วันที่ไม่ถูกต้อง'], [{ end: '+010000-01' }, 'วันที่ไม่ถูกต้อง'],
-    [{ title: 'a\0' }, 'มีตัวอักษรที่เสียอยู่'], [{ people: ['\ud800'] }, 'มีตัวอักษรที่เสียอยู่'], [{ note: '\udc00' }, 'มีตัวอักษรที่เสียอยู่'], [{ id: 'a\0' }, 'มีตัวอักษรที่เสียอยู่'],
-    [{ id: 'a'.repeat(101) }, 'รหัสของทริปยาวเกินไป'],
+    [{ title: 'a\0' }, 'ชื่อทริปมีตัวอักษรที่เสียอยู่'], [{ people: ['\ud800'] }, 'ชื่อคนมีตัวอักษรที่เสียอยู่'], [{ stops: ['\ud800'] }, 'จุดแวะมีตัวอักษรที่เสียอยู่'], [{ note: '\udc00' }, 'บันทึกมีตัวอักษรที่เสียอยู่'],
+    [{ id: 'a\0' }, BAD_ID], [{ id: 'a'.repeat(101), title: '' }, BAD_ID], // first: no edit helps against it
   ] as [Partial<Trip>, string][]) expect(unfit(trip('a', over))).toBe(why)
 })

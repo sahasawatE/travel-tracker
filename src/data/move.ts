@@ -7,10 +7,12 @@ import { backUp, contentOf, KEY, MOVED_KEY, parseTrips, saveTrips, type Trip } f
 const BROKEN = /\0|\p{Surrogate}/u // half a character, or one that Postgres cannot store
 const longer = (text: string, most: number) => [...text].length > most
 
+export const BAD_ID = 'รหัสของทริปใช้กับบัญชีไม่ได้' // the one thing about a trip that no form changes
 /** Why the database would refuse this trip, by the checks of its table. undefined: it fits. */
 export function unfit({ id, title, start, end, people, stops, note }: Trip): string | undefined {
-  if ([id, title, note, ...people, ...stops].some(text => BROKEN.test(text))) return 'มีตัวอักษรที่เสียอยู่'
-  if (longer(id, 100)) return 'รหัสของทริปยาวเกินไป'
+  if (BROKEN.test(id) || longer(id, 100)) return BAD_ID
+  for (const [field, texts] of Object.entries({ ชื่อทริป: [title], ชื่อคน: people, จุดแวะ: stops, บันทึก: [note] }))
+    if (texts.some(text => BROKEN.test(text))) return `${field}มีตัวอักษรที่เสียอยู่`
   if (!title) return 'ไม่มีชื่อทริป'
   if (longer(title, 200)) return 'ชื่อทริปยาวเกิน 200 ตัวอักษร'
   if ([start, end].some(date => !/^\d{4}-/.test(date) || date < '0001')) return 'วันที่ไม่ถูกต้อง'
@@ -34,7 +36,7 @@ export function putAside(s: Storage, moved: Trip[], person: string): boolean {
       const raw = s.getItem(KEY) ?? '[]', { trips } = parseTrips(raw), out = trips.filter(t => gone.has(whole(t)))
       if (!out.length) return true
       const before = s.getItem(MOVED_KEY) ?? '[]'
-      let aside: Trip[] | undefined
+      let aside: (Trip | null)[] | undefined // whatever else is in it stays in it
       try {
         aside = JSON.parse(before)
       } catch {
@@ -44,7 +46,7 @@ export function putAside(s: Storage, moved: Trip[], person: string): boolean {
         if (!backUp(s, before)) return false
         aside = []
       }
-      const known = new Set(aside.map(whole)), fresh = out.map(t => ({ ...t, movedTo: person })).filter(t => !known.has(whole(t)))
+      const known = new Set(aside.map(t => t && whole(t))), fresh = out.map(t => ({ ...t, movedTo: person })).filter(t => !known.has(whole(t)))
       if (fresh.length) s.setItem(MOVED_KEY, JSON.stringify([...aside, ...fresh]))
       if ((s.getItem(KEY) ?? '[]') !== raw) continue // another tab has written
       const rest = trips.filter(t => !out.includes(t)), backedUp = lastDownloaded(s, trips) === digest(trips)
