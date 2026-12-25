@@ -1,5 +1,5 @@
 import { type Browser, expect, type Page, test } from '@playwright/test'
-import { API, button, call, codeFor, device, front, google, heading, keys, kept, open, pause, type Person, put, rpc, share, signUp } from './people.ts'
+import { API, button, call, codeFor, device, front, google, heading, hold, keys, kept, open, pause, type Person, put, rpc, share, signUp, to } from './people.ts'
 
 // What a person meets who is sent a link into a group.
 const DEAD = 'ลิงก์นี้ใช้ไม่ได้', JOIN = 'เข้าร่วมกลุ่ม', LATER = 'ไว้ทีหลัง'
@@ -345,6 +345,91 @@ test('the code cannot be loaded: it says so, the link is not lost, and trying ag
   await button(page, 'ลองใหม่').click()
   await expect(heading(page)).toHaveText('มินชวนคุณเข้ากลุ่มแก๊งดำน้ำ')
   await expect(page).toHaveURL('/i')
+})
+
+for (const [how, stall] of [['does not come', false], ['takes too long', true]] as const) {
+  test(`the code ${how} on the way back from Google: it says so, the invitation stays, and trying again works`, async ({ page }) => {
+    if (stall) await page.addInitScript(`{ const later = setTimeout; window.setTimeout = (job, ms, ...rest) => later(job, ms === 15000 ? 300 : ms, ...rest) }`)
+    await show(page)
+    let free = () => {}, first = true
+    await google(page, ton, async () => {
+      if (!first) return
+      first = false
+      await page.route('**/assets/account*.js', async route => {
+        if (stall) await new Promise<void>(done => { free = done })
+        await route.abort()
+      })
+    })
+    await button(page, JOIN).click()
+    await expect(page.locator('.screen:not([inert])')).toContainText('โหลดหน้านี้ไม่ได้ ตรวจอินเทอร์เน็ต')
+    await expect(page).toHaveURL('/i')
+    free()
+    await page.unroute('**/assets/account*.js')
+    await pause(page)
+    await button(page, 'ลองใหม่').click()
+    await expect(heading(page)).toHaveText('มินชวนคุณเข้ากลุ่มแก๊งดำน้ำ')
+    expect(await isIn(ton)).toBe(false)
+    await button(page, JOIN).click()
+    await expect(page).toHaveURL(`/g/${gang}`)
+    expect(await isIn(ton)).toBe(true)
+  })
+}
+
+test('left while joining: joined and told, and the person stays where they are; later is not offered meanwhile', async ({ browser, page: other }) => {
+  const page = await device(browser, ton)
+  await show(page)
+  await expect(button(page, LATER)).toBeVisible()
+  const answer = await hold(page, `${API}/rest/v1/rpc/join_group`)
+  await button(page, JOIN).click()
+  await answer.asked
+  await expect(button(page, LATER)).toHaveCount(0)
+  await to(page, '/add/TH-10')
+  await page.getByLabel('ชื่อทริป').fill('กำลังพิมพ์')
+  answer.release()
+  await expect(page.locator('main > [role=status]')).toHaveText('เข้ากลุ่ม แก๊งดำน้ำ แล้ว')
+  await page.waitForTimeout(700)
+  await expect(page).toHaveURL('/add/TH-10')
+  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('กำลังพิมพ์')
+  await expect(page.getByRole('radio', { name: 'แก๊งดำน้ำ' })).toHaveCount(1)
+  expect(await kept(page)).not.toContain(token)
+  await page.context().close()
+
+  const pim = await signUp('พิม')
+  await google(other, pim) // the join that goes on by itself
+  await show(other)
+  const second = await hold(other, `${API}/rest/v1/rpc/join_group`)
+  await button(other, JOIN).click()
+  await second.asked
+  await expect(other.locator('.invitation')).toContainText('กำลังเข้าร่วมกลุ่ม')
+  await expect(button(other, LATER)).toHaveCount(0)
+  second.release()
+  await expect(other).toHaveURL(`/g/${gang}`)
+})
+
+test('left while joining by a link that has ended meanwhile: that is told', async ({ browser }) => {
+  const page = await device(browser, ton)
+  await show(page)
+  const answer = await hold(page, `${API}/rest/v1/rpc/join_group`)
+  await button(page, JOIN).click()
+  await answer.asked
+  await to(page, '/add/TH-10')
+  await rpc(min, 'revoke_invites', { group_id: gang })
+  answer.release()
+  await expect(page.locator('main > [role=status]')).toHaveText('เข้ากลุ่มไม่ได้ ลิงก์นี้ใช้ไม่ได้แล้ว')
+  await expect(page).toHaveURL('/add/TH-10')
+  await page.context().close()
+})
+
+test('signing out takes the invitation out of the tab', async ({ browser }) => {
+  const page = await device(browser, ton)
+  await show(page)
+  expect(await kept(page)).toContain(token)
+  await to(page, '/account')
+  await pause(page)
+  await button(page, 'ออกจากระบบ').click()
+  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  expect(await kept(page)).not.toContain(token)
+  await page.context().close()
 })
 
 test('two tabs: joined in one, the other goes to the group as well; a second link in the same tab replaces the first', async ({ browser }) => {

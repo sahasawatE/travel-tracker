@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
-import { type Browser, expect, type Page, test } from '@playwright/test'
-import { API, button, call, device, front, heading, kept, open, pause, type Person, put, rpc, share, signUp, titles } from './people.ts'
+import { type Browser, expect, type Page, type Route, test } from '@playwright/test'
+import { API, button, call, device, front, heading, hold, kept, keys, open, pause, type Person, put, rpc, share, signUp, titles, to } from './people.ts'
 
 // The page of a group. The invitation is in invite.spec.ts.
 const RPC = (name: string) => `${API}/rest/v1/rpc/${name}`
@@ -133,6 +133,179 @@ test('put out, and the connection goes with the refusal: nothing of the group st
   await page.context().close()
 })
 
+test('after a lost answer only the same name and colour are said to be safe', async ({ browser }) => {
+  const page = await device(browser, min)
+  await open(page, '/g/new')
+  await page.getByLabel('ชื่อกลุ่ม').fill('แก๊ง')
+  await lose(page, RPC('create_group'), 'POST', true)
+  await button(page, 'สร้างกลุ่ม').click()
+  await expect(alert(page)).toContainText('ใช้ชื่อและสีเดิม กลุ่มจะไม่ซ้ำ')
+  await page.context().close()
+})
+
+// ---------- the answer comes when the person is elsewhere
+const title = (page: Page) => page.getByLabel('ชื่อทริป')
+async function elsewhere(page: Page) {
+  await to(page, '/add/TH-10')
+  await title(page).fill('กำลังพิมพ์')
+}
+async function undisturbed(page: Page, words: string) {
+  await expect(page.locator('main > [role=status]')).toHaveText(words)
+  await page.waitForTimeout(700) // leaving for the map would take up to half a second
+  await expect(page).toHaveURL('/add/TH-10')
+  await expect(title(page)).toHaveValue('กำลังพิมพ์')
+  await expect(page.locator('.shut')).toHaveCount(0)
+}
+test('left while a group is made: it is there and is told, and the person stays where they are', async ({ browser }) => {
+  const page = await device(browser, min)
+  await open(page, '/g/new')
+  await page.getByLabel('ชื่อกลุ่ม').fill('แก๊ง')
+  const answer = await hold(page, RPC('create_group'))
+  await button(page, 'สร้างกลุ่ม').click()
+  await answer.asked
+  await elsewhere(page)
+  answer.release()
+  await undisturbed(page, 'สร้างกลุ่ม แก๊ง แล้ว')
+  await expect(page.getByRole('radio', { name: 'แก๊ง' })).toHaveCount(1)
+  await page.context().close()
+})
+
+test('left while a group is made, back again and the same once more: there is one', async ({ browser }) => {
+  const page = await device(browser, min)
+  await open(page, '/g/new')
+  const answer = await hold(page, RPC('create_group'))
+  for (const path of ['/', '/g/new']) {
+    await page.getByLabel('ชื่อกลุ่ม').fill('แก๊ง')
+    await button(page, 'สร้างกลุ่ม').click()
+    await answer.asked
+    if (path === '/') for (const next of [path, '/g/new']) await to(page, next)
+    await pause(page)
+  }
+  answer.release()
+  await expect(heading(page)).toHaveText('แก๊ง')
+  expect(await shared(min)).toHaveLength(1)
+  await page.context().close()
+})
+
+test('left while a group is deleted: it is gone and is told, and the person stays where they are', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends'), page = await show(browser, min, gang)
+  await page.getByText('ลบกลุ่มนี้').click()
+  await page.getByLabel(/^พิมพ์ชื่อกลุ่ม/).fill('แก๊ง')
+  const answer = await hold(page, RPC('delete_group'))
+  await button(page, 'ลบกลุ่ม').click()
+  await answer.asked
+  await elsewhere(page)
+  answer.release()
+  await undisturbed(page, 'ลบกลุ่ม แก๊ง แล้ว')
+  await expect(page.getByRole('radio', { name: 'แก๊ง' })).toHaveCount(0)
+  await page.context().close()
+})
+
+test('left while leaving a group: it is gone and is told, and the person stays where they are', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, ton, gang)
+  await button(page, 'ออกจากกลุ่ม').click()
+  const answer = await hold(page, RPC('remove_member'))
+  await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
+  await answer.asked
+  await elsewhere(page)
+  answer.release()
+  await undisturbed(page, 'ออกจากกลุ่ม แก๊ง แล้ว')
+  await expect(page.getByRole('radio', { name: 'แก๊ง' })).toHaveCount(0)
+  await page.context().close()
+})
+
+test('left, and it fails: that is told as well', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, ton, gang)
+  await button(page, 'ออกจากกลุ่ม').click()
+  await lose(page, RPC('remove_member'), 'POST', false)
+  const answer = await hold(page, RPC('remove_member'))
+  await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
+  await answer.asked
+  await elsewhere(page)
+  answer.release()
+  await expect(page.locator('main > [role=status]')).toContainText(OFFLINE)
+  await expect(page).toHaveURL('/add/TH-10')
+  await page.context().close()
+})
+
+test('leaving failed, and the owner puts the person out later: that is told', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, ton, gang)
+  await button(page, 'ออกจากกลุ่ม').click()
+  await lose(page, RPC('remove_member'), 'POST', false)
+  await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
+  await expect(question(page).getByRole('alert')).toContainText(OFFLINE)
+  await page.waitForTimeout(500) // it looks whether it was done nevertheless
+  await rpc(min, 'remove_member', { group_id: gang, user_id: ton.id })
+  await front(page)
+  await expect(page.locator('.shut')).toContainText(SHUT('แก๊ง'))
+  await page.context().close()
+})
+
+test('left, but the answer and the look after it are lost: once connected it goes on by itself, and nobody else is said to have done it', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, ton, gang)
+  await button(page, 'ออกจากกลุ่ม').click()
+  const books = `${API}/rest/v1/**`, cut = (route: Route) => (route.request().method() === 'GET' ? route.abort() : route.fallback())
+  await page.route(books, cut)
+  await lose(page, RPC('remove_member'), 'POST', true)
+  await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
+  await expect(question(page).getByRole('alert')).toContainText(OFFLINE)
+  await page.waitForTimeout(500) // the look has failed too
+  await page.unroute(books, cut)
+  await front(page)
+  await expect(page).toHaveURL('/')
+  await expect(page.locator('main > [role=status]')).toHaveText('ออกจากกลุ่ม แก๊ง แล้ว')
+  await expect(page.locator('.shut')).toHaveCount(0)
+  await page.context().close()
+})
+
+// ---------- what is kept
+test('a copy that the version before has kept: its trips show without a connection, and the group waits for its people', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton)
+  await put(min, 'ในเครื่อง', { group_id: gang })
+  for (const who of [min, ton]) {
+    const page = await show(browser, who, gang)
+    await expect(page.locator('.members li')).toHaveCount(2)
+    await expect.poll(() => keys(page)).toContain('account.book')
+    // the only difference to what a85c17b writes, compared with its build; put there on the way in, when no answer to the page before can write over it
+    await page.addInitScript(`{ const book = JSON.parse(localStorage['account.book']); for (const g of book.groups) delete g.members; localStorage['account.book'] = JSON.stringify(book) }`)
+    await page.route(`${API}/**`, route => route.abort())
+    await page.reload()
+    await expect(heading(page)).toHaveText('แก๊ง')
+    await expect(screen(page)).toContainText('ต้องต่ออินเทอร์เน็ตเพื่อดูรายชื่อสมาชิก')
+    await expect(screen(page)).toContainText('1 ทริป')
+    await expect(screen(page)).not.toContainText(/สมาชิก \d|\d คน/)
+    await expect(page.getByText('ลบกลุ่มนี้')).toHaveCount(0)
+    await expect(button(page, 'เอาออก')).toHaveCount(0)
+    await to(page, '/add/TH-55')
+    await expect(page.getByLabel('ชื่อทริป')).toBeVisible()
+    await to(page, '/')
+    await expect(page.getByRole('link', { name: /ในเครื่อง/ }).first()).toBeVisible()
+    await to(page, `/g/${gang}`)
+    await expect(button(page, 'ลองใหม่')).toBeVisible()
+    await page.waitForTimeout(700) // its own try has failed
+    await page.unroute(`${API}/**`)
+    await button(page, 'ลองใหม่').click()
+    await expect(page.locator('.members li')).toHaveCount(2)
+    await expect(page.getByText('ลบกลุ่มนี้')).toHaveCount(who === min ? 1 : 0)
+    await page.context().close()
+  }
+})
+
+test('text fields have room for a tone mark above a vowel', async ({ browser }) => {
+  const gang = await share(min, 'น้ำ ปิ่น', 'friends'), page = await show(browser, min, gang)
+  for (const path of [`/g/${gang}`, '/g/new', '/account', '/add/TH-55', '/add']) {
+    await to(page, path)
+    await expect(screen(page).locator('input:not([type=radio])').first()).toBeVisible()
+    const found = await page.evaluate<[number, number][]>(`[...document.querySelectorAll('.screen:not([inert]) input:is([type=text], [type=search], :not([type]))')].map(e => [parseFloat(getComputedStyle(e).lineHeight) / parseFloat(getComputedStyle(e).fontSize), e.offsetHeight])`)
+    expect(found.length).toBeGreaterThan(0)
+    for (const [line, height] of found) {
+      expect(line, path).toBeGreaterThanOrEqual(1.7) // measured with this font: less cuts the mark of น้ำ
+      expect(height, path).toBeLessThanOrEqual(50)
+    }
+  }
+  await page.context().close()
+})
+
 test('ten groups are enough', async ({ browser }) => {
   for (let i = 0; i < 9; i++) await share(min, `กลุ่ม ${i}`, 'sky')
   const page = await device(browser, min)
@@ -178,7 +351,7 @@ test('a member sees the people and no control of the owner, and the database ref
 test('a page that takes a member for the owner gets nothing done, in their group or in one of others', async ({ browser }) => {
   const pim = await signUp('พิม'), gang = await share(min, 'แก๊ง', 'friends', ton, pim)
   await put(min, 'ของมิน', { group_id: gang })
-  const forged = async (route: import('@playwright/test').Route) => {
+  const forged = async (route: Route) => {
     if (route.request().method() !== 'GET') return route.fallback()
     const response = await route.fetch()
     return route.fulfill({ response, json: (await response.json()).map((g: Group) => ({ ...g, owner: ton.id })) })
@@ -214,6 +387,7 @@ test('a page that takes a member for the owner gets nothing done, in their group
     if (url === 'groups?') expect(await response.json()).toEqual([])
     else expect(response.status(), url).toBe(403)
     await expect(alert(page).first(), url).toBeVisible()
+    await page.unrouteAll({ behavior: 'ignoreErrors' }) // it may be looking again whether it was done
     await page.context().close()
   }
   expect(await shared(min)).toMatchObject([{ id: gang, name: 'แก๊ง' }])
@@ -362,8 +536,10 @@ for (const answered of [false, true]) {
     await button(page, 'ออกจากกลุ่ม').click()
     await lose(page, RPC('remove_member'), 'POST', answered)
     await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
-    await expect(question(page).getByRole('alert')).toContainText(OFFLINE)
-    await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
+    if (!answered) {
+      await expect(question(page).getByRole('alert')).toContainText(OFFLINE)
+      await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
+    } // else a look finds that it is done
     await expect(page).toHaveURL('/')
     expect((await shared(ton)).map(g => g.id)).toEqual([other])
     await expect(page.getByText('ไม่เปิดให้คุณแล้ว')).toHaveCount(0)
@@ -376,8 +552,10 @@ for (const answered of [false, true]) {
     await page.getByLabel(/^พิมพ์ชื่อกลุ่ม/).fill('แก๊ง')
     await lose(page, RPC('delete_group'), 'POST', answered)
     await button(page, 'ลบกลุ่ม').click()
-    await expect(alert(page)).toContainText(OFFLINE)
-    await button(page, 'ลบกลุ่ม').click()
+    if (!answered) {
+      await expect(alert(page)).toContainText(OFFLINE)
+      await button(page, 'ลบกลุ่ม').click()
+    }
     await expect(page).toHaveURL('/')
     expect((await shared(min)).map(g => g.id)).toEqual([other])
     await expect(page.getByText('ไม่เปิดให้คุณแล้ว')).toHaveCount(0)
@@ -406,6 +584,7 @@ test('removing one of two people with the same name: the right one goes, their t
   await pause(page)
   await question(page).getByRole('button', { name: 'เอาออก' }).click()
   await expect(page.locator('.members li')).toHaveCount(2)
+  await expect(heading(page)).toBeFocused()
   expect(await people(min, gang)).toEqual([min.id, ton.id].sort())
   expect(await titles(min)).toEqual(['ทริปของแฝด', 'อีกทริปของแฝด'])
   expect(await titles(twin)).toEqual([])

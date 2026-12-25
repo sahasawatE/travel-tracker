@@ -38,7 +38,7 @@ export const REFUSALS = {
     'signed-out': 'ยังไม่ได้เปลี่ยนชื่อ ต้องเข้าสู่ระบบอีกครั้งก่อน',
   },
   create: {
-    offline: `ยังไม่รู้ว่าสร้างแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง กลุ่มจะไม่ซ้ำ ${LATER}`,
+    offline: `ยังไม่รู้ว่าสร้างแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ถ้าใช้ชื่อและสีเดิม กลุ่มจะไม่ซ้ำ ${LATER}`,
     earlier: 'คุณมีกลุ่มชื่อและสีนี้อยู่แล้ว เปลี่ยนชื่อหรือสี หรือเปิดกลุ่มเดิมจากหน้าบัญชี',
     denied: 'ใช้ชื่อนี้ไม่ได้ ลองชื่ออื่น',
     'signed-out': 'ยังไม่ได้สร้าง ต้องเข้าสู่ระบบอีกครั้งก่อน',
@@ -92,6 +92,7 @@ export function actAs(id: string) {
   who = id
   sent.clear()
   asked.clear()
+  making.clear()
 }
 export const onSignedOut = (listener: () => void) => void client.auth.onAuthStateChange(event => {
   if (event === 'SIGNED_OUT') listener()
@@ -389,9 +390,16 @@ export async function moveTrips(trips: Trip[], to: Targets, shown: Plan, { signa
 
 // ---------- groups
 const asked = new Set<string>() // kinds of groups that were to be made, with no answer yet
+const making = new Map<string, Promise<string>>() // those under way: the form may be left, opened again and sent once more meanwhile
 /** Gives its id. A repeated press finds the group of the one before it. One that was there already is not taken for it: others may be in that one. */
-export async function createGroup(name: string, color: Group['color']): Promise<string> {
-  const { me, step } = asOne(), kind = { name: cleanName(name), color }, key = color + kind.name
+export function createGroup(name: string, color: Group['color']): Promise<string> {
+  const kind = { name: cleanName(name), color }, key = color + kind.name
+  const job = making.get(key) ?? createOnce(kind, key).finally(() => making.delete(key))
+  making.set(key, job)
+  return job
+}
+async function createOnce(kind: Pick<Group, 'name' | 'color'>, key: string) {
+  const { me, step } = asOne()
   const there = ownLike(kind, await step(loadGroups), me)
   if (there && (!asked.has(key) || there.members!.length > 1)) throw 'earlier'
   asked.add(key)

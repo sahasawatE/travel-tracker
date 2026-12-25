@@ -924,6 +924,10 @@ legend {
   font-size: 16px; /* smaller, and iOS zooms the page in on focus */
 }
 
+.add input {
+  line-height: 1.8; /* less cuts a tone mark above a vowel */
+}
+
 .add ::placeholder {
   color: var(--mute);
   opacity: 1;
@@ -1117,7 +1121,7 @@ legend {
   width: 100%;
   min-width: 0;
   min-height: 46px;
-  padding: 9px 14px;
+  padding: 7px 14px;
   border: 1.5px solid var(--field);
   border-radius: 10px;
   background: #fff;

@@ -26,7 +26,7 @@ export function InAccount({ path, data, local, backup: file, say, onSignOut }: P
   const me = data.me!, book = data.book!, still = stillOnDevice(data)
   if (path === movePath) return <MoveTrips me={me} local={local} trips={data.onDevice!.trips} recount={data.onDevice!.refresh} />
   if (path === accountPath) return <Account me={me} groups={book.groups} onDevice={still} onMove={toMove} backup={backup} onSignOut={onSignOut} />
-  if (path === '/g/new') return <NewGroup />
+  if (path === '/g/new') return <NewGroup say={say} />
   const group = book.groups.find(g => groupPath(g.id) === path)
   if (!group) return <NoGroup key={path} trouble={!!data.trouble} />
   return <GroupPage key={path} {...{ me, group, book, backup, say }} joined={hasArrived(group.id) && (

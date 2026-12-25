@@ -7,8 +7,8 @@ import { dayOf } from '../data/draft.ts'
 import type { Group, Member } from '../data/groups.ts'
 import { formatDates, visitedCount } from '../data/trips.ts'
 import type { ColorId } from '../map/render.ts'
-import { backTo, go, groupPath, leaveForMap } from '../nav.ts'
-import { ask, dropGroup, own, unreadableIn } from '../session.ts'
+import { backTo, current, go, groupPath, leaveForMap } from '../nav.ts'
+import { ask, dropGroup, quit, unreadableIn, useHere } from '../session.ts'
 import { reload } from '../useTrips.ts'
 import { Backup, type BackupProps } from './Backup.tsx'
 import { chipColors } from './colors.ts'
@@ -57,7 +57,8 @@ function NameAndColor({ name, color, busy, onName, onColor }: { name: string; co
 /** Beside the names of the groups on the map. */
 export const NewGroupChip = () => <button type="button" id="new-group" onClick={() => go('/g/new', '#new-group')}><span aria-hidden="true">+ </span>สร้างกลุ่ม</button>
 
-export function NewGroup() {
+export function NewGroup({ say }: { say: (text: string) => void }) {
+  const here = useHere()
   const [name, setName] = useState(''), [color, setColor] = useState<ColorId>('friends'), [failure, setFailure] = useState<string>(), { busy, run } = useJob()
   function make(e: FormEvent) {
     e.preventDefault()
@@ -65,9 +66,10 @@ export function NewGroup() {
     setFailure(undefined)
     void run(async () => {
       const made = await ask(code => code.createGroup(name, color), 'create', id => ({ id }))
-      if (typeof made === 'string') return setFailure(made)
+      if (typeof made === 'string') return here.current ? setFailure(made) : say(made)
       await reload()
-      backTo(groupPath(made.id))
+      if (here.current) backTo(groupPath(made.id))
+      else say(`สร้างกลุ่ม ${cleanName(name)} แล้ว`)
     })
   }
   return (
@@ -141,7 +143,7 @@ async function copy(text: Promise<string>) {
 export const LinkBox = ({ link }: { link: string }) => <input className="link" type="text" readOnly aria-label="ลิงก์ชวน" value={link} onFocus={e => e.target.select()} />
 
 /** members: the links end when somebody is removed. */
-function Links({ group, members }: { group: string; members: number }) {
+function Links({ group, members }: { group: string; members?: number }) {
   const [count, setCount] = useState<number>(), [link, setLink] = useState<string>() // link: made, but not given to anybody
   const [said, setSaid] = useState(''), [failure, setFailure] = useState<string>(), { busy, run } = useJob()
   const before = useRef(members)
@@ -151,7 +153,7 @@ function Links({ group, members }: { group: string; members: number }) {
     return found
   }
   useEffect(() => {
-    if (members < before.current) setLink(undefined)
+    if (members! < before.current!) setLink(undefined)
     before.current = members
     let here = true
     void ask(code => code.countInvites(group), 'look', n => ({ n })).then(found => here && setCount(typeof found === 'string' ? undefined : found.n))
@@ -241,8 +243,8 @@ function Looks({ group }: { group: Group }) {
 }
 
 /** trips: the ids of all of them, also of those this version cannot show. */
-function Deletion({ group, trips, onGone }: { group: Group; trips: string[]; onGone: (said: string) => void }) {
-  const people = group.members!.map(m => m.id), shown = [...trips, ...people].sort().join()
+function Deletion({ group, trips, members, onDelete }: { group: Group; trips: string[]; members: Member[]; onDelete: (people: string[]) => Promise<string | null> }) {
+  const people = members.map(m => m.id), shown = [...trips, ...people].sort().join()
   const [typed, setTyped] = useState({ text: '', of: shown }), [failure, setFailure] = useState<string>(), { busy, run } = useJob(), id = useId()
   const other = typed.of !== shown // the numbers have changed since the name was typed: it does not count for the new ones
   const text = other ? '' : typed.text
@@ -251,10 +253,8 @@ function Deletion({ group, trips, onGone }: { group: Group; trips: string[]; onG
     if (cleanName(text) !== group.name) return
     setFailure(undefined)
     void run(async () => {
-      own.add(group.id)
-      const why = await ask(code => code.deleteGroup(group.id, trips, people), 'group', () => null)
+      const why = await onDelete(people)
       if (why) setFailure(why)
-      else onGone(`ลบกลุ่ม ${group.name} แล้ว`)
     })
   }
   return (
@@ -286,28 +286,30 @@ type Props = {
 }
 
 export function GroupPage({ me, group, book, joined, backup, say }: Props) {
-  const { id, members = [] } = group, mine = group.owner === me.id
+  const { id, members } = group, mine = group.owner === me.id
   const trips = book.trips.filter(t => t.group === id), all = [...trips.map(t => t.id), ...unreadableIn(book, id)]
   const by = (person: string) => trips.filter(t => t.createdBy === person).length
   useEffect(() => void reload(), []) // who is in it may have changed since
-  function gone(text: string) {
-    leaveForMap(() => dropGroup(id))
-    say(text)
+  const isHere = () => current() === groupPath(id)
+  const end = async (job: Parameters<typeof quit>[1], text: string) => {
+    const why = await quit(id, job, () => {
+      if (isHere()) leaveForMap(() => dropGroup(id))
+      else dropGroup(id)
+      say(text)
+    })
+    if (why && !isHere()) say(why)
+    return why
   }
   const remove = async (m: Member) => {
     const why = await ask(code => code.removeMember(id, m.id), 'group', () => null)
     if (!why) {
       await reload()
       say(`เอา ${m.name} ออกจากกลุ่มแล้ว`)
-    }
+      if (document.activeElement === document.body) document.querySelector<HTMLElement>('.group h1')?.focus() // the button has gone with the member
+    } else if (!isHere()) say(why)
     return why
   }
-  const leave = async () => {
-    own.add(id)
-    const why = await ask(code => code.removeMember(id, me.id), 'group', () => null)
-    if (!why) gone(`ออกจากกลุ่ม ${group.name} แล้ว`)
-    return why
-  }
+  const leave = () => end(code => code.removeMember(id, me.id), `ออกจากกลุ่ม ${group.name} แล้ว`)
   const written = by(me.id)
   return (
     <div className="screen list account group">
@@ -323,9 +325,13 @@ export function GroupPage({ me, group, book, joined, backup, say }: Props) {
         {joined}
         {group.private && <p>กลุ่มส่วนตัว เห็นเฉพาะคุณ ชวนใครเข้ามาไม่ได้</p>}
         <section>
-          <h2>สมาชิก {members.length} คน</h2>
+          <h2>สมาชิก{members && ` ${members.length} คน`}</h2>
+          {!members && <>
+            <p>ต้องต่ออินเทอร์เน็ตเพื่อดูรายชื่อสมาชิก</p>
+            <button type="button" className="second" onClick={() => void reload()}>ลองใหม่</button>
+          </>}
           <ul className="members">
-            {members.map(m => (
+            {members?.map(m => (
               <li key={m.id}>
                 <Face name={m.name} />
                 <span className="words">
@@ -345,9 +351,9 @@ export function GroupPage({ me, group, book, joined, backup, say }: Props) {
           </ul>
         </section>
         {mine && !group.private && <>
-          <Links group={id} members={members.length} />
+          <Links group={id} members={members?.length} />
           <Looks group={group} />
-          <Deletion group={group} trips={all} onGone={gone} />
+          {members && <Deletion group={group} trips={all} members={members} onDelete={people => end(code => code.deleteGroup(id, all, people), `ลบกลุ่ม ${group.name} แล้ว`)} />}
         </>}
         {!mine && (
           <section className="leave">

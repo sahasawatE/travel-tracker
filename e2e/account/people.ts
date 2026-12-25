@@ -72,6 +72,19 @@ export async function open(page: Page, path = '/') {
   await page.goto(path)
   await expect(map(page)).toHaveAttribute('data-camera', /zoom/)
 }
+/** Another screen, as if by a link of the app: whatever dialog is open. */
+export const to = (page: Page, path: string) => page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '${path}'); dispatchEvent(new PopStateEvent('popstate'))`)
+/** Keeps the requests to url until release is called. */
+export async function hold(page: Page, url: string) {
+  let release!: () => void, ask!: () => void
+  const free = new Promise<void>(done => { release = done }), asked = new Promise<void>(done => { ask = done })
+  await page.route(url, async route => {
+    ask()
+    await free
+    await route.fallback()
+  })
+  return { asked, release }
+}
 /** The page comes back to the front. */
 export const front = (page: Page) => page.evaluate(`document.dispatchEvent(new Event('visibilitychange'))`)
 export const keys = (page: Page) => page.evaluate<string[]>('Object.keys(localStorage).sort()')

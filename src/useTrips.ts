@@ -185,16 +185,12 @@ function lastCopy(id: string): Book | undefined {
   }
 }
 /** Out of the storage at once. Where there is one, it was this tab that had left for Google, and what that way has stored is of no more use either. */
-function takeTyped() {
-  try {
-    const text = sessionStorage.getItem(TYPED)
-    sessionStorage.removeItem(TYPED)
-    if (text) forget(...underWay())
-    return text
-  } catch {
-    return null // storage is blocked
-  }
-}
+const takeTyped = () => inStorage(() => {
+  const text = sessionStorage.getItem(TYPED)
+  sessionStorage.removeItem(TYPED)
+  if (text) forget(...underWay())
+  return text
+}, null)
 /** What was typed on the device goes along into the account, without its group. */
 function typedBy(id?: string): Typed | undefined {
   try {
@@ -238,7 +234,7 @@ const loadCode = () => account ??= soon(import('./account.ts')).then(code => {
 function enter(id: string | null, problem?: string, same?: boolean) {
   const next = entered(state.n + 1, id)
   loaded?.actAs(id ?? '') // first: a screen may ask as soon as it shows
-  set({ ...next, problem, join: same ? next.typed?.join : undefined })
+  set({ ...next, problem, trouble: problem && !loaded ? 'offline' : undefined, join: same ? next.typed?.join : undefined })
   if (id) void reload()
 }
 /** Other tabs sign in and out too. */
@@ -286,11 +282,7 @@ export async function signIn(returnTo: string, typed: Omit<Typed, 'owner'>): Pro
   try {
     const code = await loadCode()
     if (mine !== tries) return null
-    try {
-      sessionStorage.setItem(TYPED, JSON.stringify({ ...typed, owner: state.id }))
-    } catch {
-      // no room, or blocked: what was typed is lost
-    }
+    inStorage(() => sessionStorage.setItem(TYPED, JSON.stringify({ ...typed, owner: state.id })), undefined) // no room, or blocked: what was typed is lost
     await code.signIn(returnTo)
     return null
   } catch {
@@ -306,6 +298,7 @@ export function quitSignIn() {
 }
 export async function signOut() {
   forget(USER, BOOK, TOLD)
+  inStorage(() => sessionStorage.removeItem(INVITE), undefined)
   enter(null)
   await soon(loadCode().then(code => code.signOut()), 5000).catch(() => {}) // without a connection the server is not told
   if (!read(USER)) forget(SESSION)
@@ -320,17 +313,12 @@ export function arrived(id: string | null, problem?: string, same?: boolean) {
   if (problem) toSignIn()
 }
 /** Out of the address at once: whoever has the token can join. */
-function takeInvite() {
+const takeInvite = () => location.pathname === invitePath && inStorage(() => {
   const token = location.hash.slice(1)
-  if (location.pathname !== invitePath) return
-  try {
-    if (token) sessionStorage.setItem(INVITE, token)
-    history.replaceState(history.state, '', invitePath)
-    return token
-  } catch {
-    // storage is blocked: only the address can hold it
-  }
-}
+  if (token) sessionStorage.setItem(INVITE, token)
+  history.replaceState(history.state, '', invitePath)
+  return token
+}, '') // storage is blocked: only the address can hold it
 function start() {
   const query = new URLSearchParams(location.search), rest = new URLSearchParams(location.hash.slice(1)) // an error comes in either
   const said = (key: string) => query.get(key) ?? rest.get(key)
@@ -369,7 +357,7 @@ export const usePerson = () => useSyncExternalStore(subscribe, () => state.n)
 export function useTrips(groups: Group[]): Trips {
   const device = useDevice(groups), { id, ...now } = useSyncExternalStore(subscribe, () => state)
   const { book } = now
-  if (!id && !now.arriving) return { ...device, problem: now.problem, typed: now.typed, trouble: now.trouble, code: loaded }
+  if (!id && !now.arriving) return { ...now, ...device, code: loaded }
   return {
     ...now, source: 'account', trips: book?.trips ?? NONE, groups: book?.groups ?? NONE, me: book?.me, code: loaded, onDevice: device,
     waiting: book ? undefined : now.trouble ? WAITING[now.trouble] ?? 'โหลดทริปในบัญชีไม่ได้' : 'กำลังโหลดทริปในบัญชี',

@@ -18,7 +18,7 @@ import { ProvinceSheet } from './screens/ProvinceSheet.tsx'
 import { SignIn } from './screens/SignIn.tsx'
 import { TripList } from './screens/TripList.tsx'
 import { TripView } from './screens/TripView.tsx'
-import { type Editing, PROJECT, retry, type Sent, signIn, signOut, then, usePerson, useTrips } from './useTrips.ts'
+import { type Editing, type Join, PROJECT, retry, type Sent, signIn, signOut, then, usePerson, useTrips } from './useTrips.ts'
 
 const HIDDEN = 'ทริปนี้ซ่อนอยู่'
 const NO_GROUP = 'เปิดทริปนี้ไม่ได้' // the trip is stored, but its group does not exist
@@ -298,6 +298,8 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
     }),
   }
   const toAccount = () => go(accountPath, '#account')
+  const onSignIn = (join?: Join) => signIn(path === accountPath ? cameFrom() : path, { draft, edits, sent, join })
+  const onSignOut = () => leaveForMap(signOut)
   const toSignIn = expired ? () => go(accountPath, '#sign-in') : undefined
   const lateText = late && <>ทริป <bdi>{late.title}</bdi> {late.text}</>
   function onLate() {
@@ -312,15 +314,15 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
 
   let screen // stays empty on home
   if (onAccount && (source !== 'account' || expired)) {
-    screen = <SignIn expired={expired} problem={data.problem} onSkip={back} onSignOut={() => leaveForMap(signOut)} onSignIn={() => signIn(path === accountPath ? cameFrom() : path, { draft, edits, sent })} />
+    screen = <SignIn expired={expired} problem={data.problem} onSkip={back} onSignOut={onSignOut} onSignIn={onSignIn} />
   } else if (unready || waiting && (lost || isList(path) || (data.arriving && path !== '/'))) screen = (
     <SmallSheet title={invited ? name : 'ทริปในบัญชี'} text={!invited && waiting || (trouble ? 'โหลดหน้านี้ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่' : 'กำลังโหลด')}>
       {again}
-      {onAccount && !data.arriving && <button type="button" className="second" onClick={() => leaveForMap(signOut)}>ออกจากระบบ</button>}
+      {onAccount && !data.arriving && <button type="button" className="second" onClick={onSignOut}>ออกจากระบบ</button>}
     </SmallSheet>
   )
-  else if (onAccount && code) screen = <code.InAccount {...{ path, data, local, backup, say }} onSignOut={() => leaveForMap(signOut)} />
-  else if (invited && code) screen = <code.Invite signedIn={source === 'account' && !expired} name={me?.name} problem={data.problem} join={data.join} onSignIn={join => signIn(path, { draft, edits, sent, join })} />
+  else if (onAccount && code) screen = <code.InAccount {...{ path, data, local, backup, say, onSignOut }} />
+  else if (invited && code) screen = <code.Invite signedIn={source === 'account' && !expired} say={say} name={me?.name} problem={data.problem} join={data.join} onSignIn={onSignIn} />
   else if (choosing) screen = <ChoosePlace {...{ trips, seen, waiting, onClose, onUse }} tileId={tile} state={tile ? tiles[tile] : undefined} onChoose={choose} />
   else if (formTile) {
     const onPlace = () => {

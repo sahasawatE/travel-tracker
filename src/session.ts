@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import * as account from './data/account.ts'
 import type { AccountTrip, Book, Failure } from './data/account.ts'
 import type { Group } from './data/groups.ts'
@@ -36,6 +37,8 @@ export async function arriveAs(before: string | null, ...answer: Parameters<type
 
 /** Groups that this page has left or deleted itself: nobody needs to be told that they are gone. */
 export const own = new Set<string>()
+/** Of these the answer was lost: the next reading shows whether it is done. */
+const unsure = new Map<string, () => void>()
 
 /** The same content stays the same object, so that nothing is drawn anew. */
 const kept = <T>(old: T | undefined, now: T): T => (JSON.stringify(old) === JSON.stringify(now) ? old! : now)
@@ -61,7 +64,13 @@ export async function reread() {
   }
   try {
     const book = await account.loadBook()
-    if (!late()) take(book)
+    if (late()) return
+    take(book)
+    for (const [id, onDone] of [...unsure]) {
+      unsure.delete(id)
+      if (book.groups.some(g => g.id === id)) own.delete(id) // should it go later, somebody else has done it
+      else onDone()
+    }
   } catch (e) {
     if (late()) return
     const trouble = wordOf(e), denied = trouble === 'denied'
@@ -92,6 +101,16 @@ export async function ask<T, R>(job: (code: typeof account) => Promise<T>, what:
   }
 }
 
+/** Whether the screen is still open when an answer comes: only then it may lead on. */
+export function useHere() {
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => { here.current = false }
+  }, [])
+  return here
+}
+
 function saved(trip: AccountTrip, change: (trips: AccountTrip[]) => AccountTrip[]): Saved {
   const { n } = state
   return {
@@ -114,9 +133,22 @@ export const removeTrip = (seen: AccountTrip) => ask(code => code.remove(seen, s
 export const contentsOf = (book: Book) => ({ trips: forDevice(book.trips, book.groups), unreadable: book.unreadable })
 /** Unreadable rows of a group, as ids. */
 export const unreadableIn = (book: Book, group: string): string[] => book.unreadable.map(r => JSON.parse(r) as { id: string; group_id: string }).filter(r => r.group_id === group).map(r => r.id)
+/** Leaves or deletes a group. onDone comes later when only the answer was lost. In words: why it is not known to be done. */
+export async function quit(id: string, job: Parameters<typeof ask<void, null>>[0], onDone: () => void): Promise<string | null> {
+  const { n } = state
+  own.add(id)
+  unsure.delete(id)
+  const why = await ask(job, 'group', () => null)
+  if (why) {
+    unsure.set(id, () => n === state.n && onDone())
+    void reread()
+  } else onDone()
+  return why
+}
 /** Left or deleted: out of the page and its storage at once, whether the next reading succeeds or not. */
 export function dropGroup(id: string) {
   const { book } = state
+  own.add(id)
   if (book) take({ ...book, groups: book.groups.filter(g => g.id !== id), trips: book.trips.filter(t => t.group !== id), unreadable: book.unreadable.filter(r => JSON.parse(r).group_id !== id) })
   void reread()
 }
