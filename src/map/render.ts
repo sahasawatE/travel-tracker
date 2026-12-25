@@ -98,9 +98,9 @@ export const COLORS = {
   family: palette('#ffc52e', '#ffdc7a', '#f2a91a', '#dd8d0c', '#b96f06'),
   solo: palette('#22cf9d', '#6ce6c3', '#12b48c', '#0a987c', '#087a6b'),
   // light enough for dark words, and apart from the others and the water also to colour-blind eyes: see colors.test.ts
-  orange: palette('#f69351', '#ffb685', '#e57a35', '#c9611f', '#9c440f'),
-  purple: palette('#b899ff', '#d9c9ff', '#a98af0', '#a380dc', '#9c7ac0'),
-  sky: palette('#a4d1ff', '#d0e7ff', '#7db8f5', '#5c9fe3', '#3f8ccf'),
+  orange: palette('#f69351', '#ffb685', '#c48030', '#b07020', '#84541c'),
+  purple: palette('#b899ff', '#d9c9ff', '#9c84e4', '#9478b0', '#78608c'),
+  sky: palette('#a4d1ff', '#d0e7ff', '#8cc0fc', '#60a8ec', '#448ccc'),
 }
 
 const FADES = 16

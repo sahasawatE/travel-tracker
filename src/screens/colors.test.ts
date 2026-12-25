@@ -86,6 +86,15 @@ test.each(Object.entries(EYES))('every face of the new colours stands out from t
   }
 })
 
+// Lower layers show only their sides. Not among the first three colours: friends and solo, fixed long before, are alike to deuteranopic eyes.
+test.each(Object.entries(EYES))('each side of the new colours differs from that side of all others: %s', (_, eye) => {
+  const look = (c: string) => lab(times(eye, linear(c)))
+  for (const id of NEW) for (const other of ALL) for (const i of [0, 1, 2]) {
+    if (other === id) continue
+    expect.soft(difference(look(COLORS[id].sides[i]), look(COLORS[other].sides[i])), `${id} and ${other}, ${['left', 'front', 'right'][i]}`).toBeGreaterThanOrEqual(10)
+  }
+})
+
 test('a stack of a new colour reads as one solid: its faces darken from the top to the right', () => {
   for (const id of NEW) {
     const { top, rim, sides, groove } = COLORS[id], light = [rim, top, ...sides, groove].map(c => lab(linear(c))[0])
