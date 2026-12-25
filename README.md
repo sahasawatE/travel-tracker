@@ -71,12 +71,24 @@ pnpm exec supabase stop
 
 เฉพาะอีเมลในตาราง `private.allowed_emails` เท่านั้นที่สร้างบัญชีได้ คนอื่นล็อกอินด้วย Google แล้วจะเห็นว่าอีเมลนี้ยังไม่ได้รับอนุญาต
 
-**ก่อนเปิดสวิตช์ข้างล่างนี้ ใครมีบัญชี Google ก็สมัครได้** ทำครั้งเดียวต่อโปรเจกต์ หลัง migration ขึ้นครบและใส่อีเมลของตัวเองแล้ว
+**ถ้ายังไม่ได้เปิด hook ในข้อ 4 ใครมีบัญชี Google ก็สมัครได้** จึงต้องปิดรับสมัครก่อนและเปิดเป็นข้อสุดท้าย ทำครั้งเดียวต่อโปรเจกต์ใน dashboard ของ Supabase
 
-1. ใน dashboard ของ Supabase ไปที่ Authentication > Hooks กด Add hook แล้วเลือก Before User Created
-2. เลือกแบบ Postgres ช่อง schema เลือก `private` ช่อง function เลือก `allow_listed` แล้วกด Create hook
-3. ลองล็อกอินด้วยอีเมลที่ไม่อยู่ในตาราง ต้องเข้าไม่ได้ และต้องไม่มีชื่อใหม่ที่ Authentication > Users
-4. ถ้ามีคนที่ไม่รู้จักอยู่ใน Users แล้ว ให้ลบตามหัวข้อ "ลบบัญชี"
+1. Authentication > Sign In / Providers ปิด Allow new users to sign up
+2. ให้ migration ขึ้นครบ
+3. ใส่อีเมลของตัวเองตามหัวข้อ "เพิ่มอีเมล"
+4. Authentication > Hooks กด Add hook เลือก Before User Created แบบ Postgres ช่อง schema เลือก `private` ช่อง function เลือก `allow_listed` แล้วกด Create hook
+5. Authentication > Users ถ้ามีคนที่ไม่รู้จัก ให้ลบตามหัวข้อ "ลบบัญชี"
+6. ตรวจว่า Confirm email ยังเปิดอยู่ รันคำสั่งนี้ในเครื่อง ต้องเห็น `"mailer_autoconfirm":false`
+
+   ```sh
+   curl -H "apikey: <publishable key>" https://<ref>.supabase.co/auth/v1/settings
+   ```
+
+7. เปิด Allow new users to sign up แล้วลองทันทีด้วยอีเมลที่ไม่อยู่ในตาราง ต้องเข้าไม่ได้ และต้องไม่มีชื่อใหม่ใน Users จากนั้นลองด้วยอีเมลที่อยู่ในตาราง ต้องเข้าได้
+
+**ถ้าคนที่ไม่อยู่ในตารางเข้าได้ ให้ปิด Allow new users to sign up ทันที** แล้วตรวจข้อ 4 ใหม่และลบบัญชีนั้น
+
+**ห้ามปิด Confirm email** แม้จะปิดการล็อกอินด้วยอีเมลไว้แล้ว ถ้าปิด คนที่ใส่อีเมลของคนอื่นในบัญชี Google โดยไม่ได้ยืนยัน จะเข้าบัญชีของเจ้าของอีเมลนั้นได้ รายชื่อในตารางกันกรณีนี้ไม่ได้
 
 ### เพิ่มอีเมล
 
@@ -91,7 +103,7 @@ insert into private.allowed_emails (email, note) values ('name@gmail.com', 'ช�
 หรือที่ Table Editor เปลี่ยน schema จาก `public` เป็น `private` เปิดตาราง `allowed_emails` กด Insert row ใส่ช่อง `email` แล้วบันทึก หนึ่งแถวต่อหนึ่งอีเมล
 
 - `duplicate key`: มีอีเมลนี้แล้ว
-- `violates check constraint`: ไม่ใช่อีเมลเดียวล้วนๆ เช่น มีชื่อหรืออีเมลที่สองติดมา
+- `violates check constraint`: ไม่ใช่อีเมลเดียวล้วนๆ เช่น มีชื่อหรืออีเมลที่สองติดมา หรือมีตัวอักษรที่ไม่ใช่ภาษาอังกฤษ ลองพิมพ์เองแทนการวาง
 
 ### ดูและเอาออก
 

@@ -24,6 +24,7 @@ enable_signup = true
 
 [auth.email] # people sign in with Google only, as on the hosted project
 enabled = false
+enable_confirmations = true # counts for Google too: without it an address that Google has not confirmed opens the account of its owner
 
 [auth.hook.before_user_created] # on the hosted project switched on by hand, see README
 enabled = true

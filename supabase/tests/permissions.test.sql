@@ -346,15 +346,17 @@ update private.allowed_emails set email = E'\tANNA@example.test ';
 select is((select email from private.allowed_emails), 'anna@example.test', 'allow list: also when it is changed');
 select throws_ok('insert into private.allowed_emails values (''Anna@example.test'')', '23505', null, 'allow list: an address is there once');
 select throws_ok(format('insert into private.allowed_emails values (%L)', given), '23514', null, format('allow list: refuses %s', to_json(given)))
-  from unnest(array['', ' ', 'anna', '@example.test', 'anna@', 'anna@example', 'a b@example.test', 'a@example.test, b@example.test', 'Anna <anna@example.test>', 'mailto:anna@example.test', 'annа@example.test', U&'ann\0430@example.test', U&'anna@example.test\200d']) given;
--- What the sign-in server asks with once Google has answered
-create function pg_temp.asks(mail text, verified text default 'true', provider text default 'google') returns jsonb language sql as $$
-  select jsonb_build_object('metadata', '{"name": "before-user-created"}'::jsonb, 'user', jsonb_build_object('email', mail, 'app_metadata', jsonb_build_object('provider', provider), 'user_metadata', jsonb_build_object('email', mail, 'email_verified', verified::boolean)))
+  from unnest(array['', ' ', 'anna', '@example.test', 'anna@', 'anna@example', 'a b@example.test', 'a@example.test, b@example.test', 'Anna <anna@example.test>', 'mailto:anna@example.test', 'annа@example.test', U&'ann\0430@example.test', U&'\212Aim@example.test', U&'kim@example.te\017ft', U&'anna@example.test\200d']) given;
+insert into private.allowed_emails values ('kim@example.test');
+-- What the sign-in server asks with once Google has answered. sent: the address in its own lower case, in which the Kelvin sign is a k
+create function pg_temp.asks(mail text, verified text default 'true', provider text default 'google', sent text default null) returns jsonb language sql as $$
+  select jsonb_build_object('metadata', '{"name": "before-user-created"}'::jsonb, 'user', jsonb_build_object('email', coalesce(sent, lower(mail)), 'app_metadata', jsonb_build_object('provider', provider), 'user_metadata', jsonb_build_object('email', mail, 'email_verified', verified::boolean)))
 $$;
 select is(private.allow_listed(pg_temp.asks(mail)), '{}', 'sign-up: open to ' || mail) from unnest(array['anna@example.test', 'Anna@Example.test']) mail;
 select is(private.allow_listed(event), '{"error": {"http_code": 422, "message": "email_not_allowed"}}', 'sign-up: closed to ' || what) from (values
   ('an address that is not listed', pg_temp.asks('x@example.test')), ('one that only contains a listed one', pg_temp.asks('xanna@example.test')), ('a pattern', pg_temp.asks('%')),
   ('an empty address', pg_temp.asks('')), ('no address', pg_temp.asks(null)), ('an address Google has not confirmed', pg_temp.asks('anna@example.test', 'false')), ('one of which it says nothing', pg_temp.asks('anna@example.test', null)),
+  ('one that only looks listed in lower case', pg_temp.asks(U&'\212Aim@example.test', sent => 'kim@example.test')), ('one that differs from what Google wrote', pg_temp.asks('x@example.test', sent => 'anna@example.test')), ('the other way round', pg_temp.asks('anna@example.test', sent => 'x@example.test')), ('one Google did not write', pg_temp.asks('anna@example.test') #- '{user,user_metadata,email}'),
   ('one that was only typed', pg_temp.asks('anna@example.test', 'true', 'email')), ('one of no provider', pg_temp.asks('anna@example.test', 'true', null)),
   ('nothing', null), ('null', 'null'), ('{}', '{}'), ('a list', '[{"user": {"email": "anna@example.test"}}]'), ('a text', '"anna@example.test"'), ('a user that is a text', '{"user": "anna@example.test"}'), ('an address in a list', jsonb_set(pg_temp.asks(''), '{user,email}', '["anna@example.test"]'))) v(what, event);
 alter table private.allowed_emails rename to elsewhere;
@@ -368,7 +370,7 @@ select is(pg_temp.try(who, sql), '42501 permission denied for ' || what, format(
   ('anon', 'select 1 from private.allowed_emails', 'schema private'), ('anon', 'select private.allow_listed(''{}'')', 'schema private')) v(who, sql, what);
 
 -- ---------- guards
-select is_empty($$select c.oid::regclass from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relrowsecurity$$, 'guard: every public table has RLS');
+select is_empty($$select c.oid::regclass from pg_class c where c.relnamespace in ('public'::regnamespace, 'private'::regnamespace) and c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relrowsecurity$$, 'guard: every table has RLS, in private too');
 select is_empty($$select p.oid::regprocedure from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false)$$, 'guard: every security definer function has an empty search_path');
 select is_empty($$select p.oid::regprocedure from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and a.grantee = 0$$, 'guard: no function is executable by public');
 select is_empty($$select c.conrelid::regclass, c.conname from pg_constraint c where c.contype = 'f' and c.connamespace = 'public'::regnamespace
@@ -471,7 +473,7 @@ delete from auth.audit_log_entries where id in (md5('mate')::uuid, md5('nul')::u
 update public.trips set note = '' where id = pg_temp.id('member_trip');
 drop table public.addresses;
 update private.allowed_emails set note = null;
-select is((select string_agg(email, ',' order by email) from private.allowed_emails), 'anna@example.test,co-owner@example.test,mate@example.test', 'delete_account: the person may not sign up again, others still may');
+select is((select string_agg(email, ',' order by email) from private.allowed_emails), 'anna@example.test,co-owner@example.test,kim@example.test,mate@example.test', 'delete_account: the person may not sign up again, others still may');
 select is((select owner from public.groups where id = pg_temp.id('fam')), pg_temp.id('member'), 'delete_account: a shared group passes to its oldest other member');
 select is((select count(*)::int from public.invites where group_id = pg_temp.id('fam')), 0, 'delete_account: the links of the old owner die');
 select is((select count(*)::int from public.groups where id in (pg_temp.id('lone'), pg_temp.id('owner_home'))), 0, 'delete_account: their other groups go');

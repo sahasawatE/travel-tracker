@@ -7,17 +7,18 @@ alter table private.allowed_emails enable row level security;
 
 create function private.clean_email() returns trigger language plpgsql set search_path = '' as $$
 begin
-  new.email := lower(private.clean_name(new.email));
+  new.email := lower(private.clean_name(new.email) collate "C"); -- "C" knows A to Z only: elsewhere the Kelvin sign becomes a k
   return new;
 end $$;
 create trigger clean_email before insert or update of email on private.allowed_emails for each row execute function private.clean_email();
 
 -- The sign-in server asks this before it makes an account. It takes every answer without an error for a yes, null too.
 -- Only an address that Google has confirmed counts: who signs up by e-mail writes the rest of user_metadata themselves.
+-- user.email is in the server's lower case, where a foreign letter may have become a plain one; user_metadata has it as Google wrote it.
 create function private.allow_listed(event jsonb) returns jsonb language plpgsql stable security definer set search_path = '' as $$
 begin
   if event #>> '{user,app_metadata,provider}' = 'google' and event #>> '{user,user_metadata,email_verified}' = 'true'
-    and exists (select 1 from private.allowed_emails a where a.email = lower(event #>> '{user,email}')) then
+    and exists (select 1 from private.allowed_emails a where a.email = event #>> '{user,email}' and a.email = lower(event #>> '{user,user_metadata,email}' collate "C")) then
     return jsonb '{}';
   end if;
   return jsonb '{"error": {"http_code": 422, "message": "email_not_allowed"}}'; -- the app knows it by this message

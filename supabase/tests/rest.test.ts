@@ -98,6 +98,11 @@ test('a wrong link and a full house are errors of the client, each with its code
   assert.ok(links.every(a => a.status === 200 || (a.status === 409 && a.body.code === 'too_many_links')), JSON.stringify(links))
 })
 
+test('an address counts only once it is confirmed', async () => {
+  // Off, the server takes every address for confirmed: whoever brings that of somebody else is signed in as them, and the list is not asked. Holds with e-mail sign-in off, too.
+  assert.equal((await call(null, 'GET', '/auth/v1/settings')).body.mailer_autoconfirm, false)
+})
+
 test('nobody signs up by e-mail', async () => {
   assert.equal((await call(null, 'POST', '/auth/v1/signup', { email: `${crypto.randomUUID()}@example.test`, password: crypto.randomUUID() })).status, 400)
 })
