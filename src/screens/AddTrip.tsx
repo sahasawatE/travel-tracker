@@ -76,7 +76,7 @@ type FormProps = Common & {
   tileId: string
   draft: Draft
   groups: Group[]
-  group: Group
+  group?: Group // none: the chosen one does not exist any more
   onChange: (change: (draft: Draft) => Draft) => void
   onPlace: () => void
   onSave: () => string | null // why it was not saved
@@ -96,6 +96,8 @@ export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, 
   const set = (part: Partial<Draft>) => onChange(d => ({ ...d, ...part }))
   const { start, end } = draft, { start: from, end: to } = datesOf(draft, seen)
 
+  const cards = useRef<HTMLFieldSetElement>(null)
+
   function save(e: FormEvent) {
     e.preventDefault()
     if (saved.current) return // the second tap of two
@@ -104,6 +106,10 @@ export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, 
     if (first) {
       setFailure(null)
       return form.current!.querySelector<HTMLElement>(`[name=${first}]`)!.focus()
+    }
+    if (!group) {
+      setFailure(null)
+      return (cards.current!.querySelector('input') ?? cards.current!).focus()
     }
     const why = onSave()
     if (why) setFailure(why)
@@ -134,7 +140,7 @@ export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, 
             </div>
           )}
           <div className="place">
-            <Stack layers={[group.color]} r={15} h={10} />
+            <Stack layers={[group?.color ?? 'none']} r={15} h={10} />
             <p><strong>{name}</strong><small>{nth > MAX_LAYERS ? `ทริปที่ ${nth}` : `ชั้นที่ ${nth}`} ของจังหวัดนี้</small></p>
             <button type="button" onClick={onPlace}>เปลี่ยน</button>
           </div>
@@ -159,8 +165,9 @@ export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, 
             {isDate(from) && isDate(to) && from <= to && <p className="chosen" role="status">{formatDates(from, to)}</p>}
           </div>
 
-          <fieldset className="field">
+          <fieldset ref={cards} className="field" tabIndex={-1} aria-describedby={group ? undefined : `${id}group-error`}>
             <legend>กลุ่ม</legend>
+            {!group && <p className="error" role="alert" id={`${id}group-error`}>{groups.length ? 'กลุ่มที่เลือกไว้ไม่มีแล้ว เลือกกลุ่มใหม่' : 'ยังไม่มีกลุ่มให้เลือก'}</p>}
             <div className="group-cards">
               {groups.map(g => (
                 <label key={g.id} style={chipColors(g.color)}>

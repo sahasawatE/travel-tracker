@@ -107,10 +107,11 @@ export function createStage() {
     /** The tiles are others now: they rise or sink to their new height. fall: a trip was added. */
     change(before: Tiles, after: Tiles, fall?: Drop) {
       tiles = after
-      drop = fall ? { ...fall, ring: around(fall.id), start: 0 } : null
+      if (fall) drop = { ...fall, ring: around(fall.id), start: 0 }
       for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
         const a = before[id] as TileState | undefined, b = id === fall?.id ? fall.from : after[id]
         if (`${a?.layers}` === `${b?.layers}`) continue
+        if (!fall) drop = null
         const [full, less] = rest(b) >= rest(a) ? [b, a] : [a, b]
         const from = acts.tiles.get(id)?.height ?? rest(a), to = rest(b)
         shifts.delete(id)

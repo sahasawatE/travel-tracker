@@ -5,10 +5,10 @@ import { Add, Close, Faces, type Filter, Filtered, Groups, Link, Stack } from '.
 
 const RECENT = 5
 
-type Props = Filter & { shown: Trip[]; tiles: Scene['tiles']; notice?: string; reminder?: { onClose: () => void }; onAdd: () => void; covered: boolean }
+type Props = Filter & { shown: Trip[]; tiles: Scene['tiles']; notice?: string; unknown: number; reminder?: { onClose: () => void }; onAdd: () => void; covered: boolean }
 
-/** covered: another screen lies over it. It still takes its place, which says where the map belongs. */
-export function Home({ shown, tiles, notice, reminder, onAdd, covered, ...filter }: Props) {
+/** unknown: how many trips are of no group that exists. covered: another screen lies over it. It still takes its place, which says where the map belongs. */
+export function Home({ shown, tiles, notice, unknown, reminder, onAdd, covered, ...filter }: Props) {
   const { trips, groups, visible } = filter
   const empty = !trips.length, all = visible.size === groups.length
   const newest = shown[0] as Trip | undefined
@@ -21,14 +21,17 @@ export function Home({ shown, tiles, notice, reminder, onAdd, covered, ...filter
         <p role="status"><span className="wide">{shown.length} ทริป ใน </span>{visitedCount(trips, visible)} จาก 77 จังหวัด</p>
       </header>
       <Groups {...filter} />
-      {notice && <p className="notice">{notice}</p>}
-      {reminder && (
-        <div className="notice reminder">
-          <p>Safari อาจลบทริปในเครื่องนี้ ถ้าไม่ได้ใช้เว็บนี้เกิน 7 วัน</p>
-          <button type="button" id="open-backup" onClick={toBackup}>สำรองข้อมูล</button>
-          <Close onClick={reminder.onClose} />
-        </div>
-      )}
+      <div className="notices">
+        {notice && <p className="notice">{notice}</p>}
+        {unknown > 0 && <p className="notice">มี {unknown} ทริปที่ไม่แสดง เพราะกลุ่มของทริปไม่มีแล้ว ทริปยังเก็บอยู่ในเครื่องนี้</p>}
+        {reminder && (
+          <div className="notice reminder">
+            <p>Safari อาจลบทริปในเครื่องนี้ ถ้าไม่ได้ใช้เว็บนี้เกิน 7 วัน</p>
+            <button type="button" id="open-backup" onClick={toBackup}>สำรองข้อมูล</button>
+            <Close onClick={reminder.onClose} />
+          </div>
+        )}
+      </div>
       <div className="free">
         {empty && <p className="hint">แตะจังหวัดแรกที่เคยไป</p>}
       </div>

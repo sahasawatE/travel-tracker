@@ -14,7 +14,7 @@ export type Scene = {
   pick?: Pick // the tile a new trip goes to, picked up or with the new layer over it
   names?: boolean // white tiles carry their name where it fits
 }
-type Pick = { id: string; color: ColorId; layer: boolean; label?: string } // layer: the new one shows, in this colour
+type Pick = { id: string; color: ColorId | 'none'; layer: boolean; label?: string } // layer: the new one shows, in this colour; none: no group is chosen
 export type View = Size & { r: number; pad: Insets } // r: tile radius in px at zoom 1
 
 /** White toys for tiles not visited yet; the palm stands on islands. */
@@ -99,8 +99,8 @@ export const COLORS = {
   solo: palette('#22cf9d', '#6ce6c3', '#12b48c', '#0a987c', '#087a6b'),
   // light enough for dark words, and apart from the others and the water also to colour-blind eyes: see colors.test.ts
   orange: palette('#f69351', '#ffb685', '#e57a35', '#c9611f', '#9c440f'),
-  purple: palette('#ab80ff', '#caafff', '#9565ee', '#7b4ad4', '#5f33ad'),
-  sky: palette('#a4d1ff', '#d0e7ff', '#7db8f5', '#5c9fe3', '#3c7cc4'),
+  purple: palette('#b899ff', '#d9c9ff', '#a98af0', '#a380dc', '#9c7ac0'),
+  sky: palette('#a4d1ff', '#d0e7ff', '#7db8f5', '#5c9fe3', '#3f8ccf'),
 }
 
 const FADES = 16
@@ -455,7 +455,7 @@ function drawTag(ctx: CanvasRenderingContext2D, b: Box, x: number, y: number) {
 /** A playing piece, 1 high, standing at 0,0. */
 export const MEEPLE = 'M0 -1C.14 -1 .2 -.9 .19 -.8C.19 -.72 .16 -.68 .13 -.65C.3 -.6 .5 -.51 .5 -.42C.5 -.33 .4 -.33 .24 -.34C.26 -.24 .38 -.1 .42 -.04C.44 0 .42 0 .4 0L.14 0C.1 0 .04 -.12 0 -.17C-.04 -.12 -.1 0 -.14 0L-.4 0C-.42 0 -.44 0 -.42 -.04C-.38 -.1 -.26 -.24 -.24 -.34C-.4 -.33 -.5 -.33 -.5 -.42C-.5 -.51 -.3 -.6 -.13 -.65C-.16 -.68 -.19 -.72 -.19 -.8C-.2 -.9 -.14 -1 0 -1Z'
 let pinPaths: { body: Path2D; shade: Path2D } | null = null, meeplePath: Path2D | null = null
-function drawPin(ctx: CanvasRenderingContext2D, color: ColorId, x: number, y: number, scale: number) {
+function drawPin(ctx: CanvasRenderingContext2D, color: ColorId | 'none', x: number, y: number, scale: number) {
   pinPaths ??= {
     body: new Path2D('M0 0C-4 -12 -17 -19 -17 -32A17 17 0 1 1 17 -32C17 -19 4 -12 0 0Z'),
     shade: new Path2D('M5 -48.3A17 17 0 0 1 17 -32C17 -19 4 -12 0 0C6 -16 12 -22 11 -33C10.4 -42 8 -46 5 -48.3Z'),
@@ -573,7 +573,7 @@ function drawPick(ctx: CanvasRenderingContext2D, look: Look, pick: Pick, x: numb
     drawTile(ctx, look, x, y, r, dpr)
     fillHexagon(ctx, x, y - look.height * r, 0.8 * face, COLORS[look.layers.at(-1) ?? 'none'].sides[1])
     drawLines(ctx, x, y, r, rods(look.height + 0.04, look.height + NEW.gap), INK, 2.2, [1, 6])
-    paintTile(ctx, { ...look, layers: [pick.color], height: NEW.height, shadeN: false, shadeNW: false }, x, y - (look.height + NEW.gap) * r, r, 1)
+    paintTile(ctx, { ...look, layers: pick.color === 'none' ? [] : [pick.color], height: NEW.height, shadeN: false, shadeNW: false }, x, y - (look.height + NEW.gap) * r, r, 1)
   } else {
     fillHexagon(ctx, x, y, face, '#8f9fdc')
     fillHexagon(ctx, x, y, 0.72 * face, '#5f73c4')

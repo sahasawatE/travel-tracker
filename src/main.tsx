@@ -9,13 +9,17 @@ const root = document.getElementById('root')!
 if (new URLSearchParams(location.search).has('perf')) {
   void import('./map/perf.ts').then(({ runPerf }) => runPerf(root))
 } else {
-  // only in the build that playwright.config.ts makes for groups.spec.ts
-  const testGroups = import.meta.env.MODE === 'e2e' ? (window as { testGroups?: Group[] }).testGroups : undefined
-  createRoot(root).render(
+  const app = createRoot(root)
+  const show = (groups?: Group[]) => app.render(
     <StrictMode>
       <ErrorScreen>
-        <App groups={testGroups} />
+        <App groups={groups} />
       </ErrorScreen>
     </StrictMode>,
   )
+  if (import.meta.env.MODE === 'e2e') { // only in the build that playwright.config.ts makes for groups.spec.ts
+    const test = window as { testGroups?: Group[]; setTestGroups?: typeof show }
+    test.setTestGroups = show
+    show(test.testGroups)
+  } else show()
 }

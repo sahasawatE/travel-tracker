@@ -114,6 +114,21 @@ test('a second drop, a filter change or opening a tile takes over at once', () =
   expect(stage.step(1416, false)).toBe(false)
 })
 
+test('equal tiles in a new list cut nothing short', () => {
+  const stage = createStage(), one = () => ({ 'TH-55': state('friends') }), both = () => ({ ...one(), 'TH-90': state('solo') })
+  stage.change({}, one(), { id: 'TH-55', color: 'friends' })
+  stage.step(1000, false)
+  stage.change(one(), one())
+  stage.step(1300, false)
+  expect(stage.acts.drop).toMatchObject({ id: 'TH-55', ms: 300 })
+  stage.end()
+  stage.change(one(), both())
+  stage.step(2000, false)
+  stage.change(both(), both())
+  stage.step(2100, false)
+  expect(stage.acts.tiles.has('TH-90')).toBe(true)
+})
+
 test('reduced motion leaves nothing moving in the first frame', () => {
   const stage = createStage()
   stage.change({ 'TH-40': state('family') }, { 'TH-55': state('friends') }, { id: 'TH-55', color: 'friends' })

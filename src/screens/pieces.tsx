@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useLayoutEffect, useRef } from 'react'
 import type { Group } from '../data/groups.ts'
 import type { Trip } from '../data/trips.ts'
 import { hexCorners } from '../map/geometry.ts'
@@ -86,14 +86,32 @@ export function Add({ children, onAdd }: { children: ReactNode; onAdd: () => voi
 // ---------- the group filter
 export type Filter = { trips: Trip[]; groups: Group[]; visible: Set<string>; onToggle: (id: string) => void; onShowAll: () => void }
 
-const ROOM = { groups: 3, letters: 25 } // what a narrow phone shows side by side: the groups of this device just fit
-
 export function Groups({ trips, groups, visible, onToggle }: Filter) {
-  const crowded = groups.length > ROOM.groups || groups.map(g => g.name).join('').length > ROOM.letters
+  const chips = useRef<HTMLDivElement>(null)
+  // crowded: the names do not fit side by side, each next to its box; then they may wrap. fading: even so some are out of view.
+  useLayoutEffect(() => {
+    const row = chips.current!
+    const fit = () => {
+      const { scrollLeft, scrollTop } = row
+      const tooLong = () => row.scrollWidth > row.clientWidth + 1 || row.scrollHeight > row.clientHeight + 1
+      row.classList.remove('crowded', 'fading')
+      row.classList.toggle('crowded', tooLong() || [...row.children].some(e => e.querySelector('span')!.offsetTop >= e.querySelector('input')!.offsetTop + e.querySelector('input')!.offsetHeight))
+      row.classList.toggle('fading', tooLong())
+      row.scrollTo(scrollLeft, scrollTop)
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(row.closest('.screen')!) // not the row, which changes its own height here
+    document.fonts.addEventListener('loadingdone', fit)
+    return () => {
+      observer.disconnect()
+      document.fonts.removeEventListener('loadingdone', fit)
+    }
+  }, [groups, trips, visible]) // names are bold while they are on
   return (
     <fieldset className="groups">
       <legend>กลุ่มบนแผนที่</legend>
-      <div className={`chips ${crowded ? 'crowded' : ''}`}>
+      <div className="chips" ref={chips}>
         {groups.map(g => (
           <label key={g.id} style={chipColors(g.color)} onFocus={e => {
             // not for a press: the chip would slip away from under the finger

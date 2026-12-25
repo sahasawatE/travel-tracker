@@ -3,7 +3,7 @@ import { type ColorId, COLORS } from '../map/render.ts'
 import { chipColors } from './colors.ts'
 
 const NEW: ColorId[] = ['orange', 'purple', 'sky'], ALL: ColorId[] = ['friends', 'family', 'solo', ...NEW]
-const INK = '#101a4d', SEA = '#2444c4'
+const INK = '#101a4d', SEA = '#2444c4', WATER = { SEA, DEEP: '#2a4bcd', SHALLOW: '#3a60e2' } // as in render.ts
 const linear = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
 const times = (m: number[][], v: number[]) => m.map(row => row.reduce((sum, k, i) => sum + k * v[i], 0))
 
@@ -46,5 +46,49 @@ test.each(Object.entries(EYES))('the new colours differ from the sea, white tile
     if (other === id) continue
     const a = look(COLORS[id].top), b = look(color)
     expect(Math.hypot(...a.map((v, i) => v - b[i])), `${id} and ${other}`).toBeGreaterThan(0.09) // the two blues of the water are 0.08 apart
+  }
+})
+
+/** CIELAB for D65, from linear RGB. */
+function lab(rgb: number[]) {
+  const [x, y, z] = times([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.072175], [0.0193339, 0.119192, 0.9503041]], rgb.map(v => Math.max(0, Math.min(1, v))))
+    .map((v, i) => v / [0.95047, 1, 1.08883][i]).map(v => (v > 216 / 24389 ? Math.cbrt(v) : (v * 24389 / 27 + 16) / 116))
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)]
+}
+/** CIEDE2000, checked below with pairs from Sharma, Wu and Dalal 2005. */
+function difference([l1, a1, b1]: number[], [l2, a2, b2]: number[]) {
+  const rad = Math.PI / 180, bent = (c: number) => Math.sqrt(c ** 7 / (c ** 7 + 25 ** 7))
+  const g = 1 + 0.5 * (1 - bent((Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2))
+  const c1 = Math.hypot(g * a1, b1), c2 = Math.hypot(g * a2, b2), c = (c1 + c2) / 2
+  const hue = (a: number, b: number) => (Math.atan2(b, g * a) / rad + 360) % 360, h1 = hue(a1, b1), h2 = hue(a2, b2)
+  const far = Math.abs(h2 - h1) > 180, turn = !c1 || !c2 ? 0 : far ? h2 - h1 - 360 * Math.sign(h2 - h1) : h2 - h1
+  const h = !c1 || !c2 ? h1 + h2 : far ? (h1 + h2 + (h1 + h2 < 360 ? 360 : -360)) / 2 : (h1 + h2) / 2
+  const t = 1 - 0.17 * Math.cos((h - 30) * rad) + 0.24 * Math.cos(2 * h * rad) + 0.32 * Math.cos((3 * h + 6) * rad) - 0.2 * Math.cos((4 * h - 63) * rad)
+  const l = ((l1 + l2) / 2 - 50) ** 2, dl = (l2 - l1) / (1 + 0.015 * l / Math.sqrt(20 + l)), dc = (c2 - c1) / (1 + 0.045 * c)
+  const dh = 2 * Math.sqrt(c1 * c2) * Math.sin(turn / 2 * rad) / (1 + 0.015 * c * t)
+  return Math.sqrt(dl ** 2 + dc ** 2 + dh ** 2 - 2 * bent(c) * Math.sin(60 * Math.exp(-(((h - 275) / 25) ** 2)) * rad) * dc * dh)
+}
+
+test.each([
+  [[50, 2.6772, -79.7751], [50, 0, -82.7485], 2.0425],
+  [[50, 2.5, 0], [73, 25, -18], 27.1492],
+  [[60.2574, -34.0099, 36.2677], [60.4626, -34.1751, 39.4387], 1.2644],
+  [[22.7233, 20.0904, -46.694], [23.0331, 14.973, -42.5619], 2.0373],
+])('the colour difference of %j and %j is %d', (a, b, is) => expect(difference(a, b)).toBeCloseTo(is, 4))
+
+test.each(Object.entries(EYES))('every face of the new colours stands out from the water: %s', (_, eye) => {
+  const look = (c: string) => lab(times(eye, linear(c)))
+  for (const id of NEW) {
+    const { top, rim, sides: [left, front, right] } = COLORS[id]
+    for (const [face, color] of Object.entries({ top, rim, left, front, right })) for (const [water, blue] of Object.entries(WATER)) {
+      expect(difference(look(color), look(blue)), `${id} ${face} and ${water}`).toBeGreaterThanOrEqual(10)
+    }
+  }
+})
+
+test('a stack of a new colour reads as one solid: its faces darken from the top to the right', () => {
+  for (const id of NEW) {
+    const { top, rim, sides, groove } = COLORS[id], light = [rim, top, ...sides, groove].map(c => lab(linear(c))[0])
+    for (let i = 1; i < light.length; i++) expect(light[i - 1] - light[i], `${id} ${i}`).toBeGreaterThan(2)
   }
 })

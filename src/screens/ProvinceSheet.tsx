@@ -77,20 +77,21 @@ export function ProvinceSheet({ tileId, trips, groups, shown, onShowAll, onAdd, 
       <div className="layers">
         <div className="free" />
         <ol ref={list}>
-          {here.map((t, i) => (
-            <li key={t.id}>
-              <Stack layers={[groupOf(t, groups).color]} r={R} h={LAYER}>
+          {here.map((t, i) => {
+            const { name, color } = groupOf(t, groups)
+            return <li key={t.id}>
+              <Stack layers={[color]} r={R} h={LAYER}>
                 {i === 0 && <image href={`${import.meta.env.BASE_URL}landmarks/${landmark}.svg`} width={TOY.width * k} height={TOY.height * k} x={(-TOY.width / 2) * k} y={(TOY.foot - TOY.height) * k} />}
               </Stack>
               {i > 0 && <Meeple color="none" size={34} />}
               <Link to={tripPath(t.id)}>
                 <strong>{t.title}</strong>
-                <small>{formatDates(t.start, t.end)}</small>
+                <small>{formatDates(t.start, t.end)} · <span>{name}</span></small>
                 <Faces people={t.people} />
                 <Chevron />
               </Link>
             </li>
-          ))}
+          })}
         </ol>
         <div className="sky" ref={sky} aria-hidden="true" />
       </div>
