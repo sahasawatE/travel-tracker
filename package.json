@@ -14,7 +14,10 @@
     "e2e": "playwright test",
     "lint": "oxlint",
     "preview": "vite preview",
-    "tiles": "node scripts/assign-tiles.ts"
+    "tiles": "node scripts/assign-tiles.ts",
+    "db:start": "SUPABASE_TELEMETRY_DISABLED=1 supabase start",
+    "db:test": "export SUPABASE_TELEMETRY_DISABLED=1; supabase test db && node --test supabase/tests/rest.test.ts",
+    "db:types": "SUPABASE_TELEMETRY_DISABLED=1 supabase gen types --lang typescript > src/data/database.types.ts"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-thai": "^5.3.1",
@@ -28,6 +31,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "oxlint": "^1.98.0",
+    "supabase": "^3.8.0",
     "typescript": "~7.1.2",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"
