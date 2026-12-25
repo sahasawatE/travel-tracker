@@ -168,6 +168,24 @@ test('an unsaved edit is kept for its trip, says so, and can be dropped', async 
   expect(await stored(page)).toEqual([trip(1, { title: 'ใหม่' }), trip(2, { title: 'บันทึกแล้ว' })])
 })
 
+test('a continued edit is saved once, however quick the second press', async ({ page }) => {
+  await openWith(page, [trip(1)])
+  await tapTile(page, 'TH-55', false)
+  await edit(page)
+  await title(page).fill('แก้ค้างไว้')
+  await page.goBack()
+  await edit(page)
+  await page.evaluate(`(async () => {
+    const press = () => document.querySelector('form.sheet button.primary')?.click()
+    press()
+    for (let i = 0; i < 20; i++) await null // the app has drawn the save, the browser has not gone back yet
+    press()
+  })()`)
+  await expect(heading(page)).toHaveText('แก้ค้างไว้')
+  await page.waitForTimeout(400)
+  await expect(page).toHaveURL('/t/t1')
+})
+
 test('an unsaved edit of a trip that changed since is not continued', async ({ page }) => {
   await openWith(page, [trip(1)], '/t/t1')
   await edit(page)

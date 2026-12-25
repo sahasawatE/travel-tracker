@@ -247,9 +247,11 @@ export default function App() {
     setEdits([...edits.filter(other => other !== e), left ? { ...e, left } : { seen: now, draft: fromTrip(now) }])
     go(editPath(id), '#trip-menu')
   }
+  const [restarts, setRestarts] = useState(0) // each one begins with a new form; a save must not, its form ignores a second press
   const onRestart = () => toTitle(() => {
     refresh()
     dropEdit(editedId!) // the form takes the stored one again
+    setRestarts(n => n + 1)
   })
   function onUse() {
     if (!editing) return go(addPath(tile), '#use-place')
@@ -324,7 +326,7 @@ export default function App() {
       toPlace()
     }
     screen = editing
-      ? <TripForm key={`${!!editing.left} ${editedId}`} {...{ trips, seen, group, onClose, onPlace }} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
+      ? <TripForm key={`${restarts} ${editedId}`} {...{ trips, seen, group, onClose, onPlace }} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
           onRestart={editing.left ? onRestart : undefined} onChange={change => changeEdit(e => ({ ...e, draft: change(e.draft) }))} />
       : <TripForm {...{ trips, draft, group, onSave, onClose, onPlace }} tileId={formTile} onChange={setDraft} />
   } else if (isList(path)) screen = <TripList {...filter} {...{ shown, backup }} />
