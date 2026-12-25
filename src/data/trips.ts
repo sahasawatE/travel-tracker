@@ -1,7 +1,8 @@
-import type { GroupId, TileState } from '../map/render.ts'
+import type { TileState } from '../map/render.ts'
+import { type Group, LOCAL_GROUPS } from './groups.ts'
 import { TILES } from './provinces.ts'
 
-export type Trip = { id: string; title: string; tileId: string; group: GroupId; start: string; end: string; people: string[]; stops: string[]; note: string } // dates are 'YYYY-MM-DD'
+export type Trip = { id: string; title: string; tileId: string; group: string; start: string; end: string; people: string[]; stops: string[]; note: string } // group: its id; dates are 'YYYY-MM-DD'
 
 export const KEY = 'trips', DAMAGED_KEY = 'trips.damaged'
 const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
@@ -20,8 +21,6 @@ export function formatDates(start: string, end: string): string {
   return `${d1}-${to}`
 }
 
-export const GROUPS: GroupId[] = ['friends', 'family', 'solo']
-
 // Equal dates compare as equal, so the sort keeps the order they are stored in: the one added later is the newer.
 const oldestFirst = (a: Trip, b: Trip) => {
   const x = `${a.start} ${a.end}`, y = `${b.start} ${b.end}`
@@ -29,7 +28,7 @@ const oldestFirst = (a: Trip, b: Trip) => {
 }
 
 /** The trips of the visible groups in the order every screen lists them. */
-export const newestFirst = (trips: Trip[], visible: Set<GroupId>): Trip[] =>
+export const newestFirst = (trips: Trip[], visible: Set<string>): Trip[] =>
   trips.filter(t => visible.has(t.group)).sort(oldestFirst).reverse()
 
 /** Short where the map needs it short. */
@@ -41,22 +40,24 @@ export function placeName(tileId: string): string {
 export const placeAndDates = (t: Trip) => `${placeName(t.tileId)} · ${formatDates(t.start, t.end)}`
 
 /** Map state of every tile that has a visible trip. named: a tile that has its label however old its trips are. */
-export function buildScene(trips: Trip[], visible: Set<GroupId>, named?: string): Record<string, TileState> {
+export function buildScene(trips: Trip[], visible: Set<string>, groups: Group[], named?: string): Record<string, TileState> {
+  const colors = new Map(groups.map(g => [g.id, g.color]))
   const byTile = new Map<string, Trip[]>() // newest tile first, each list newest trip first
   for (const t of newestFirst(trips, visible)) {
+    if (!colors.has(t.group)) continue
     const list = byTile.get(t.tileId)
     if (list) list.push(t)
     else byTile.set(t.tileId, [t])
   }
   return Object.fromEntries([...byTile].map(([id, list], i) => [id, {
-    layers: list.slice(0, MAX_LAYERS).map(t => t.group).reverse(),
+    layers: list.slice(0, MAX_LAYERS).map(t => colors.get(t.group)!).reverse(),
     count: list.length,
     landmark: TILE.get(id)!.landmark,
     label: i < MAX_LABELS || id === named ? placeName(id) : undefined,
   }]))
 }
 
-export const visitedCount = (trips: Trip[], visible: Set<GroupId>): number =>
+export const visitedCount = (trips: Trip[], visible: Set<string>): number =>
   new Set(trips.filter(t => visible.has(t.group)).map(t => TILE.get(t.tileId)!.provinceId)).size
 
 // ---------- storage
@@ -73,7 +74,7 @@ export function isTrip(v: unknown): v is Trip {
   if (typeof v !== 'object' || !v) return false
   const t = v as Record<keyof Trip, unknown>
   return isText(t.id) && isText(t.title) && isText(t.note) && isList(t.people) && isList(t.stops)
-    && TILE.has(t.tileId as string) && GROUPS.includes(t.group as GroupId)
+    && TILE.has(t.tileId as string) && LOCAL_GROUPS.some(g => g.id === t.group)
     && isDate(t.start) && isDate(t.end) && (t.end as string) >= (t.start as string)
 }
 

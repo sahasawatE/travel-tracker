@@ -1,14 +1,15 @@
 import { type MouseEvent, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import type { Group } from '../data/groups.ts'
 import { placeAndDates, type Trip } from '../data/trips.ts'
 import { back } from '../nav.ts'
-import { NAMES } from './groups.ts'
+import { chipColors } from './colors.ts'
 import { Back, Close, Face, Meeple, Stack, WholeMap } from './pieces.tsx'
 
-type Props = { trip: Trip; onEdit: () => void; onDelete: () => string | null } // why it was not deleted
+type Props = { trip: Trip; group: Group; onEdit: () => void; onDelete: () => string | null } // why it was not deleted
 
-export function TripView({ trip, onEdit, onDelete }: Props) {
-  const { title, group, note, stops, people } = trip
+export function TripView({ trip, group, onEdit, onDelete }: Props) {
+  const { title, note, stops, people } = trip
   return (
     <div className="screen trip">
       <Back />
@@ -19,7 +20,7 @@ export function TripView({ trip, onEdit, onDelete }: Props) {
         <Close onClick={back} />
         <h1 tabIndex={-1}>{title}</h1>
         <p className="muted">{placeAndDates(trip)}</p>
-        <p className={`badge ${group}`}><Meeple group={group} size={20} />{NAMES[group]}</p>
+        <p className="badge" style={chipColors(group.color)}><Meeple color={group.color} size={20} />{group.name}</p>
         {note && <p className="note">{note}</p>}
         {stops.length > 0 && (
           <section>
@@ -27,7 +28,7 @@ export function TripView({ trip, onEdit, onDelete }: Props) {
             <ol className="stops">
               {stops.map((name, i) => (
                 <li key={i}>
-                  <span className="number" aria-hidden="true"><Stack layers={[group]} r={20} h={12} /><b>{i + 1}</b></span>
+                  <span className="number" aria-hidden="true"><Stack layers={[group.color]} r={20} h={12} /><b>{i + 1}</b></span>
                   <span>{name}</span>
                 </li>
               ))}
@@ -46,7 +47,7 @@ export function TripView({ trip, onEdit, onDelete }: Props) {
 }
 
 /** What can be done with a trip. Modal dialogs, so that a tap beside one closes it and does not reach the map. */
-function Menu({ title, onEdit, onDelete }: Omit<Props, 'trip'> & { title: string }) {
+function Menu({ title, onEdit, onDelete }: Pick<Props, 'onEdit' | 'onDelete'> & { title: string }) {
   const menu = useRef<HTMLDialogElement>(null), question = useRef<HTMLDialogElement>(null), cancel = useRef<HTMLButtonElement>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const deleted = useRef(false)

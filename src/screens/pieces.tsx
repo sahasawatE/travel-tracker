@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react'
+import type { Group } from '../data/groups.ts'
 import type { Trip } from '../data/trips.ts'
 import { hexCorners } from '../map/geometry.ts'
-import { COLORS, type GroupId, HALF, MEEPLE, SIDES } from '../map/render.ts'
+import { type ColorId, COLORS, HALF, MEEPLE, SIDES } from '../map/render.ts'
 import { back, go, href } from '../nav.ts'
-import { GROUPS, NAMES } from './groups.ts'
+import { chipColors } from './colors.ts'
 
 /** A small stack like those on the map. children stand on its top face, whose centre is 0,0. */
-export function Stack({ layers, r, h, children }: { layers: (GroupId | 'none')[]; r: number; h: number; children?: ReactNode }) {
+export function Stack({ layers, r, h, children }: { layers: (ColorId | 'none')[]; r: number; h: number; children?: ReactNode }) {
   const at = (y: number, size = r) => hexCorners({ x: 0, y }, size)
   const points = (...p: { x: number; y: number }[]) => p.map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ')
   const top = COLORS[layers.at(-1)!], height = 2 * HALF * r + h * layers.length + 2
@@ -25,8 +26,8 @@ export function Stack({ layers, r, h, children }: { layers: (GroupId | 'none')[]
   )
 }
 
-export function Meeple({ group, size }: { group: GroupId | 'none'; size: number }) {
-  const { top, sides } = COLORS[group]
+export function Meeple({ color, size }: { color: ColorId | 'none'; size: number }) {
+  const { top, sides } = COLORS[color]
   return (
     <svg className="meeple" width={1.2 * size} height={1.2 * size} viewBox="-.55 -1.05 1.2 1.2" aria-hidden="true">
       <path d={MEEPLE} transform="translate(.1 0)" fill={sides[2]} />
@@ -83,33 +84,41 @@ export function Add({ children, onAdd }: { children: ReactNode; onAdd: () => voi
 }
 
 // ---------- the group filter
-export type Filter = { trips: Trip[]; visible: Set<GroupId>; onToggle: (group: GroupId) => void; onShowAll: () => void }
+export type Filter = { trips: Trip[]; groups: Group[]; visible: Set<string>; onToggle: (id: string) => void; onShowAll: () => void }
 
-export function Groups({ trips, visible, onToggle }: Filter) {
+const ROOM = { groups: 3, letters: 25 } // what a narrow phone shows side by side: the groups of this device just fit
+
+export function Groups({ trips, groups, visible, onToggle }: Filter) {
+  const crowded = groups.length > ROOM.groups || groups.map(g => g.name).join('').length > ROOM.letters
   return (
     <fieldset className="groups">
       <legend>กลุ่มบนแผนที่</legend>
-      {GROUPS.map(g => (
-        <label key={g} className={g}>
-          <input type="checkbox" checked={visible.has(g)} onChange={() => onToggle(g)} />
-          <Meeple group={g} size={28} />
-          <span>{NAMES[g]}</span>
-          <b>{trips.filter(t => t.group === g).length}<i> ทริป</i></b>
-        </label>
-      ))}
+      <div className={`chips ${crowded ? 'crowded' : ''}`}>
+        {groups.map(g => (
+          <label key={g.id} style={chipColors(g.color)} onFocus={e => {
+            // not for a press: the chip would slip away from under the finger
+            if (e.target.matches(':focus-visible')) e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+          }}>
+            <input type="checkbox" checked={visible.has(g.id)} onChange={() => onToggle(g.id)} />
+            <Meeple color={g.color} size={28} />
+            <span>{g.name}</span>
+            <b>{trips.filter(t => t.group === g.id).length}<i> ทริป</i></b>
+          </label>
+        ))}
+      </div>
     </fieldset>
   )
 }
 
 /** Says what the filter leaves; only of use while a group is off. */
-export function Filtered({ trips, visible, onShowAll }: Filter) {
-  const on = GROUPS.filter(g => visible.has(g)), count = trips.filter(t => visible.has(t.group)).length
+export function Filtered({ trips, groups, visible, onShowAll }: Filter) {
+  const on = groups.filter(g => visible.has(g.id)), count = trips.filter(t => visible.has(t.group)).length
   return (
     <div className="filtered">
-      {on.length === 1 && <Meeple group={on[0]} size={34} />}
+      {on.length === 1 && <Meeple color={on[0].color} size={34} />}
       <p>
-        <strong>{on.length ? `${on.length === 1 ? NAMES[on[0]] : `${on.length} กลุ่ม`} ${count} ทริป` : 'ยังไม่ได้เลือกกลุ่ม'}</strong>
-        <span>{on.length ? `ซ่อนอีก ${GROUPS.length - on.length} กลุ่มไว้อยู่` : 'ทุกกลุ่มถูกซ่อนไว้'}</span>
+        <strong>{on.length ? `${on.length === 1 ? on[0].name : `${on.length} กลุ่ม`} ${count} ทริป` : 'ยังไม่ได้เลือกกลุ่ม'}</strong>
+        <span>{on.length ? `ซ่อนอีก ${groups.length - on.length} กลุ่มไว้อยู่` : 'ทุกกลุ่มถูกซ่อนไว้'}</span>
       </p>
       <button type="button" className="second" onClick={onShowAll}>แสดงทุกกลุ่ม</button>
     </div>

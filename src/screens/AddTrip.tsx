@@ -1,9 +1,10 @@
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { check, datesOf, dayOf, type Draft, type Errors, findTiles, FIRST_DAY, knownPeople, withEnd, withName, withStart } from '../data/draft.ts'
+import type { Group } from '../data/groups.ts'
 import { formatDates, isDate, MAX_LAYERS, placeName, type Trip } from '../data/trips.ts'
-import type { GroupId, TileState } from '../map/render.ts'
-import { GROUPS, NAMES } from './groups.ts'
+import type { TileState } from '../map/render.ts'
+import { chipColors } from './colors.ts'
 import { Back, Close, Face, Meeple, Stack } from './pieces.tsx'
 
 const MAX = { title: 80, name: 40, stop: 60, note: 1000 }
@@ -74,7 +75,8 @@ export function ChoosePlace({ tileId, trips, seen, state, onChoose, onUse, onClo
 type FormProps = Common & {
   tileId: string
   draft: Draft
-  group: GroupId
+  groups: Group[]
+  group: Group
   onChange: (change: (draft: Draft) => Draft) => void
   onPlace: () => void
   onSave: () => string | null // why it was not saved
@@ -82,7 +84,7 @@ type FormProps = Common & {
 }
 
 /** Step 2: everything else. */
-export function TripForm({ tileId, trips, seen, draft, group, onChange, onPlace, onSave, onRestart, onClose }: FormProps) {
+export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, onPlace, onSave, onRestart, onClose }: FormProps) {
   const [tried, setTried] = useState(false) // from then on errors come and go while typing
   const [failure, setFailure] = useState<string | null>(null)
   const saved = useRef(false)
@@ -132,7 +134,7 @@ export function TripForm({ tileId, trips, seen, draft, group, onChange, onPlace,
             </div>
           )}
           <div className="place">
-            <Stack layers={[group]} r={15} h={10} />
+            <Stack layers={[group.color]} r={15} h={10} />
             <p><strong>{name}</strong><small>{nth > MAX_LAYERS ? `ทริปที่ ${nth}` : `ชั้นที่ ${nth}`} ของจังหวัดนี้</small></p>
             <button type="button" onClick={onPlace}>เปลี่ยน</button>
           </div>
@@ -160,12 +162,12 @@ export function TripForm({ tileId, trips, seen, draft, group, onChange, onPlace,
           <fieldset className="field">
             <legend>กลุ่ม</legend>
             <div className="group-cards">
-              {GROUPS.map(g => (
-                <label key={g} className={g}>
-                  <input type="radio" name="group" checked={g === group} onChange={() => set({ group: g })} />
-                  <Meeple group={g === group ? 'none' : g} size={24} />
-                  {NAMES[g]}
-                  {g === 'solo' && <svg className="lock" width="13" height="15" viewBox="0 0 16 18" aria-hidden="true"><path d="M4 8V5.5A4 4 0 0 1 12 5.5V8" /><rect x="1.5" y="8" width="13" height="9.5" rx="2.5" /></svg>}
+              {groups.map(g => (
+                <label key={g.id} style={chipColors(g.color)}>
+                  <input type="radio" name="group" checked={g === group} onChange={() => set({ group: g.id })} />
+                  <Meeple color={g === group ? 'none' : g.color} size={24} />
+                  {g.name}
+                  {g.private && <svg className="lock" width="13" height="15" viewBox="0 0 16 18" aria-hidden="true"><path d="M4 8V5.5A4 4 0 0 1 12 5.5V8" /><rect x="1.5" y="8" width="13" height="9.5" rx="2.5" /></svg>}
                 </label>
               ))}
             </div>

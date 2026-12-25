@@ -1,7 +1,6 @@
 import { formatDates, placeAndDates, placeName, type Trip, visitedCount } from '../data/trips.ts'
 import type { Scene } from '../map/render.ts'
 import { go, tripPath } from '../nav.ts'
-import { GROUPS } from './groups.ts'
 import { Add, Close, Faces, type Filter, Filtered, Groups, Link, Stack } from './pieces.tsx'
 
 const RECENT = 5
@@ -10,8 +9,8 @@ type Props = Filter & { shown: Trip[]; tiles: Scene['tiles']; notice?: string; r
 
 /** covered: another screen lies over it. It still takes its place, which says where the map belongs. */
 export function Home({ shown, tiles, notice, reminder, onAdd, covered, ...filter }: Props) {
-  const { trips, visible } = filter
-  const empty = !trips.length, all = visible.size === GROUPS.length
+  const { trips, groups, visible } = filter
+  const empty = !trips.length, all = visible.size === groups.length
   const newest = shown[0] as Trip | undefined
   const toBackup = () => go('/', '#open-backup', true, '#backup')
   return (

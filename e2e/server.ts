@@ -2,10 +2,10 @@ import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 
-/** Serves dist as Vercel would: the headers of vercel.json by the path asked for, files first, then its rewrites. */
+/** Serves dist, or the folder named second, as Vercel would: the headers of vercel.json by the path asked for, files first, then its rewrites. */
 type Config = { headers: { source: string; headers: { key: string; value: string }[] }[]; rewrites: { source: string; destination: string }[] }
 const config: Config = JSON.parse(readFileSync('vercel.json', 'utf8'))
-const DIST = resolve('dist')
+const DIST = resolve(process.argv[3] ?? 'dist')
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json',

@@ -57,6 +57,18 @@ test('tiles of a hidden group sink to a white tile, the others stay; then nothin
   expect(stage.acts.tiles.size).toBe(0)
 })
 
+test('of two layers in one colour only the one that goes shrinks', () => {
+  const shrinking = (less: TileState) => {
+    const stage = createStage()
+    stage.change({ 'TH-55': state('friends', 'family', 'friends') }, { 'TH-55': less })
+    stage.step(1000, false)
+    stage.step(1000 + FILTER_MS / 2, false)
+    return stage.acts.tiles.get('TH-55')!.parts!.map(p => p < 1)
+  }
+  expect(shrinking(state('family', 'friends'))).toEqual([true, false, false])
+  expect(shrinking(state('friends', 'family'))).toEqual([false, false, true])
+})
+
 test('a group switched back halfway rises from where its tiles are', () => {
   const stage = createStage(), on = { 'TH-55': state('friends', 'friends', 'friends') }
   stage.change(on, {})
@@ -72,7 +84,7 @@ test('a group switched back halfway rises from where its tiles are', () => {
 
 test('a drop waits for the camera with the old stack, then ends in the new one', () => {
   const stage = createStage(), before = { 'TH-55': state('solo') }, after = { 'TH-55': state('solo', 'friends') }
-  stage.change(before, after, { id: 'TH-55', group: 'friends', from: before['TH-55'] })
+  stage.change(before, after, { id: 'TH-55', color: 'friends', from: before['TH-55'] })
   expect(stage.step(1000, false, true)).toBe(true)
   expect(stage.acts.tiles.get('TH-55')).toMatchObject({ state: before['TH-55'], height: height(1) })
   expect(stage.acts.drop).toBeUndefined()
@@ -88,10 +100,10 @@ test('a drop waits for the camera with the old stack, then ends in the new one',
 
 test('a second drop, a filter change or opening a tile takes over at once', () => {
   const stage = createStage(), one = { 'TH-55': state('friends') }, two = { ...one, 'TH-90': state('friends') }
-  stage.change({}, one, { id: 'TH-55', group: 'friends' })
+  stage.change({}, one, { id: 'TH-55', color: 'friends' })
   stage.step(1000, false)
   stage.step(1300, false)
-  stage.change(one, two, { id: 'TH-90', group: 'friends' })
+  stage.change(one, two, { id: 'TH-90', color: 'friends' })
   stage.step(1316, false)
   expect(stage.acts.drop!.id).toBe('TH-90')
   expect(stage.acts.tiles.has('TH-55')).toBe(false)
@@ -104,7 +116,7 @@ test('a second drop, a filter change or opening a tile takes over at once', () =
 
 test('reduced motion leaves nothing moving in the first frame', () => {
   const stage = createStage()
-  stage.change({ 'TH-40': state('family') }, { 'TH-55': state('friends') }, { id: 'TH-55', group: 'friends' })
+  stage.change({ 'TH-40': state('family') }, { 'TH-55': state('friends') }, { id: 'TH-55', color: 'friends' })
   expect(stage.step(1000, true)).toBe(false)
   expect(stage.acts).toEqual({ tiles: new Map() })
 })

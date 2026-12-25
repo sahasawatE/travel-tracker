@@ -1,8 +1,9 @@
+import { LOCAL_GROUPS } from '../data/groups.ts'
 import { TILES } from '../data/provinces.ts'
 import { SAMPLE } from '../data/sample.ts'
-import { buildScene, GROUPS, type Trip } from '../data/trips.ts'
+import { buildScene, type Trip } from '../data/trips.ts'
 import { type Camera, fit, MAX_ZOOM, MIN_ZOOM } from './camera.ts'
-import { drawMap, type GroupId, loadLabelFont, mapBounds, type Scene, STILL, type Toys, type View } from './render.ts'
+import { drawMap, loadLabelFont, mapBounds, type Scene, STILL, type Toys, type View } from './render.ts'
 import { createStage, DROP_MS, FILTER_MS } from './motion.ts'
 import { loadSprites } from './sprites.ts'
 
@@ -10,7 +11,7 @@ const IDLE_MS = 500, RUN_MS = 2500, LIMIT_MS = 17
 
 /** Every tile visited one to nine times. Not the worst case: only 21 of the 79 look different, and tiles that look alike share one image. */
 const everywhere: Trip[] = TILES.flatMap((t, i) => Array.from({ length: 1 + (i * 5) % 9 }, (_, n) => ({
-  id: `${t.id}-${n}`, title: '', tileId: t.id, group: GROUPS[(i + n * (1 + i % 3)) % 3],
+  id: `${t.id}-${n}`, title: '', tileId: t.id, group: LOCAL_GROUPS[(i + n * (1 + i % 3)) % 3].id,
   start: `2025-01-${10 + n}`, end: `2025-01-${10 + n}`, people: [], stops: [], note: '',
 })))
 
@@ -24,10 +25,10 @@ function pinch(t: number, home: Camera): Camera {
 }
 const rest = (_t: number, home: Camera) => home
 
-type Change = { visible: Set<GroupId>; lands?: string } // lands: the tile a trip is added to
-const ALL = new Set(GROUPS)
+type Change = { visible: Set<string>; lands?: string } // lands: the tile a trip is added to
+const ALL = new Set(LOCAL_GROUPS.map(g => g.id))
 /** One group off, all on, the next one off. */
-const filter = (n: number): Change => ({ visible: n % 2 ? ALL : new Set(GROUPS.filter((_, i) => i !== (n / 2) % 3)) })
+const filter = (n: number): Change => ({ visible: n % 2 ? ALL : new Set([...ALL].filter((_, i) => i !== (n / 2) % 3)) })
 const add = (n: number): Change => ({ visible: ALL, lands: TILES[(n * 13) % TILES.length].id })
 
 type Run = { name: string; trips: Trip[]; move: typeof pan; change?: (n: number) => Change; every?: number; names?: boolean }
@@ -95,13 +96,13 @@ export async function runPerf(root: HTMLElement) {
   }
 
   say('กำลังเตรียมวัด')
-  drawMap(ctx, { tiles: buildScene(SAMPLE, ALL), selected: 'TH-50' }, home, view, STILL, toys) // a picture to look at, then nothing more to draw
+  drawMap(ctx, { tiles: buildScene(SAMPLE, ALL, LOCAL_GROUPS), selected: 'TH-50' }, home, view, STILL, toys) // a picture to look at, then nothing more to draw
   const idle = await time(IDLE_MS)
   const runs: { name: string; frames: number[]; draws: number[] }[] = []
   for (const { name, trips, move, change, every, names } of RUNS) {
     if (['interrupted', 'limited'].includes(verdict({ idle, runs, hidden }).kind)) break
     say(`กำลังวัด ${runs.length + 1} จาก ${RUNS.length}`)
-    let scene: Scene = { tiles: buildScene(trips, ALL), selected: 'TH-50', names }, changes = 0
+    let scene: Scene = { tiles: buildScene(trips, ALL, LOCAL_GROUPS), selected: 'TH-50', names }, changes = 0
     const stage = createStage()
     const draw = (t: number, now: number) => {
       stage.step(now, false)
@@ -112,9 +113,9 @@ export async function runPerf(root: HTMLElement) {
     const frames = await time(RUN_MS, (t, now) => {
       if (change && t * RUN_MS >= changes * every!) {
         const { visible, lands } = change(changes++), before = scene.tiles
-        scene = { ...scene, tiles: buildScene(trips, visible) }
+        scene = { ...scene, tiles: buildScene(trips, visible, LOCAL_GROUPS) }
         const from = lands && { ...before[lands], layers: before[lands].layers.slice(0, -1) }
-        stage.change(before, scene.tiles, from ? { id: lands, group: 'friends', from } : undefined)
+        stage.change(before, scene.tiles, from ? { id: lands, color: 'friends', from } : undefined)
       }
       const before = performance.now()
       draw(t, now)

@@ -1,25 +1,4 @@
 /* Sizes and colours from design/source/c_b.py and c_b2.py. Phone first; wide screens at the end. */
-.friends {
-  --top: #ff5c9a;
-  --side: #ab1c62;
-  --pale: #ffdeeb;
-  --switch: #ee3f84;
-}
-
-.family {
-  --top: #ffc52e;
-  --side: #b96f06;
-  --pale: #fff3d5;
-  --switch: #f2a91a;
-}
-
-.solo {
-  --top: #22cf9d;
-  --side: #087a6b;
-  --pale: #d3f5eb;
-  --switch: #12b48c;
-}
-
 :root {
   --ink: #101a4d;
   --sea: #2444c4;
@@ -232,11 +211,22 @@ legend {
 
 /* ---------- group filter */
 .groups {
-  display: flex;
   flex: none;
-  gap: 6px;
   min-width: 0;
   margin: 0 12px 8px;
+}
+
+.chips {
+  display: flex;
+  gap: 6px;
+}
+
+.crowded { /* more than fit: the row scrolls and fades out where it goes on */
+  overflow-x: auto;
+  margin: 0 -12px -4px;
+  padding: 0 28px 4px 12px; /* 4px: the lower edge of a chip */
+  scroll-padding: 0 28px 0 12px;
+  mask-image: linear-gradient(90deg, transparent, #000 12px calc(100% - 28px), transparent);
 }
 
 .groups label {
@@ -265,6 +255,12 @@ legend {
     padding: 0 7px;
     font-size: 13px;
   }
+}
+
+.groups .crowded label {
+  flex-shrink: 0;
+  max-width: 220px;
+  white-space: normal;
 }
 
 .groups span {
@@ -660,6 +656,7 @@ legend {
   align-items: center;
   gap: 4px;
   width: max-content;
+  max-width: 100%;
   margin: 10px 0 0;
   padding: 4px 12px 4px 6px;
   border-radius: 8px;
@@ -1151,6 +1148,7 @@ legend {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.3;
+  text-align: center;
   cursor: pointer;
 }
 
@@ -1482,9 +1480,21 @@ main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
   }
 
   .home .groups {
-    display: grid;
     grid-area: 2 / 1;
     margin: 0 16px;
+  }
+
+  .home .chips {
+    display: grid;
+  }
+
+  .home .crowded { /* here one below the other */
+    overflow: hidden auto;
+    max-height: max(174px, 40vh + 24px); /* never less than three */
+    margin: 0;
+    padding: 0 0 20px;
+    scroll-padding: 0 0 20px;
+    mask-image: linear-gradient(#000 calc(100% - 20px), transparent);
   }
 
   .home legend {
@@ -1502,6 +1512,10 @@ main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
     color: var(--ink);
     font-size: 16px;
     font-weight: 600;
+  }
+
+  .home .crowded label {
+    max-width: none;
   }
 
   .home .groups label:has(:checked) {
@@ -1904,8 +1918,12 @@ main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
     display: none;
   }
 
-  .home .groups {
+  .home .chips {
     gap: 4px;
+  }
+
+  .home .crowded {
+    max-height: 118px;
   }
 
   .home .groups label {

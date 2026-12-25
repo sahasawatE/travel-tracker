@@ -1,7 +1,7 @@
+import { groupOf } from '../data/groups.ts'
 import { placeAndDates, type Trip } from '../data/trips.ts'
 import { tripPath } from '../nav.ts'
 import { Backup, type BackupProps } from './Backup.tsx'
-import { GROUPS, NAMES } from './groups.ts'
 import { Back, Chevron, type Filter, Filtered, Groups, Link, Stack } from './pieces.tsx'
 
 /** Everything the map tells, in words: the way in for screen readers and the keyboard. */
@@ -15,17 +15,20 @@ export function TripList({ shown, backup, ...filter }: Filter & { shown: Trip[];
       </header>
       <Groups {...filter} />
       <div className="sheet">
-        {filter.visible.size < GROUPS.length && <Filtered {...filter} />}
+        {filter.visible.size < filter.groups.length && <Filtered {...filter} />}
         <ul>
-          {shown.map(t => (
-            <li key={t.id}>
-              <Link to={tripPath(t.id)}>
-                <Stack layers={[t.group]} r={16} h={10} />
-                <span className="words"><strong>{t.title}</strong><small>{placeAndDates(t)} · {NAMES[t.group]}</small></span>
-                <Chevron />
-              </Link>
-            </li>
-          ))}
+          {shown.map(t => {
+            const { name, color } = groupOf(t, filter.groups)
+            return (
+              <li key={t.id}>
+                <Link to={tripPath(t.id)}>
+                  <Stack layers={[color]} r={16} h={10} />
+                  <span className="words"><strong>{t.title}</strong><small>{placeAndDates(t)} · {name}</small></span>
+                  <Chevron />
+                </Link>
+              </li>
+            )
+          })}
         </ul>
         <Backup {...backup} />
       </div>

@@ -228,7 +228,7 @@ test('while a trip lands its label is hidden, and what lies there takes the tap'
 })
 
 test('a picked tile is tapped where it floats, and names itself', async () => {
-  const f = await draw({}, PAD, 390, undefined, undefined, { selected: 'TH-40', pick: { id: 'TH-40', group: 'solo', layer: false, label: 'ขอนแก่น' } })
+  const f = await draw({}, PAD, 390, undefined, undefined, { selected: 'TH-40', pick: { id: 'TH-40', color: 'solo', layer: false, label: 'ขอนแก่น' } })
   const top = f.top('TH-40')
   expect(tileAt(f.scene, { x: top.x, y: top.y - 0.95 * f.r }, f.cam, f.view)).toBe('TH-40')
   expect(tileAt(f.scene, f.textAt('ขอนแก่น'), f.cam, f.view)).toBe('TH-40')

@@ -1,9 +1,9 @@
 import { expect, test, vi } from 'vitest'
-import type { GroupId } from '../map/render.ts'
+import { LOCAL_GROUPS } from './groups.ts'
 import { SAMPLE } from './sample.ts'
 import { addTrip, buildScene, formatDates, loadTrips, newestFirst, newId, placeName, removeTrip, saveTrips, type Trip, updateTrip, visitedCount } from './trips.ts'
 
-const ALL = new Set<GroupId>(['friends', 'family', 'solo'])
+const ALL = new Set<string>(['friends', 'family', 'solo'])
 
 const trip = (id: string, over: Partial<Trip> = {}): Trip =>
   ({ id, title: id, tileId: 'TH-50', group: 'friends', start: '2025-01-01', end: '2025-01-02', people: [], stops: [], note: '', ...over })
@@ -32,9 +32,9 @@ test('dates read as Thai with the Buddhist year', () => {
 })
 
 test('a tile keeps the newest five layers, oldest at the bottom, and counts every trip', () => {
-  const groups: GroupId[] = ['solo', 'solo', 'family', 'friends', 'family', 'solo', 'friends']
+  const groups = ['solo', 'solo', 'family', 'friends', 'family', 'solo', 'friends']
   const trips = groups.map((group, i) => trip(`t${i}`, { group, start: `202${i}-01-01`, end: `202${i}-01-02` }))
-  const scene = buildScene([...trips].reverse(), ALL)
+  const scene = buildScene([...trips].reverse(), ALL, LOCAL_GROUPS)
   expect(scene['TH-50']).toMatchObject({ layers: groups.slice(2), count: 7, landmark: 'chiangmai' })
 })
 
@@ -44,7 +44,7 @@ test('trips of one start date stack by end date, then the one added later on top
     trip('c', { group: 'family', end: '2025-01-01' }),
     trip('a', { group: 'friends' }),
   ]
-  expect(buildScene(trips, ALL)['TH-50'].layers).toEqual(['family', 'solo', 'friends'])
+  expect(buildScene(trips, ALL, LOCAL_GROUPS)['TH-50'].layers).toEqual(['family', 'solo', 'friends'])
   expect(newestFirst(trips, ALL).map(t => t.id)).toEqual(['a', 'b', 'c'])
 })
 
@@ -54,14 +54,14 @@ test('a hidden group leaves no layer, and a tile with nothing visible has no sta
     trip('new'),
     trip('only', { tileId: 'TH-83' }),
   ]
-  const scene = buildScene(trips, new Set<GroupId>(['family', 'solo']))
+  const scene = buildScene(trips, new Set<string>(['family', 'solo']), LOCAL_GROUPS)
   expect(scene).toEqual({ 'TH-50': { layers: ['family'], count: 1, landmark: 'chiangmai', label: 'เชียงใหม่' } })
 })
 
 test('only the eight most recently visited tiles are labelled, with short names', () => {
   const ids = ['TH-10', 'TH-14', 'TH-30', 'TH-40', 'TH-55', 'TH-42', 'TH-57', 'TH-34', 'TH-50']
   const trips = ids.map((tileId, i) => trip(`t${i}`, { tileId, start: `2025-0${9 - i}-01`, end: `2025-0${9 - i}-02` }))
-  const scene = buildScene(trips, ALL)
+  const scene = buildScene(trips, ALL, LOCAL_GROUPS)
   expect(ids.map(id => scene[id].label))
     .toEqual(['กรุงเทพฯ', 'อยุธยา', 'นครราชสีมา', 'ขอนแก่น', 'น่าน', 'เลย', 'เชียงราย', 'อุบลราชธานี', undefined])
 })
@@ -69,7 +69,7 @@ test('only the eight most recently visited tiles are labelled, with short names'
 test('Ko Chang and Trat are one province', () => {
   const trips = [trip('a', { tileId: 'TH-23' }), trip('b', { tileId: 'TH-23-chang', group: 'solo' })]
   expect(visitedCount(trips, ALL)).toBe(1)
-  expect(visitedCount(trips, new Set<GroupId>())).toBe(0)
+  expect(visitedCount(trips, new Set<string>())).toBe(0)
 })
 
 test('saved trips load again, and a missing key is not damage', () => {
@@ -193,7 +193,7 @@ test('the sample is the 18 trips of the design, and it passes the loader', () =>
   expect(['friends', 'family', 'solo'].map(g => SAMPLE.filter(t => t.group === g).length)).toEqual([8, 6, 4])
   expect(visitedCount(SAMPLE, ALL)).toBe(14)
   expect(SAMPLE.every(t => t.end < '2026-12-24')).toBe(true)
-  const scene = buildScene(SAMPLE, ALL)
+  const scene = buildScene(SAMPLE, ALL, LOCAL_GROUPS)
   expect(scene['TH-50'].count).toBe(3)
   expect(Object.values(scene).flatMap(t => t.label ?? []).sort()).toEqual(
     ['กรุงเทพฯ', 'กระบี่', 'เกาะช้าง', 'เชียงใหม่', 'น่าน', 'นครราชสีมา', 'ภูเก็ต', 'อยุธยา'].sort())
@@ -201,7 +201,7 @@ test('the sample is the 18 trips of the design, and it passes the loader', () =>
 
 test('newestFirst keeps the visible groups, newest start first, and leaves its input alone', () => {
   const trips = [trip('b', { start: '2024-05-01' }), trip('a', { start: '2025-01-01' }), trip('c', { start: '2025-01-01', group: 'solo' }), trip('d', { group: 'family' })]
-  expect(newestFirst(trips, new Set<GroupId>(['friends', 'solo'])).map(t => t.id)).toEqual(['c', 'a', 'b'])
+  expect(newestFirst(trips, new Set<string>(['friends', 'solo'])).map(t => t.id)).toEqual(['c', 'a', 'b'])
   expect(trips.map(t => t.id)).toEqual(['b', 'a', 'c', 'd'])
 })
 
@@ -327,6 +327,6 @@ test('a new id needs no secure page, fits an address and does not repeat', () =>
 
 test('only the eight newest places have labels, and the one just added', () => {
   const trips = ['TH-10', 'TH-11', 'TH-12', 'TH-13', 'TH-14', 'TH-15', 'TH-16', 'TH-17', 'TH-55'].map((tileId, i) => trip(tileId, { tileId, start: `20${20 - i}-01-01`, end: `20${20 - i}-01-01` }))
-  expect(buildScene(trips, ALL)['TH-55'].label).toBeUndefined()
-  expect(buildScene(trips, ALL, 'TH-55')['TH-55'].label).toBe('น่าน')
+  expect(buildScene(trips, ALL, LOCAL_GROUPS)['TH-55'].label).toBeUndefined()
+  expect(buildScene(trips, ALL, LOCAL_GROUPS, 'TH-55')['TH-55'].label).toBe('น่าน')
 })

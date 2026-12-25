@@ -4,8 +4,9 @@ import { type Camera, type Insets, type Rect, type Size, worldOrigin } from './c
 import { hexCorners, hitTest, type Placed, type Point, TILT } from './geometry.ts'
 import type { Pose } from './motion.ts'
 
-export type GroupId = 'friends' | 'family' | 'solo'
-export type TileState = { layers: GroupId[]; count: number; landmark: LandmarkId | null; label?: string }
+/** friends, family and solo are the colours the groups of those names have had from the start. */
+export type ColorId = 'friends' | 'family' | 'solo' | 'orange' | 'purple' | 'sky'
+export type TileState = { layers: ColorId[]; count: number; landmark: LandmarkId | null; label?: string }
 export type Scene = {
   tiles: Record<string, TileState>
   selected: string | null
@@ -13,7 +14,7 @@ export type Scene = {
   pick?: Pick // the tile a new trip goes to, picked up or with the new layer over it
   names?: boolean // white tiles carry their name where it fits
 }
-type Pick = { id: string; group: GroupId; layer: boolean; label?: string } // layer: the new one shows in the colour of group
+type Pick = { id: string; color: ColorId; layer: boolean; label?: string } // layer: the new one shows, in this colour
 export type View = Size & { r: number; pad: Insets } // r: tile radius in px at zoom 1
 
 /** White toys for tiles not visited yet; the palm stands on islands. */
@@ -34,7 +35,7 @@ export type Act = {
   pin?: number
 }
 /** Everything that moves in one frame. A tile that is not in here rests as the scene says. */
-export type Acts = { tiles: Map<string, Act>; drop?: { id: string; group: GroupId; ms: number; pose: Pose } }
+export type Acts = { tiles: Map<string, Act>; drop?: { id: string; color: ColorId; ms: number; pose: Pose } }
 export const STILL: Acts = { tiles: new Map() }
 
 export const HALF = (Math.sqrt(3) / 2) * TILT // centre to top or bottom edge of a hexagon at r = 1
@@ -83,7 +84,7 @@ export function placeTiles(scene: Scene, cam: Camera, view: View, acts = STILL):
 // ---------- colours, from COL and tile() in design/source/c_b.py
 const SEA = '#2444c4', DEEP = '#2a4bcd', SHALLOW = '#3a60e2', SHADOW = '#18309a', INK = '#101a4d'
 
-function mix(a: string, b: string, t: number): string {
+export function mix(a: string, b: string, t: number): string {
   const part = (c: string, i: number) => parseInt(c.slice(i, i + 2), 16)
   return '#' + [1, 3, 5].map(i => Math.round(part(a, i) + (part(b, i) - part(a, i)) * t).toString(16).padStart(2, '0')).join('')
 }
@@ -96,16 +97,20 @@ export const COLORS = {
   friends: palette('#ff5c9a', '#ff8fba', '#ee3f84', '#d22c73', '#ab1c62'),
   family: palette('#ffc52e', '#ffdc7a', '#f2a91a', '#dd8d0c', '#b96f06'),
   solo: palette('#22cf9d', '#6ce6c3', '#12b48c', '#0a987c', '#087a6b'),
+  // light enough for dark words, and apart from the others and the water also to colour-blind eyes: see colors.test.ts
+  orange: palette('#f69351', '#ffb685', '#e57a35', '#c9611f', '#9c440f'),
+  purple: palette('#ab80ff', '#caafff', '#9565ee', '#7b4ad4', '#5f33ad'),
+  sky: palette('#a4d1ff', '#d0e7ff', '#7db8f5', '#5c9fe3', '#3c7cc4'),
 }
 
 const FADES = 16
 const fades = new Map<string, ReturnType<typeof palette>>()
-/** The colours of a group on their way to those of a white tile. */
-function faded(g: GroupId, white: number) {
-  const step = Math.round(white * FADES), key = `${g}${step}`
+/** A colour on its way to those of a white tile. */
+function faded(id: ColorId, white: number) {
+  const step = Math.round(white * FADES), key = `${id}${step}`
   let c = fades.get(key)
   if (!c) {
-    const from = COLORS[g], to = COLORS.none, t = step / FADES
+    const from = COLORS[id], to = COLORS.none, t = step / FADES
     fades.set(key, (c = palette(mix(from.top, to.top, t), mix(from.rim, to.rim, t), ...from.sides.map((s, i) => mix(s, to.sides[i], t)))))
   }
   return c
@@ -126,8 +131,8 @@ function ghostOf({ cell }: Tile): ToyId | null {
   return (col * 2) % 5 < 3 ? GHOSTS[(col * 3 + fromSouth) % 5] : null
 }
 
-type Look = { tile: Tile; state?: TileState; layers: GroupId[]; height: number; shadeN: boolean; shadeNW: boolean; key: string; toy: ToyId | null }
-const keyOf = (tile: Tile, layers: GroupId[], shadeN: boolean, shadeNW: boolean) => `${tile.cell ? '' : 'i'}${+shadeN}${+shadeNW}${layers}`
+type Look = { tile: Tile; state?: TileState; layers: ColorId[]; height: number; shadeN: boolean; shadeNW: boolean; key: string; toy: ToyId | null }
+const keyOf = (tile: Tile, layers: ColorId[], shadeN: boolean, shadeNW: boolean) => `${tile.cell ? '' : 'i'}${+shadeN}${+shadeNW}${layers}`
 let looksOf: Scene['tiles'] | null = null
 let looks: Look[] = []
 
@@ -450,12 +455,12 @@ function drawTag(ctx: CanvasRenderingContext2D, b: Box, x: number, y: number) {
 /** A playing piece, 1 high, standing at 0,0. */
 export const MEEPLE = 'M0 -1C.14 -1 .2 -.9 .19 -.8C.19 -.72 .16 -.68 .13 -.65C.3 -.6 .5 -.51 .5 -.42C.5 -.33 .4 -.33 .24 -.34C.26 -.24 .38 -.1 .42 -.04C.44 0 .42 0 .4 0L.14 0C.1 0 .04 -.12 0 -.17C-.04 -.12 -.1 0 -.14 0L-.4 0C-.42 0 -.44 0 -.42 -.04C-.38 -.1 -.26 -.24 -.24 -.34C-.4 -.33 -.5 -.33 -.5 -.42C-.5 -.51 -.3 -.6 -.13 -.65C-.16 -.68 -.19 -.72 -.19 -.8C-.2 -.9 -.14 -1 0 -1Z'
 let pinPaths: { body: Path2D; shade: Path2D } | null = null, meeplePath: Path2D | null = null
-function drawPin(ctx: CanvasRenderingContext2D, group: GroupId, x: number, y: number, scale: number) {
+function drawPin(ctx: CanvasRenderingContext2D, color: ColorId, x: number, y: number, scale: number) {
   pinPaths ??= {
     body: new Path2D('M0 0C-4 -12 -17 -19 -17 -32A17 17 0 1 1 17 -32C17 -19 4 -12 0 0Z'),
     shade: new Path2D('M5 -48.3A17 17 0 0 1 17 -32C17 -19 4 -12 0 0C6 -16 12 -22 11 -33C10.4 -42 8 -46 5 -48.3Z'),
   }
-  const c = COLORS[group]
+  const c = COLORS[color]
   const ellipse = (y: number, rx: number, ry: number, color: string) => {
     ctx.beginPath()
     ctx.ellipse(0, y, rx, ry, 0, 0, 2 * Math.PI)
@@ -482,16 +487,16 @@ function drawPin(ctx: CanvasRenderingContext2D, group: GroupId, x: number, y: nu
 }
 
 /** A playing piece standing at x, y. */
-function drawMeeple(ctx: CanvasRenderingContext2D, group: GroupId, x: number, y: number, width: number, height: number) {
+function drawMeeple(ctx: CanvasRenderingContext2D, color: ColorId, x: number, y: number, width: number, height: number) {
   const body = (meeplePath ??= new Path2D(MEEPLE))
   ctx.save()
   ctx.translate(x, y)
   ctx.scale(width, height)
   ctx.translate(0.1, -0.02)
-  ctx.fillStyle = COLORS[group].sides[2]
+  ctx.fillStyle = COLORS[color].sides[2]
   ctx.fill(body)
   ctx.translate(-0.1, 0.02)
-  ctx.fillStyle = COLORS[group].top
+  ctx.fillStyle = COLORS[color].top
   ctx.fill(body)
   ctx.restore()
 }
@@ -513,7 +518,7 @@ function drawLines(ctx: CanvasRenderingContext2D, x: number, y: number, r: numbe
 }
 
 // ---------- the drop, from motion() in design/source/c_b.py. Lengths in tile radii
-const CONFETTI: [x: number, y: number, turn: number, group: GroupId][] = [
+const CONFETTI: [x: number, y: number, turn: number, color: ColorId][] = [
   [-1.2, -0.55, 0.3, 'family'], [1.15, -0.65, 0.9, 'friends'], [-0.9, -1.15, 1.2, 'solo'],
   [0.95, -1.2, 0.2, 'family'], [-0.6, -1.55, 0.6, 'friends'], [1.45, -0.2, 0, 'solo'],
 ]
@@ -523,7 +528,7 @@ const IMPACT = bothSides([0.63, -0.18, 0.85, -0.35], [0.69, -0.02, 0.94, -0.06],
 const RISE = bothSides([1.15, 0.1, 1.15, 0.5], [1.3, 0.33, 1.3, 0.74])
 
 /** What flies around the tile x, y (its top face) while a trip lands on it. */
-function drawDrop(ctx: CanvasRenderingContext2D, { group, ms, pose }: NonNullable<Acts['drop']>, x: number, y: number, r: number) {
+function drawDrop(ctx: CanvasRenderingContext2D, { color, ms, pose }: NonNullable<Acts['drop']>, x: number, y: number, r: number) {
   const { meepleY, squash } = pose, thick = Math.max(1.5, 0.05 * r)
   const fade = (from: number, peak: number, to: number) => Math.max(0, Math.min((ms - from) / (peak - from), (to - ms) / (to - peak), 1))
   const strokes = (lines: number[][], color: string, alpha: number) => {
@@ -533,24 +538,24 @@ function drawDrop(ctx: CanvasRenderingContext2D, { group, ms, pose }: NonNullabl
   }
   strokes(HANGING, '#8f9dd2', fade(-1, 0, 120))
   strokes(IMPACT, INK, fade(160, 190, 290))
-  strokes(RISE, COLORS[group].sides[2], fade(270, 380, 520))
+  strokes(RISE, COLORS[color].sides[2], fade(270, 380, 520))
   if (meepleY !== null) {
     const falling = ms < 170 ? meepleY : 0, size = 0.68 * r, wide = squash > 1 ? 1 + 6.4 * (squash - 1) : 1 + 2.3 * (squash - 1)
     for (const [up, alpha] of [[0.5, 0.18], [0.27, 0.35]]) { // where it was a moment ago
       if (falling < 0.2) break
       ctx.globalAlpha = alpha
-      drawMeeple(ctx, group, x - up * 0.55 * r, y - (meepleY + up) * r, size, size)
+      drawMeeple(ctx, color, x - up * 0.55 * r, y - (meepleY + up) * r, size, size)
     }
     ctx.globalAlpha = Math.max(0, 1 - Math.max(0, ms - 420) / 140)
-    drawMeeple(ctx, group, x, y - (meepleY - 0.05) * r, size * wide, size / wide)
+    drawMeeple(ctx, color, x, y - (meepleY - 0.05) * r, size * wide, size / wide)
   }
   const spread = 1 - (1 - Math.max(0, Math.min(1, (ms - 230) / 300))) ** 2, paper = 0.075 * r
   ctx.globalAlpha = fade(230, 260, 790)
-  for (const [dx, dy, turn, color] of CONFETTI) {
+  for (const [dx, dy, turn, paperColor] of CONFETTI) {
     ctx.save()
     ctx.translate(x + dx * spread * r, y + (dy * spread + (Math.max(0, ms - 400) / 400) ** 2 * 0.5) * r)
     ctx.rotate(turn + ms / 160)
-    ctx.fillStyle = COLORS[color].top
+    ctx.fillStyle = COLORS[paperColor].top
     ctx.fillRect(-paper, -0.7 * paper, 2 * paper, 1.4 * paper)
     ctx.restore()
   }
@@ -568,7 +573,7 @@ function drawPick(ctx: CanvasRenderingContext2D, look: Look, pick: Pick, x: numb
     drawTile(ctx, look, x, y, r, dpr)
     fillHexagon(ctx, x, y - look.height * r, 0.8 * face, COLORS[look.layers.at(-1) ?? 'none'].sides[1])
     drawLines(ctx, x, y, r, rods(look.height + 0.04, look.height + NEW.gap), INK, 2.2, [1, 6])
-    paintTile(ctx, { ...look, layers: [pick.group], height: NEW.height, shadeN: false, shadeNW: false }, x, y - (look.height + NEW.gap) * r, r, 1)
+    paintTile(ctx, { ...look, layers: [pick.color], height: NEW.height, shadeN: false, shadeNW: false }, x, y - (look.height + NEW.gap) * r, r, 1)
   } else {
     fillHexagon(ctx, x, y, face, '#8f9fdc')
     fillHexagon(ctx, x, y, 0.72 * face, '#5f73c4')
@@ -588,7 +593,7 @@ function drawPickTag(ctx: CanvasRenderingContext2D, scene: Scene, pick: Pick, o:
   const side = o.x + x + 0.56 * r + half + width > view.width - 8 ? -1 : 1
   const pin = { x: x + side * 0.56 * r, y, scale }
   pickTag = { id: pick.id, text, x: side > 0 ? pin.x + half : pin.x - half - width, y: y - PIN.head * scale - LABEL.height / 2, width, height: LABEL.height, pin }
-  drawPin(ctx, pick.group, o.x + pin.x, o.y + pin.y, scale)
+  drawPin(ctx, pick.color, o.x + pin.x, o.y + pin.y, scale)
   drawTag(ctx, pickTag, o.x + pickTag.x, o.y + pickTag.y)
 }
 

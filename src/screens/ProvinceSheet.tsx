@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
+import { groupOf } from '../data/groups.ts'
 import { formatDates, MAX_LAYERS, placeName, type Trip } from '../data/trips.ts'
 import { TILES } from '../data/provinces.ts'
 import type { MapHandle } from '../map/MapView.tsx'
@@ -9,7 +10,7 @@ import { Add, Back, Chevron, Faces, type Filter, Link, Meeple, SmallSheet, Stack
 
 const R = 78, LAYER = 26 // of the layers taken apart, from province() in design/source/c_b2.py
 
-type Props = Pick<Filter, 'trips' | 'onShowAll'> & { tileId: string; shown: Trip[]; onAdd: (tileId: string) => void; locate: MapHandle['locate'] }
+type Props = Pick<Filter, 'trips' | 'groups' | 'onShowAll'> & { tileId: string; shown: Trip[]; onAdd: (tileId: string) => void; locate: MapHandle['locate'] }
 
 /**
  * Lets the layers fly from their stack on the map, r wide at x, y, to their places in the list.
@@ -44,7 +45,7 @@ function separate(list: HTMLElement, sky: HTMLElement, { x, y, r }: { x: number;
   return land
 }
 
-export function ProvinceSheet({ tileId, trips, shown, onShowAll, onAdd, locate }: Props) {
+export function ProvinceSheet({ tileId, trips, groups, shown, onShowAll, onAdd, locate }: Props) {
   const list = useRef<HTMLOListElement>(null), sky = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const from = locate(tileId) // before the camera sets off
@@ -78,10 +79,10 @@ export function ProvinceSheet({ tileId, trips, shown, onShowAll, onAdd, locate }
         <ol ref={list}>
           {here.map((t, i) => (
             <li key={t.id}>
-              <Stack layers={[t.group]} r={R} h={LAYER}>
+              <Stack layers={[groupOf(t, groups).color]} r={R} h={LAYER}>
                 {i === 0 && <image href={`${import.meta.env.BASE_URL}landmarks/${landmark}.svg`} width={TOY.width * k} height={TOY.height * k} x={(-TOY.width / 2) * k} y={(TOY.foot - TOY.height) * k} />}
               </Stack>
-              {i > 0 && <Meeple group="none" size={34} />}
+              {i > 0 && <Meeple color="none" size={34} />}
               <Link to={tripPath(t.id)}>
                 <strong>{t.title}</strong>
                 <small>{formatDates(t.start, t.end)}</small>

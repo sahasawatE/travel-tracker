@@ -1,5 +1,5 @@
 import { TILES } from '../data/provinces.ts'
-import { type Acts, type GroupId, HALF, type Scene, STILL, tileHeight, type TileState } from './render.ts'
+import { type Acts, type ColorId, HALF, type Scene, STILL, tileHeight, type TileState } from './render.ts'
 
 /** lift: added to the height, in tile radii. squash: width. landmark, pin: size, 1 = full. meepleY: how far the piece is above the top face, null: gone. */
 export type Pose = { lift: number; squash: number; landmark: number; pin: number; meepleY: number | null }
@@ -38,13 +38,19 @@ export const settle = (reduced: boolean, ms: number, total: number) => (reduced 
 // ---------- what moves on the map now
 type Tiles = Scene['tiles']
 /** from: the tile without the new trip. */
-export type Drop = { id: string; group: GroupId; from?: TileState }
+export type Drop = { id: string; color: ColorId; from?: TileState }
 type Shift = { full: TileState; less?: TileState; from: number; to: number; start: number }
 
 const rest = (state?: TileState) => tileHeight(state?.layers.length ?? 0, 1)
 function around(id: string): string[] {
   const { pos } = TILES.find(t => t.id === id)!
   return TILES.filter(t => t.id !== id && Math.abs(t.pos.x - pos.x) < 1.6 && Math.abs(t.pos.y - pos.y) < 2.1 * HALF).map(t => t.id)
+}
+
+/** Which layers of a stack are still there when only less is left. From the top, where nothing is cut off: two groups may share a colour. */
+function staying(layers: ColorId[], less: ColorId[]): boolean[] {
+  let left = less.length
+  return [...layers].reverse().map(c => c === less[left - 1] && left-- > 0).reverse()
 }
 
 /** Runs the movements of the tiles. Each new one takes over from where the last one is. */
@@ -67,19 +73,19 @@ export function createStage() {
       const there = high > low ? Math.max(0, Math.min(1, (height - low) / (high - low))) : 1 // how much of what goes or comes is up
       const { layers } = s.full
       next.tiles.set(id, s.less
-        ? { state: s.full, height, white: 0, parts: layers.map(g => (s.less!.layers.includes(g) ? 1 : there)) }
+        ? { state: s.full, height, white: 0, parts: staying(layers, s.less.layers).map(stays => (stays ? 1 : there)) }
         : { state: s.full, height, white: 1 - there, toy: 2 * there - 1 })
     }
     if (drop && reduced) drop = null
     if (drop && (drop.start || !hold)) {
-      const { id, group, from, ring } = drop, to = tiles[id] as TileState | undefined
+      const { id, color, from, ring } = drop, to = tiles[id] as TileState | undefined
       drop.start ||= now
       const ms = settle(reduced, now - drop.start, DROP_MS)
       if (ms === DROP_MS) drop = null
       else {
         const pose = dropPose(ms, 0), ripple = dropPose(ms, 1).lift
         const height = track(ms, [HIT, rest(from)], [400, rest(to)]) + pose.lift
-        next.drop = { id, group, ms, pose }
+        next.drop = { id, color, ms, pose }
         next.tiles.set(id, { state: ms < TURN ? from : to, height, width: pose.squash, toy: pose.landmark, pin: pose.pin })
         ring.forEach((n, i) => {
           const act = next.tiles.get(n), state = act?.state ?? tiles[n]

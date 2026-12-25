@@ -1,9 +1,8 @@
-import type { GroupId } from '../map/render.ts'
 import { type Tile, TILES } from './provinces.ts'
 import { isDate, placeName, type Trip } from './trips.ts'
 
 /** A trip while it is being written. person, stop: typed but not added to their list yet. endSet: the end no longer follows the start. */
-export type Draft = Pick<Trip, 'title' | 'start' | 'end' | 'people' | 'stops' | 'note'> & { tileId?: string; group?: GroupId; endSet: boolean; person: string; stop: string }
+export type Draft = Pick<Trip, 'title' | 'start' | 'end' | 'people' | 'stops' | 'note'> & { tileId?: string; group?: string; endSet: boolean; person: string; stop: string }
 export const EMPTY: Draft = { title: '', start: '', end: '', endSet: false, people: [], person: '', stops: [], stop: '', note: '' }
 
 export const withStart = (d: Draft, start: string): Draft => ({ ...d, start, end: d.endSet ? d.end : start })
@@ -49,7 +48,7 @@ export function check(draft: Draft, today: string, seen?: Trip): Errors {
 }
 
 /** seen: the trip that is edited. What was left alone stays exactly as it is there. */
-export const toTrip = (d: Draft, tileId: string, group: GroupId, seen?: Trip): Omit<Trip, 'id'> => ({
+export const toTrip = (d: Draft, tileId: string, group: string, seen?: Trip): Omit<Trip, 'id'> => ({
   title: d.title === seen?.title ? d.title : tidy(d.title), tileId, group, ...datesOf(d, seen),
   people: withName(d.people, d.person), stops: withName(d.stops, d.stop), note: d.note === seen?.note ? d.note : d.note.trim(),
 })
