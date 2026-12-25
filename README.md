@@ -74,7 +74,15 @@ pnpm exec supabase stop
 **ถ้ายังไม่ได้เปิด hook ในข้อ 4 ใครมีบัญชี Google ก็สมัครได้** จึงต้องปิดรับสมัครก่อนและเปิดเป็นข้อสุดท้าย ทำครั้งเดียวต่อโปรเจกต์ใน dashboard ของ Supabase
 
 1. Authentication > Sign In / Providers ปิด Allow new users to sign up
-2. ให้ migration ขึ้นครบ
+2. ให้ migration ขึ้นครบ รันทีละบรรทัดในโฟลเดอร์โปรเจกต์ ถ้าถามรหัสผ่าน ให้พิมพ์ตอนที่ถาม ห้ามใส่ในคำสั่ง ถ้าลืม `--remote` คำสั่งจะไปที่ฐานข้อมูลในเครื่องแทน
+
+   ```sh
+   pnpm exec supabase login
+   pnpm exec supabase link --project-ref <ref>
+   pnpm exec supabase db push --dry-run --remote
+   pnpm exec supabase db push --remote
+   ```
+
 3. ใส่อีเมลของตัวเองตามหัวข้อ "เพิ่มอีเมล"
 4. Authentication > Hooks กด Add hook เลือก Before User Created แบบ Postgres ช่อง schema เลือก `private` ช่อง function เลือก `allow_listed` แล้วกด Create hook
 5. Authentication > Users ถ้ามีคนที่ไม่รู้จัก ให้ลบตามหัวข้อ "ลบบัญชี"
@@ -83,6 +91,8 @@ pnpm exec supabase stop
    ```sh
    curl -H "apikey: <publishable key>" https://<ref>.supabase.co/auth/v1/settings
    ```
+
+   ถ้าเห็น `true` ห้ามทำข้อ 7 ให้เปิด Confirm email ในหน้า Sign In / Providers > Email ก่อน (เปิด Email ชั่วคราวถ้าช่องนี้ไม่แสดง แล้วปิดกลับ) แล้วรันซ้ำ
 
 7. เปิด Allow new users to sign up แล้วลองทันทีด้วยอีเมลที่ไม่อยู่ในตาราง ต้องเข้าไม่ได้ และต้องไม่มีชื่อใหม่ใน Users จากนั้นลองด้วยอีเมลที่อยู่ในตาราง ต้องเข้าได้
 
