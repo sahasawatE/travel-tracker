@@ -64,7 +64,7 @@ export function Home({ shown, tiles, waiting, account, takesFile, onAdd, covered
                 <li key={t.id}>
                   <Link to={tripPath(t.id)}>
                     <Stack layers={tiles[t.tileId].layers} r={16} h={tiles[t.tileId].layers.length > 1 ? 8 : 10} />
-                    <span className="words"><strong>{placeName(t.tileId)}</strong><small>{t.title} · {formatDates(t.start, t.end)}</small></span>
+                    <span className="words"><strong>{placeName(t.tileId)}</strong><small><bdi>{t.title}</bdi> · {formatDates(t.start, t.end)}</small></span>
                   </Link>
                 </li>
               ))}

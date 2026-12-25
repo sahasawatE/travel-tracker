@@ -51,7 +51,7 @@ export function Faces({ people }: { people: string[] }) {
   return (
     <span className="faces" role="img" aria-label={`ไปกับ ${people.join(', ')}`}>
       {shown.map((name, i) => <Face key={i} name={name} />)}
-      {shown.length < people.length && <span className="face more" aria-hidden="true">+{people.length - shown.length}</span>}
+      {shown.length < people.length && <span className="face rest" aria-hidden="true">+{people.length - shown.length}</span>}
     </span>
   )
 }
@@ -71,7 +71,7 @@ const Arrow = () => <svg width="12" height="20" viewBox="0 0 12 20" aria-hidden=
 export const Back = () => <button type="button" className="back" aria-label="ย้อนกลับ" onClick={back}><Arrow /></button>
 const Cross = () => <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="m2 2 14 14M16 2 2 16" /></svg>
 export const Close = ({ onClick }: { onClick: () => void }) => <button type="button" className="close" aria-label="ปิด" onClick={onClick}><Cross /></button>
-export const Notice = ({ text, action, id, onAction, onClose }: { text: string; action?: string; id?: string; onAction?: () => void; onClose?: () => void }) => (
+export const Notice = ({ text, action, id, onAction, onClose }: { text: ReactNode; action?: string; id?: string; onAction?: () => void; onClose?: () => void }) => (
   <div className="notice reminder">
     <p>{text}</p>
     {action && <button type="button" id={id} className="action" onClick={onAction}>{action}</button>}
@@ -142,7 +142,7 @@ export function Filtered({ trips, groups, visible, onShowAll }: Filter) {
     <div className="filtered">
       {on.length === 1 && <Meeple color={on[0].color} size={34} />}
       <p>
-        <strong>{on.length ? `${on.length === 1 ? on[0].name : `${on.length} กลุ่ม`} ${count} ทริป` : 'ยังไม่ได้เลือกกลุ่ม'}</strong>
+        <strong>{on.length ? <>{on.length === 1 ? <bdi>{on[0].name}</bdi> : `${on.length} กลุ่ม`} {count} ทริป</> : 'ยังไม่ได้เลือกกลุ่ม'}</strong>
         <span>{on.length ? `ซ่อนอีก ${groups.length - on.length} กลุ่มไว้อยู่` : 'ทุกกลุ่มถูกซ่อนไว้'}</span>
       </p>
       <button type="button" className="second" onClick={onShowAll}>แสดงทุกกลุ่ม</button>
@@ -151,7 +151,7 @@ export function Filtered({ trips, groups, visible, onShowAll }: Filter) {
 }
 
 /** A screen with little to say: a small sheet above the map. */
-export function SmallSheet({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
+export function SmallSheet({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
   return (
     <div className="screen small">
       <Back />

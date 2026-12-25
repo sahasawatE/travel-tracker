@@ -9,35 +9,49 @@ import { isTrip, type Trip } from './trips.ts'
 export type Me = { id: string; name: string }
 export type AccountTrip = Trip & { createdBy: string | null; updatedAt: string; sourceId: string } // sourceId: the id the device gave it before it was saved
 export type Book = { me: Me; groups: Group[]; trips: AccountTrip[]; unreadable: string[] } // unreadable: rows this version cannot show, as they came
-/** Why nothing came of it. offline: no answer, so a write may have arrived all the same. */
-export type Failure = 'offline' | 'changed' | 'gone' | 'denied' | 'signed-out' | 'full'
+/** Why nothing came of it. offline: no answer, so a write may have arrived all the same. earlier: the trip sent before under this id did arrive, and this is another. */
+export type Failure = 'offline' | 'earlier' | 'changed' | 'gone' | 'denied' | 'signed-out' | 'full'
 
+const LATER = 'ถ้าเน็ตหลุดไปนาน อาจต้องรอถึงหนึ่งนาที' // auth-js renews no session for a minute after its tries have failed
 /** What the person reads. Here, because nobody who is not signed in needs it. */
 export const REFUSALS = {
   save: {
-    offline: 'ยังไม่รู้ว่าบันทึกแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ทริปจะไม่ซ้ำ',
+    offline: `ยังไม่รู้ว่าบันทึกแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ทริปจะไม่ซ้ำ ${LATER}`,
+    earlier: 'ยังไม่ได้บันทึกทริปนี้ ทริปก่อนหน้าบันทึกไว้แล้ว กดอีกครั้งถ้าเป็นคนละทริป',
     changed: 'บันทึกไม่ได้ ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว คัดลอกสิ่งที่พิมพ์ไว้ แล้วย้อนกลับไปแก้ไขจากฉบับล่าสุด',
     gone: 'บันทึกไม่ได้ ทริปนี้ถูกลบแล้ว หรือคุณไม่ได้อยู่ในกลุ่มของทริปแล้ว สิ่งที่พิมพ์ไว้ยังอยู่ในหน้านี้',
-    denied: 'บันทึกไม่ได้ บัญชีนี้ไม่มีสิทธิ์ในกลุ่มหรือทริปนี้แล้ว หรือข้อมูลยาวเกินไป สิ่งที่พิมพ์ไว้ยังอยู่ในหน้านี้',
+    denied: 'บันทึกไม่ได้ บัญชีนี้ไม่มีสิทธิ์บันทึกในกลุ่มหรือทริปนี้ หรือข้อมูลยาวเกินไป สิ่งที่พิมพ์ไว้ยังอยู่ในหน้านี้',
     'signed-out': 'ยังไม่ได้บันทึก ต้องเข้าสู่ระบบอีกครั้งก่อน สิ่งที่พิมพ์ไว้จะยังอยู่',
     full: 'บันทึกไม่ได้ กลุ่มนี้มีครบ 1,000 ทริปแล้ว เลือกกลุ่มอื่น',
   },
   remove: {
-    offline: 'ยังไม่รู้ว่าลบแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วลองลบอีกครั้ง',
+    offline: `ยังไม่รู้ว่าลบแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วลองลบอีกครั้ง ${LATER}`,
     changed: 'ยังไม่ได้ลบ ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว ดูฉบับล่าสุดก่อน',
     denied: 'ลบไม่ได้ บัญชีนี้ไม่มีสิทธิ์ลบทริปนี้แล้ว',
     'signed-out': 'ยังไม่ได้ลบ ต้องเข้าสู่ระบบอีกครั้งก่อน',
   },
   rename: {
+    offline: `เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง ${LATER}`,
     denied: 'ใช้ชื่อนี้ไม่ได้ ลองชื่ออื่น',
     'signed-out': 'ยังไม่ได้เปลี่ยนชื่อ ต้องเข้าสู่ระบบอีกครั้งก่อน',
   },
 } satisfies Record<string, Partial<Record<Failure, string>>>
 
 const LIMIT = 15_000, PAGE = 1000 // PAGE: the server gives no more rows at once
+const AUTH_LIMIT = 8000 // well below LIMIT: all wait for the one renewal under way, so a second press must meet a fresh try
+
+/** auth-js ends the session when its renewal is answered with 540 (a paused project) or 429, but not after a 503. */
+const patient: typeof fetch = async (input, init) => {
+  if (!String(input).includes('/auth/v1/')) return fetch(input, init)
+  const stop = new AbortController()
+  setTimeout(() => stop.abort(), AUTH_LIMIT) // never cleared: the body may hang too
+  const answer = await fetch(input, { ...init, signal: stop.signal })
+  return answer.status === 540 || answer.status === 429 ? new Response(null, { status: 503 }) : answer
+}
 const client = createClient<Database>(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY, {
   auth: { storageKey: 'account.session', flowType: 'pkce', detectSessionInUrl: false },
   db: { retry: false },
+  global: { fetch: patient },
 })
 
 /** The person the page shows. Another tab may have signed in someone else, whose session is then not used for what is written here. */
@@ -54,7 +68,7 @@ export const onSignedOut = (listener: () => void) => void client.auth.onAuthStat
 type Row = Omit<Database['public']['Tables']['trips']['Row'], 'created_at'>
 type Answer<T> = { data: T | null; error: { code: string } | null; status: number }
 type Ask = <T>(request: () => { abortSignal: (signal: AbortSignal) => PromiseLike<Answer<T>> }) => Promise<T>
-const WORDS: unknown[] = ['offline', 'changed', 'gone', 'denied', 'signed-out', 'full'] satisfies Failure[]
+const WORDS: unknown[] = ['offline', 'earlier', 'changed', 'gone', 'denied', 'signed-out', 'full'] satisfies Failure[]
 
 /** Does job in 15 seconds or not at all, all of it as one person, and fails in one of the words. */
 async function within<T>(job: (ask: Ask, me: string) => Promise<T>): Promise<T> {
@@ -168,14 +182,15 @@ function done(id: string, row: Row): AccountTrip {
   return fromRow(row)!
 }
 
-/** Safe to repeat with the same id: it stays one trip. */
-export const saveNew = (trip: Trip): Promise<AccountTrip> => within(async (ask, me) => {
+/** Safe to repeat with the same id: it stays one trip. left: the form was left since the last try, so another content may be another trip. */
+export const saveNew = (trip: Trip, left?: boolean): Promise<AccountTrip> => within(async (ask, me) => {
   const { id } = trip, content = toRow(trip), mine = { created_by: me, source_id: id }
   note(id, content)
   const [row] = await ask(() => client.from('trips').upsert({ ...mine, ...content }, { onConflict: 'created_by,source_id', ignoreDuplicates: true }).select(COLUMNS))
   if (row) return done(id, row)
   const [there] = await ask(() => client.from('trips').select(COLUMNS).match(mine))
   if (!there) throw 'denied' // it went into a group this person has left since
+  if (left && contentOf(there) !== contentOf(content)) throw 'earlier'
   return done(id, await goOn(id, there, content, ask))
 })
 
@@ -210,17 +225,32 @@ export const rename = (name: string): Promise<string> => within(async (ask, me) 
 // ---------- signing in and out
 /** Leaves for Google, which sends the browser back to that page of this site. */
 export async function signIn(returnTo: string): Promise<void> {
-  const url = URL.canParse(returnTo, location.origin) ? new URL(returnTo, location.origin) : null
-  const redirectTo = location.origin + (url?.origin === location.origin ? url.pathname : '/')
+  let path = '/'
+  try {
+    const url = new URL(returnTo, location.origin) // not canParse: Safari has it only from 17
+    if (url.origin === location.origin) path = url.pathname
+  } catch {
+    // no address
+  }
+  const redirectTo = location.origin + path
   const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, queryParams: { prompt: 'select_account' } } }) // else a shared phone goes on with the last person
   if (error) throw 'offline'
 }
 /** Ends a sign-in with the code Google's answer brought, and gives the id of the person. */
-export const arrive = (code: string): Promise<string> => within(async () => {
-  const { data, error } = await client.auth.exchangeCodeForSession(code)
-  if (error) throw isAuthRetryableFetchError(error) ? 'offline' : 'denied'
-  return data.user.id
-})
+export async function arrive(code: string): Promise<string> {
+  let late = false
+  try {
+    return await within(async () => {
+      const { data, error } = await client.auth.exchangeCodeForSession(code) // waits first while an old session is renewed
+      if (error) throw isAuthRetryableFetchError(error) ? 'offline' : 'denied'
+      if (late && data.user.id !== who) await signOut() // the person has been told that it failed
+      return data.user.id
+    })
+  } catch (e) {
+    late = true
+    throw e
+  }
+}
 /** On this device only. */
 export async function signOut(): Promise<void> {
   await client.auth.signOut({ scope: 'local' })

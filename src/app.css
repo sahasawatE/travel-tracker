@@ -203,6 +203,7 @@ legend {
 
 .home > header h1 {
   font-size: 22px;
+  white-space: nowrap;
 }
 
 .home > header p {
@@ -534,7 +535,7 @@ legend {
   margin-left: -5px;
 }
 
-.face.more {
+.face.rest {
   background: var(--line);
 }
 
@@ -1378,6 +1379,10 @@ legend {
   font-weight: 600;
 }
 
+.unsaved p:only-child {
+  padding: 4px 8px 4px 0;
+}
+
 :is(.place, .unsaved) button {
   min-height: 44px;
   padding: 0 10px;
@@ -1599,11 +1604,15 @@ main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
   .home > header {
     display: grid;
     grid-area: 1 / 1;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: auto 1fr;
     gap: 0 12px;
     padding: 14px 20px 6px;
     background: none;
     color: var(--ink);
+  }
+
+  .home > header:has(#account) {
+    grid-template-columns: auto 1fr auto;
   }
 
   .home > header h1 {

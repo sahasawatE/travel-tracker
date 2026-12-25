@@ -14,8 +14,8 @@ export type Saved = { trip: Trip; trips: Trip[]; apply: () => void } // trips: a
 type Answer = Saved | string // why nothing came of it
 /** seen: the trip as it was when its form opened. picked: the province looked at in the step that changes it. left: its form was left without saving, and opened again. */
 export type Editing = { seen: Trip; draft: Draft; picked?: string; left?: boolean }
-/** A new trip that may have been stored although nobody said so. draft: what was typed. left: its form was left since. */
-export type Sent = { id: string; draft: string; left?: boolean }
+/** A new trip that may have been stored although nobody said so. left: its form was left since. */
+export type Sent = { id: string; left?: boolean }
 export type Trips = {
   source: 'device' | 'account' | 'demo'
   trips: (Trip & Partial<AccountTrip>)[]
@@ -24,7 +24,7 @@ export type Trips = {
   waiting?: string // why trips and groups are not known yet
   notice?: string
   forgets: boolean // trips that Safari may delete are in no backup file
-  add: (trip: Trip) => Answer | Promise<Answer>
+  add: (trip: Trip, left?: boolean) => Answer | Promise<Answer>
   edit: (trip: Trip, seen: Trip) => Answer | Promise<Answer>
   remove: (seen: Trip) => Answer | Promise<Answer>
   refresh: () => Trip[] // the trips as they are now
@@ -180,16 +180,26 @@ function lastCopy(id: string): Book | undefined {
     // none, or written by another version
   }
 }
-/** Taken out of the storage at once. What was typed on the device goes along into the account, without its group. */
-function typedBy(id?: string): Typed | undefined {
+/** Out of the storage at once. Where there is one, it was this tab that had left for Google, and what that way has stored is of no more use either. */
+function takeTyped() {
   try {
     const text = sessionStorage.getItem(TYPED)
     sessionStorage.removeItem(TYPED)
+    if (text) forget(...underWay())
+    return text
+  } catch {
+    return null // storage is blocked
+  }
+}
+/** What was typed on the device goes along into the account, without its group. */
+function typedBy(id?: string): Typed | undefined {
+  try {
+    const text = takeTyped()
     const typed = text ? JSON.parse(text) as Typed : undefined
     if (typed?.owner === id) return typed
     if (typed && !typed.owner) return { draft: { ...typed.draft, group: undefined }, edits: [] }
   } catch {
-    // storage is blocked
+    // written by another version
   }
 }
 const entered = (n: number, id: string | null): State =>
@@ -294,7 +304,7 @@ async function ask<T, R>(job: (code: Code) => Promise<T>, what: keyof Code['REFU
     const why = wordOf(e)
     if (why === 'signed-out') set({ ...state, trouble: why })
     if (why === 'denied') forget(BOOK) // it may hold what this person may not see any more
-    if (why === 'changed' || why === 'gone' || why === 'denied') await reload()
+    if (why === 'earlier' || why === 'changed' || why === 'gone' || why === 'denied') await reload()
     if (late()) return never
     if (why === 'denied' && state.trouble) set({ ...state, book: undefined })
     return refusals[why] ?? NO_ANSWER
@@ -321,19 +331,30 @@ export function onTold() {
   write(TOLD, '1')
   set({ ...state, told: true })
 }
+let tries = 0
 /** Leaves for Google. In words: why not. */
 export async function signIn(returnTo: string, typed: Omit<Typed, 'owner'>): Promise<string | null> {
+  const mine = ++tries
   try {
-    sessionStorage.setItem(TYPED, JSON.stringify({ ...typed, owner: state.id }))
-  } catch {
-    // no room, or blocked: what was typed is lost
-  }
-  try {
-    await (await loadCode()).signIn(returnTo)
+    const code = await loadCode()
+    if (mine !== tries) return null
+    try {
+      sessionStorage.setItem(TYPED, JSON.stringify({ ...typed, owner: state.id }))
+    } catch {
+      // no room, or blocked: what was typed is lost
+    }
+    await code.signIn(returnTo)
     return null
   } catch {
+    takeTyped()
     return NO_ANSWER
   }
+}
+/** The person went on without. */
+export function quitSignIn() {
+  tries++
+  takeTyped()
+  if (state.problem) set({ ...state, problem: undefined })
 }
 export async function signOut() {
   forget(USER, BOOK, TOLD)
@@ -350,19 +371,16 @@ async function arrive(code: string) {
     if (id !== before) forget(BOOK, TOLD)
     write(USER, id)
   } catch (e) {
-    forget(...underWay())
     problem = wordOf(e) === 'offline' ? NO_ANSWER : REFUSED
   }
+  forget(...underWay())
   enter(id, problem)
   if (problem) go(accountPath)
 }
 function start() {
   const query = new URLSearchParams(location.search), rest = new URLSearchParams(location.hash.slice(1)) // an error comes in either
   const code = query.get('code'), error = query.get('error') ?? rest.get('error'), answered = code !== null || error !== null
-  if (answered) {
-    for (const key of ['code', 'error', 'error_code', 'error_description', 'state']) query.delete(key)
-    history.replaceState(history.state, '', location.pathname + (query.size ? `?${query}` : ''))
-  }
+  if (answered) history.replaceState(history.state, '', location.origin + location.pathname) // origin: a path may begin with two slashes
   const id = read(USER), started = underWay()
   if (!id) forget(SESSION, BOOK, TOLD)
   if (code !== null && started.length) {
@@ -378,7 +396,11 @@ function start() {
     if (id) void reload()
   }
   addEventListener('storage', follow)
-  addEventListener('pageshow', e => e.persisted && onFront())
+  addEventListener('pageshow', e => {
+    if (!e.persisted) return
+    takeTyped()
+    onFront()
+  })
   document.addEventListener('visibilitychange', onFront)
 }
 if (PROJECT) start()
@@ -396,7 +418,7 @@ export function useTrips(groups: Group[]): Trips {
     waiting: book ? undefined : now.trouble ? WAITING[now.trouble] ?? 'โหลดทริปในบัญชีไม่ได้' : 'กำลังโหลดทริปในบัญชี',
     forgets: false,
     refresh: () => state.book?.trips ?? [],
-    add: trip => ask(code => code.saveNew(trip), 'save', row => saved(row, trips => [...trips.filter(t => t.id !== row.id), row])),
+    add: (trip, left) => ask(code => code.saveNew(trip, left), 'save', row => saved(row, trips => [...trips.filter(t => t.id !== row.id), row])),
     edit: (trip, seen) => ask(code => code.saveEdit(trip, seen as AccountTrip), 'save', row => saved(row, trips => trips.map(t => (t.id === row.id ? row : t)))),
     remove: seen => ask(code => code.remove(seen as AccountTrip, seen as AccountTrip), 'remove', () => saved(seen, trips => trips.filter(t => t.id !== seen.id))),
     backup: { demo: false, read: () => book ? { trips: forDevice(book.trips, book.groups), unreadable: book.unreadable } : null, onSaved() {} },

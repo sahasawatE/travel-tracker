@@ -45,7 +45,7 @@ export function ChoosePlace({ tileId, trips, seen, waiting, state, onChoose, onU
         <input ref={input} type="search" aria-label="ค้นหาจังหวัด" placeholder="ค้นหาจังหวัด" autoComplete="off" enterKeyHint="search" maxLength={40} value={query} onChange={e => setQuery(e.target.value)} />
         {query.trim() && (
           <div className="found">
-            <p role="status">{found.length ? `พบ ${found.length} จังหวัด` : `ไม่พบจังหวัดที่ชื่อ “${query.trim()}”`}</p>
+            <p role="status">{found.length ? `พบ ${found.length} จังหวัด` : <>ไม่พบจังหวัดที่ชื่อ “<bdi>{query.trim()}</bdi>”</>}</p>
             {found.length > 0 && (
               <ul>
                 {found.map(t => <li key={t.id}><button type="button" onClick={() => choose(t.id)}>{t.name}</button></li>)}
@@ -83,14 +83,16 @@ type FormProps = Common & {
   onPlace: () => void
   onSave: () => string | null | Promise<string | null> // why it was not saved
   onSignIn?: () => void // nothing can be saved before
+  saving?: boolean // it was pressed before the form was left and opened again
+  note?: ReactNode // what became of it
   onRestart?: () => void // the draft was left here earlier; back to the trip as it is stored
 }
 
 /** Step 2: everything else. */
-export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, onChange, onPlace, onSave, onSignIn, onRestart, onClose }: FormProps) {
+export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, onChange, onPlace, onSave, onSignIn, saving = false, note, onRestart, onClose }: FormProps) {
   const [tried, setTried] = useState(false) // from then on errors come and go while typing
   const [failure, setFailure] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [waits, setWaits] = useState(false), busy = waits || saving
   const saved = useRef(false)
   const form = useRef<HTMLFormElement>(null)
   const screen = useKeyboard()
@@ -104,7 +106,7 @@ export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, o
 
   function save(e: FormEvent) {
     e.preventDefault()
-    if (saved.current) return // the second tap of two
+    if (saved.current || saving) return // the second tap of two
     setTried(true)
     const [first] = Object.keys(check(draft, dayOf(), seen))
     if (first) {
@@ -118,11 +120,11 @@ export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, o
     saved.current = true
     const answer = onSave()
     if (answer instanceof Promise) {
-      setBusy(true)
+      setWaits(true)
       setFailure(null)
     }
     void then(answer, why => {
-      setBusy(false)
+      setWaits(false)
       if (!why) return
       saved.current = false
       setFailure(why)
@@ -146,6 +148,7 @@ export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, o
       <div className="free" />
       <form ref={form} className="sheet" noValidate onSubmit={save} onKeyDown={onKeyDown}>
         <div className="fields" inert={busy}>
+          {note && <div className="unsaved"><p role="status">{note}</p></div>}
           {onRestart && (
             <div className="unsaved">
               <p>มีการแก้ไขที่ยังไม่ได้บันทึก</p>

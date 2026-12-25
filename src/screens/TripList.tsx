@@ -23,7 +23,7 @@ export function TripList({ shown, backup, ...filter }: Filter & { shown: Trip[];
               <li key={t.id}>
                 <Link to={tripPath(t.id)}>
                   <Stack layers={[color]} r={16} h={10} />
-                  <span className="words"><strong>{t.title}</strong><small>{placeAndDates(t)} · {name}</small></span>
+                  <span className="words"><strong>{t.title}</strong><small>{placeAndDates(t)} · <bdi>{name}</bdi></small></span>
                   <Chevron />
                 </Link>
               </li>

@@ -86,7 +86,7 @@ export function ProvinceSheet({ tileId, trips, groups, shown, waiting, onShowAll
               {i > 0 && <Meeple color="none" size={34} />}
               <Link to={tripPath(t.id)}>
                 <strong>{t.title}</strong>
-                <small>{formatDates(t.start, t.end)} · <span>{name}</span></small>
+                <small>{formatDates(t.start, t.end)} · <span><bdi>{name}</bdi></span></small>
                 <Faces people={t.people} />
                 <Chevron />
               </Link>

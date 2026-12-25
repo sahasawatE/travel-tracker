@@ -83,7 +83,7 @@ function Menu({ title, onEdit, onDelete }: Pick<Props, 'onEdit' | 'onDelete'> & 
         <button type="button" onClick={() => menu.current!.close()}>ปิด</button>
       </dialog>
       <dialog ref={question} className="question" role="alertdialog" aria-labelledby="question" onCancel={e => busy && e.preventDefault()}>
-        <p id="question"><strong>{`ลบทริป "${title}" ใช่ไหม`}</strong> ลบแล้วเรียกคืนไม่ได้</p>
+        <p id="question"><strong>ลบทริป "<bdi>{title}</bdi>" ใช่ไหม</strong> ลบแล้วเรียกคืนไม่ได้</p>
         {failure && <p className="error" role="alert">{failure}</p>}
         <div className="actions">
           <button ref={cancel} type="button" className="second" aria-disabled={busy} onClick={() => !busy && question.current!.close()}>ยกเลิก</button>

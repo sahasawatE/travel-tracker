@@ -191,3 +191,122 @@ for (const [app, agent] of [['Facebook', `${PHONE} Mobile/22B83 [FBAN/FBIOS;FBAV
     })
   })
 }
+
+test('the title keeps to one line, with the button and without it', async ({ page, baseURL }) => {
+  await page.addInitScript(`localStorage.trips ??= ${JSON.stringify(JSON.stringify(Array.from({ length: 77 }, (_, i) => ({ ...TRIP, id: `t${i}`, tileId: `TH-${i + 10}` }))))}`)
+  for (const width of [320, 390, 900, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const url of [`${SITE}/`, `${baseURL}/`, `${SITE}/?demo`]) {
+      await page.goto(url)
+      expect((await heading(page).boundingBox())!.height, `${url} at ${width}`).toBeLessThan(40)
+      expect(await page.evaluate('document.documentElement.scrollWidth')).toBe(width)
+    }
+  }
+})
+
+test('many companions of the newest trip do not lie over the button', async ({ page }) => {
+  await page.addInitScript(`localStorage.trips ??= ${JSON.stringify(JSON.stringify([{ ...TRIP, people: ['ก', 'ข', 'ค', 'ง', 'จ', 'ฉ'] }]))}`)
+  for (const width of [390, 768]) {
+    await page.setViewportSize({ width, height: 844 })
+    await open(page)
+    await expect(page.getByText('+3')).toBeVisible()
+    await button(page, 'เข้าสู่ระบบ').click()
+    await expect(page).toHaveURL(`${SITE}/account`)
+  }
+})
+
+test('a browser without the newest functions of addresses can sign in', async ({ page }) => {
+  await page.addInitScript('delete URL.canParse; delete URLSearchParams.prototype.size')
+  const asked = await answerWith(page, '?error=access_denied')
+  await open(page, '/account')
+  await google(page).click()
+  await expect(problem(page)).toHaveText('ยังไม่ได้เข้าสู่ระบบ เพราะยกเลิกที่หน้าของ Google')
+  expect(asked).toHaveLength(1)
+  await open(page, '/?error=access_denied')
+  await expect(page).toHaveURL(`${SITE}/account`)
+})
+
+test('the copy of what was typed goes when signing in does not start, and when the trip is saved', async ({ page }) => {
+  await open(page, '/add/TH-10')
+  await page.getByLabel('ชื่อทริป').fill('ทะเล')
+  await page.getByLabel('วันไป').fill('2025-01-23')
+  const toAccount = () => page.evaluate(`history.pushState({ depth: 1, from: '/add/TH-10' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await toAccount()
+  await page.route('**/assets/account*.js', route => route.abort())
+  await google(page).click()
+  await expect(problem(page)).toHaveText('เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง')
+  expect(await page.evaluate('sessionStorage.length')).toBe(0)
+
+  await page.unroute('**/assets/account*.js')
+  await page.route(`${PROJECT}/auth/v1/authorize?**`, route => route.fulfill({ status: 204 })) // the browser stays on the page
+  const asked = page.waitForRequest(/authorize/)
+  await google(page).click()
+  await asked
+  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
+  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/add/TH-10'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await pause(page)
+  await button(page, 'วางหมุด').click()
+  await expect(heading(page)).toHaveText('Trip Tracker')
+  await open(page, '/add/TH-10')
+  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('')
+})
+
+test('an address that begins with two slashes does not leave the page stuck', async ({ page }) => {
+  await page.goto(`${SITE}//x/?code=1`)
+  await expect(problem(page)).toHaveText('เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง')
+  await page.evaluate(`localStorage['account.session-code-verifier'] = '"x"'`)
+  await page.route(`${PROJECT}/**`, route => route.abort())
+  await page.goto(`${SITE}//x/?code=1`)
+  await expect(problem(page)).toBeVisible()
+})
+
+test('an old error is gone when the screen is opened again, and the button tells that it works', async ({ page }) => {
+  await open(page, '/?error=access_denied')
+  await expect(problem(page)).toBeVisible()
+  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
+  await pause(page)
+  await button(page, 'เข้าสู่ระบบ').click()
+  await expect(google(page)).toBeVisible()
+  await expect(problem(page)).toHaveCount(0)
+  let go = () => {}
+  const gate = new Promise<void>(open => { go = open })
+  await page.route('**/assets/account*.js', async route => {
+    await gate
+    await route.abort()
+  })
+  await pause(page)
+  await google(page).click()
+  await expect(button(page, 'กำลังเปิดหน้าของ Google…')).toBeVisible()
+  go()
+  await expect(google(page)).toBeVisible()
+})
+
+test('coming back from Google with the back button leaves nothing of the way there', async ({ page }) => {
+  await page.route(`${PROJECT}/auth/v1/authorize?**`, route => route.fulfill({ contentType: 'text/html', body: 'Google' }))
+  await open(page, '/account')
+  await google(page).click()
+  await expect(page.getByText('Google', { exact: true })).toBeVisible()
+  await page.goBack()
+  await expect(google(page)).toBeVisible()
+  expect(await keys(page)).toEqual([])
+  expect(await page.evaluate('sessionStorage.length')).toBe(0)
+})
+
+test('going on without signing in while the button still loads does not leave for Google later', async ({ page }) => {
+  const asked = await answerWith(page, '?error=access_denied')
+  await open(page, '/account')
+  let go = () => {}
+  const gate = new Promise<void>(open => { go = open })
+  await page.route('**/assets/account*.js', async route => {
+    await gate
+    await route.continue()
+  })
+  await google(page).click()
+  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
+  const loaded = page.waitForResponse('**/assets/account*.js')
+  go()
+  await (await loaded).finished()
+  await page.waitForTimeout(500)
+  expect(asked).toEqual([])
+  await expect(page).toHaveURL(`${SITE}/`)
+})

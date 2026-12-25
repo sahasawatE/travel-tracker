@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { accountPath } from '../nav.ts'
+import { quitSignIn } from '../useTrips.ts'
 import google from './google.svg?no-inline' // a file of its own: few people ever see it
 import { Back, Stack } from './pieces.tsx'
 
@@ -15,12 +16,16 @@ type Props = {
 }
 
 export function SignIn({ expired, problem, onSignIn, onSkip, onSignOut }: Props) {
-  const [failure, setFailure] = useState(problem), [copied, setCopied] = useState<boolean>()
+  const [failure, setFailure] = useState(problem), [busy, setBusy] = useState(false), [copied, setCopied] = useState<boolean>()
   const url = location.origin + accountPath
   async function start() {
+    if (busy) return
     setFailure(undefined)
+    setBusy(true)
     setFailure(await onSignIn() ?? undefined)
+    setBusy(false)
   }
+  useEffect(() => quitSignIn, [])
   return (
     <div className="screen small sign-in">
       <Back />
@@ -40,9 +45,9 @@ export function SignIn({ expired, problem, onSignIn, onSkip, onSignOut }: Props)
         </>}
         {failure && <p className="error" role="alert">{failure}</p>}
         {!APP && (
-          <button type="button" className="google" onClick={start}>
+          <button type="button" className="google" aria-disabled={busy} onClick={start}>
             <img src={google} width="20" height="20" alt="" />
-            เข้าสู่ระบบด้วย Google
+            {busy ? 'กำลังเปิดหน้าของ Google…' : 'เข้าสู่ระบบด้วย Google'}
           </button>
         )}
         {expired ? <button type="button" className="plain" onClick={onSignOut}>ออกจากระบบ</button>

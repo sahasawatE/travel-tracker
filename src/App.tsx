@@ -70,7 +70,8 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   const [draft, setDraft] = useState<Draft>(typed?.draft ?? EMPTY) // kept until it is saved, whatever screen comes in between
   const [edits, setEdits] = useState<Editing[]>(typed?.edits ?? []) // one for each trip, likewise kept until it is saved
   const [sent, setSent] = useState<Sent | undefined>(typed?.sent)
-  const [unsaved, setUnsaved] = useState<{ text: string; path: string }>() // the answer came after its screen was left
+  const [saving, setSaving] = useState(false) // a new trip
+  const [late, setLate] = useState<{ title: string; text: string; path?: string }>() // the answer came after its screen was left. path: where to go on when nothing came of it
   const [drop, setDrop] = useState<Drop>()
   const [said, setSaid] = useState({ text: '', n: 0 })
   const say = (text: string) => setSaid(({ n }) => ({ text, n: n + 1 }))
@@ -168,25 +169,39 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   }
   const onShowAll = () => toTitle(() => setHidden([]))
 
+  const lateHere = late && (!late.path || late.path.startsWith(addPath())) // of a new trip
+  const emptied = (d: Draft) => ({ ...EMPTY, tileId: d.tileId }) // the province was chosen since
+  const isMine = (t: Trip & { createdBy?: string | null }) => !me || t.createdBy === me.id // only then it can go to another group
   function onAdd(tileId?: string) {
     if (tileId) choose(tileId)
     go(addPath(tileId), '.primary')
   }
-  const typedNow = JSON.stringify(draft)
   // left: what is typed from now on may be another trip. Once the account shows that it had arrived, the form is not to offer it again.
   if (sent && !sent.left && (!adding || editing)) setSent({ ...sent, left: true })
-  if (sent?.left && stored.some(t => t.sourceId === sent.id)) {
+  const arrived = sent?.left && !saving && stored.find(t => t.sourceId === sent.id)
+  if (arrived) {
     setSent(undefined)
-    if (sent.draft === typedNow) setDraft(EMPTY)
+    setLate({ title: arrived.title, text: 'บันทึกแล้ว' })
+    if (contentOf({ ...arrived, ...toTrip(draft, arrived.tileId, arrived.group) }) === contentOf(arrived)) setDraft(emptied) // another province may have been chosen for it since
   }
+  const left = useRef(false) // the form, since saving was pressed
+  useLayoutEffect(() => {
+    left.current = true
+  }, [path])
+  /** One at a time, and the form takes nothing until the answer is there: so the draft is still the trip that was sent. */
   function onSave() {
-    const id = sent && (!sent.left || sent.draft === typedNow) ? sent.id : newId()
+    const id = sent?.id ?? newId()
     const trip: Trip = { id, ...toTrip(draft, formTile!, group!.id) } // the form saves only with a group
-    if (source === 'account') setSent({ id, draft: typedNow })
-    return then(data.add(trip), next => {
-      const here = current() === path
+    if (source === 'account' && !sent) setSent({ id })
+    left.current = false
+    const answer = data.add(trip, sent?.left)
+    if (answer instanceof Promise) setSaving(true)
+    if (lateHere) setLate(undefined)
+    return then(answer, next => {
+      const here = !left.current
+      setSaving(false)
       if (typeof next === 'string') {
-        if (!here) setUnsaved({ text: `ทริป ${trip.title} ${next}`, path })
+        if (!here) setLate({ title: trip.title, text: next, path })
         return next
       }
       const land = () => {
@@ -194,8 +209,8 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
         next.apply()
         unhide(trip.group)
         setSent(undefined)
-        setUnsaved(undefined)
-        setDraft(d => (here || JSON.stringify(d) === typedNow ? EMPTY : d))
+        setLate(here ? undefined : { title: trip.title, text: 'บันทึกแล้ว' })
+        setDraft(here ? EMPTY : emptied)
         say(`วางทริป ${trip.title} ที่${placeName(trip.tileId)}แล้ว`)
         if (here) setDrop({ id: trip.tileId, color: group!.color, from: buildScene(next.trips.filter(t => t.id !== next.trip.id), on, groups)[trip.tileId] })
       }
@@ -230,12 +245,12 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
       const here = current() === path
       if (typeof next === 'string') {
         data.refresh()
-        if (!here) setUnsaved({ text: `ทริป ${trip.title} ${next}`, path })
+        if (!here) setLate({ title: trip.title, text: next, path })
         return next
       }
       next.apply()
       unhide(trip.group)
-      setUnsaved(undefined)
+      setLate(undefined)
       setEdits(all => all.filter(e => e.seen.id !== seen.id || (!here && JSON.stringify(e.draft) !== JSON.stringify(draft))))
       say(`บันทึกทริป ${trip.title} แล้ว`)
       if (here) backTo(tripPath(seen.id))
@@ -248,7 +263,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
       if (typeof next === 'string') {
         const now = data.refresh().find(t => t.id === seen.id)
         if (now) unhide(now.group) // else it would take the answer with it
-        if (!here || !now) setUnsaved({ text: `ทริป ${seen.title} ${next}`, path })
+        if (!here || !now) setLate({ title: seen.title, text: next, path })
         return next
       }
       const more = next.trips.some(t => t.tileId === seen.tileId && visible.has(t.group))
@@ -279,10 +294,10 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   }
   const toAccount = () => go(accountPath, '#account')
   const toSignIn = expired ? () => go(accountPath, '#sign-in') : undefined
-  function onUnsaved() {
-    if (sent && unsaved!.path.startsWith(addPath())) setSent({ ...sent, left: false }) // the same trip once more
-    setUnsaved(undefined)
-    go(unsaved!.path, '#account')
+  const lateText = late && <>ทริป <bdi>{late.title}</bdi> {late.text}</>
+  function onLate() {
+    setLate(undefined)
+    go(late!.path!, '#account')
   }
   const filter = { trips, groups, visible, onToggle, onShowAll }
   const again = toSignIn ? <button type="button" id="sign-in" className="second" onClick={toSignIn}>เข้าสู่ระบบอีกครั้ง</button>
@@ -306,14 +321,14 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
       toPlace()
     }
     screen = editing
-      ? <TripForm key={`${restarts} ${editedId}`} {...{ trips, seen, groups, group, waiting, onClose, onPlace }} onSignIn={toSignIn} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
+      ? <TripForm key={`${restarts} ${editedId}`} {...{ trips, seen, group, waiting, onClose, onPlace }} groups={isMine(editing.seen) ? groups : groups.filter(g => g.id === editing.seen.group)} onSignIn={toSignIn} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
           onRestart={editing.left ? onRestart : undefined} onChange={change => changeEdit(e => ({ ...e, draft: change(e.draft) }))} />
-      : <TripForm {...{ trips, draft, groups, group, waiting, onSave, onClose, onPlace }} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
+      : <TripForm {...{ trips, draft, groups, group, waiting, saving, onSave, onClose, onPlace }} note={lateHere && lateText} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
   } else if (isList(path)) screen = <TripList {...filter} {...{ shown, backup }} />
-  else if (trip && visible.has(trip.group)) screen = <TripView key={trip.id} trip={trip} group={groupOf(trip, groups)} mayChange={!me || trip.createdBy === me.id || groupOf(trip, groups).owner === me.id} onEdit={() => onEdit(trip.id)} onDelete={() => onDelete(trip)} />
+  else if (trip && visible.has(trip.group)) screen = <TripView key={trip.id} trip={trip} group={groupOf(trip, groups)} mayChange={isMine(trip) || groupOf(trip, groups).owner === me!.id} onEdit={() => onEdit(trip.id)} onDelete={() => onDelete(trip)} />
   else if (trip) {
     screen = (
-      <SmallSheet title={HIDDEN} text={`อยู่ในกลุ่ม${groupOf(trip, groups).name}ที่ปิดไว้`}>
+      <SmallSheet title={HIDDEN} text={<>อยู่ในกลุ่ม<bdi>{groupOf(trip, groups).name}</bdi>ที่ปิดไว้</>}>
         <button type="button" className="second" onClick={onShowAll}>แสดงทุกกลุ่ม</button>
       </SmallSheet>
     )
@@ -331,7 +346,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
           {data.forgets && !reminded && (
             <Notice text="Safari อาจลบทริปในเครื่องนี้ ถ้าไม่ได้ใช้เว็บนี้เกิน 7 วัน" action="สำรองข้อมูล" id="open-backup" onAction={toBackup} onClose={() => toTitle(() => setReminded(true))} />
           )}
-          {unsaved && <Notice text={unsaved.text} action="เปิดดู" onAction={onUnsaved} />}
+          {late && <Notice text={lateText} {...(late.path ? { action: 'เปิดดู', onAction: onLate } : { onClose: () => toTitle(() => setLate(undefined)) })} />}
           {toSignIn ? <Notice text={waiting ?? 'หมดเวลาเข้าสู่ระบบแล้ว ข้อมูลที่เห็นอาจไม่ใช่ล่าสุด'} action="เข้าสู่ระบบอีกครั้ง" id="sign-in" onAction={toSignIn} />
             : trouble ? <Notice text={waiting ?? 'เชื่อมต่อไม่ได้ กำลังแสดงข้อมูลล่าสุดที่โหลดไว้'} action="ลองใหม่" onAction={() => toTitle(retry)} />
               : waiting && <p className="notice" role="status">{waiting}</p>}
