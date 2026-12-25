@@ -1,0 +1,227 @@
+import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js'
+import { COLORS } from '../map/render.ts'
+import type { Database } from './database.types.ts'
+import type { Group } from './groups.ts'
+import { isTrip, type Trip } from './trips.ts'
+
+// Everything that talks to Supabase. Loaded only once somebody signs in, see useTrips.ts.
+
+export type Me = { id: string; name: string }
+export type AccountTrip = Trip & { createdBy: string | null; updatedAt: string; sourceId: string } // sourceId: the id the device gave it before it was saved
+export type Book = { me: Me; groups: Group[]; trips: AccountTrip[]; unreadable: string[] } // unreadable: rows this version cannot show, as they came
+/** Why nothing came of it. offline: no answer, so a write may have arrived all the same. */
+export type Failure = 'offline' | 'changed' | 'gone' | 'denied' | 'signed-out' | 'full'
+
+/** What the person reads. Here, because nobody who is not signed in needs it. */
+export const REFUSALS = {
+  save: {
+    offline: 'ยังไม่รู้ว่าบันทึกแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ทริปจะไม่ซ้ำ',
+    changed: 'บันทึกไม่ได้ ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว คัดลอกสิ่งที่พิมพ์ไว้ แล้วย้อนกลับไปแก้ไขจากฉบับล่าสุด',
+    gone: 'บันทึกไม่ได้ ทริปนี้ถูกลบแล้ว หรือคุณไม่ได้อยู่ในกลุ่มของทริปแล้ว สิ่งที่พิมพ์ไว้ยังอยู่ในหน้านี้',
+    denied: 'บันทึกไม่ได้ บัญชีนี้ไม่มีสิทธิ์ในกลุ่มหรือทริปนี้แล้ว หรือข้อมูลยาวเกินไป สิ่งที่พิมพ์ไว้ยังอยู่ในหน้านี้',
+    'signed-out': 'ยังไม่ได้บันทึก ต้องเข้าสู่ระบบอีกครั้งก่อน สิ่งที่พิมพ์ไว้จะยังอยู่',
+    full: 'บันทึกไม่ได้ กลุ่มนี้มีครบ 1,000 ทริปแล้ว เลือกกลุ่มอื่น',
+  },
+  remove: {
+    offline: 'ยังไม่รู้ว่าลบแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วลองลบอีกครั้ง',
+    changed: 'ยังไม่ได้ลบ ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว ดูฉบับล่าสุดก่อน',
+    denied: 'ลบไม่ได้ บัญชีนี้ไม่มีสิทธิ์ลบทริปนี้แล้ว',
+    'signed-out': 'ยังไม่ได้ลบ ต้องเข้าสู่ระบบอีกครั้งก่อน',
+  },
+  rename: {
+    denied: 'ใช้ชื่อนี้ไม่ได้ ลองชื่ออื่น',
+    'signed-out': 'ยังไม่ได้เปลี่ยนชื่อ ต้องเข้าสู่ระบบอีกครั้งก่อน',
+  },
+} satisfies Record<string, Partial<Record<Failure, string>>>
+
+const LIMIT = 15_000, PAGE = 1000 // PAGE: the server gives no more rows at once
+const client = createClient<Database>(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY, {
+  auth: { storageKey: 'account.session', flowType: 'pkce', detectSessionInUrl: false },
+  db: { retry: false },
+})
+
+/** The person the page shows. Another tab may have signed in someone else, whose session is then not used for what is written here. */
+let who = '', ensured = '' // ensured: the person whose account is known to be complete
+export function actAs(id: string) {
+  who = id
+  sent.clear()
+}
+export const onSignedOut = (listener: () => void) => void client.auth.onAuthStateChange(event => {
+  if (event === 'SIGNED_OUT') listener()
+})
+
+// ---------- asking
+type Row = Omit<Database['public']['Tables']['trips']['Row'], 'created_at'>
+type Answer<T> = { data: T | null; error: { code: string } | null; status: number }
+type Ask = <T>(request: () => { abortSignal: (signal: AbortSignal) => PromiseLike<Answer<T>> }) => Promise<T>
+const WORDS: unknown[] = ['offline', 'changed', 'gone', 'denied', 'signed-out', 'full'] satisfies Failure[]
+
+/** Does job in 15 seconds or not at all, all of it as one person, and fails in one of the words. */
+async function within<T>(job: (ask: Ask, me: string) => Promise<T>): Promise<T> {
+  const stop = new AbortController(), me = who
+  let timer
+  try {
+    return await Promise.race([job(request => send(request, me, stop.signal), me), new Promise<never>((_, refuse) => {
+      timer = setTimeout(() => {
+        refuse('offline')
+        stop.abort()
+      }, LIMIT)
+    })])
+  } catch (e) {
+    throw WORDS.includes(e) ? e : 'offline'
+  } finally {
+    clearTimeout(timer)
+  }
+}
+/** Without this a request would go out for whoever is signed in by now, or for nobody. */
+async function checkSession(me: string) {
+  const { data: { session }, error } = await client.auth.getSession()
+  if (isAuthRetryableFetchError(error)) throw 'offline'
+  if (session?.user.id !== me) throw 'signed-out'
+}
+async function send<T>(request: () => { abortSignal: (signal: AbortSignal) => PromiseLike<Answer<T>> }, me: string, signal: AbortSignal): Promise<T> {
+  await checkSession(me)
+  let answer = await request().abortSignal(signal)
+  if (answer.status === 401) { // the clock of the device may be wrong about how long the session lasts
+    if (isAuthRetryableFetchError((await client.auth.refreshSession()).error)) throw 'offline'
+    await checkSession(me)
+    answer = await request().abortSignal(signal)
+  }
+  const { data, error, status } = answer
+  if (!error) {
+    await checkSession(me) // the answer may be that of someone who has signed in meanwhile
+    return data as T
+  }
+  if (status === 401) throw 'signed-out'
+  if (error.code === 'group_full') throw 'full'
+  throw !status || status >= 500 || status === 408 || status === 429 ? 'offline' : 'denied' // a paused project answers 540
+}
+
+// ---------- reading
+const COLUMNS = 'id, source_id, group_id, created_by, title, tile_id, start_on, end_on, people, stops, note, updated_at'
+
+function fromRow(r: Row): AccountTrip | null {
+  const trip = { id: r.id, title: r.title, tileId: r.tile_id, group: 'solo', start: r.start_on, end: r.end_on, people: r.people, stops: r.stops, note: r.note }
+  return isTrip(trip) ? { ...trip, group: r.group_id, createdBy: r.created_by, updatedAt: r.updated_at, sourceId: r.source_id } : null // isTrip knows only the groups of a device
+}
+
+async function loadGroups() {
+  const rows = await within(ask => ask(() => client.from('groups').select('id, name, color, private, owner').order('created_at').order('id')))
+  return rows.map(g => ({ ...g, color: (g.color in COLORS ? g.color : 'friends') as Group['color'] }))
+}
+/** By id, so that a trip added or deleted meanwhile moves no other over the edge of a page. */
+async function loadRows() {
+  const all: (Row & { created_at: string })[] = []
+  for (let last = '00000000-0000-0000-0000-000000000000'; ;) {
+    const rows = await within(ask => ask(() => client.from('trips').select(`${COLUMNS}, created_at`).gt('id', last).order('id').limit(PAGE)))
+    all.push(...rows)
+    if (rows.length < PAGE) break
+    last = rows.at(-1)!.id
+  }
+  return all.sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0)) // as a device stores them: the last added is last
+}
+
+export async function loadBook(): Promise<Book> {
+  if (ensured !== who) ensured = await within(async (ask, me) => {
+    await ask(() => client.rpc('ensure_account'))
+    return me
+  })
+  const [[me], first, rows] = await Promise.all([
+    within((ask, me) => ask(() => client.from('profiles').select('id, name').eq('id', me))),
+    loadGroups(),
+    loadRows(),
+  ])
+  if (!me) throw 'denied'
+  // the groups were read beside the trips: a trip of an unknown one means that this person has just joined or left it
+  const groups = rows.some(r => !first.some(g => g.id === r.group_id)) ? await loadGroups() : first
+  const known = new Set(groups.map(g => g.id)), trips: AccountTrip[] = [], unreadable: string[] = []
+  for (const { created_at: _, ...row } of rows) {
+    if (!known.has(row.group_id)) continue
+    const trip = fromRow(row)
+    if (trip) trips.push(trip)
+    else unreadable.push(JSON.stringify(row))
+  }
+  return { me, groups, trips, unreadable }
+}
+
+// ---------- writing
+const toRow = (t: Trip) => ({ group_id: t.group, title: t.title, tile_id: t.tileId, start_on: t.start, end_on: t.end, people: t.people, stops: t.stops, note: t.note })
+type Content = ReturnType<typeof toRow>
+const contentOf = ({ group_id, title, tile_id, start_on, end_on, people, stops, note }: Content) => JSON.stringify([group_id, title, tile_id, start_on, end_on, people, stops, note])
+
+/** What was sent for a trip and not answered yet. Found on the server, it is our own and may be written over. */
+const sent = new Map<string, Set<string>>()
+const note = (id: string, content: Content) => sent.set(id, new Set(sent.get(id)).add(contentOf(content)))
+
+const change = (id: string, updatedAt: string, content: Content, ask: Ask) =>
+  ask(() => client.from('trips').update(content).eq('id', id).eq('updated_at', updatedAt).select(COLUMNS))
+
+/** An earlier try has arrived although its answer was lost. */
+async function goOn(id: string, there: Row, content: Content, ask: Ask): Promise<Row> {
+  if (contentOf(there) === contentOf(content)) return there
+  const [row] = sent.get(id)?.has(contentOf(there)) ? await change(there.id, there.updated_at, content, ask) : []
+  if (!row) throw 'changed'
+  return row
+}
+function done(id: string, row: Row): AccountTrip {
+  sent.delete(id)
+  return fromRow(row)!
+}
+
+/** Safe to repeat with the same id: it stays one trip. */
+export const saveNew = (trip: Trip): Promise<AccountTrip> => within(async (ask, me) => {
+  const { id } = trip, content = toRow(trip), mine = { created_by: me, source_id: id }
+  note(id, content)
+  const [row] = await ask(() => client.from('trips').upsert({ ...mine, ...content }, { onConflict: 'created_by,source_id', ignoreDuplicates: true }).select(COLUMNS))
+  if (row) return done(id, row)
+  const [there] = await ask(() => client.from('trips').select(COLUMNS).match(mine))
+  if (!there) throw 'denied' // it went into a group this person has left since
+  return done(id, await goOn(id, there, content, ask))
+})
+
+const find = (id: string, ask: Ask) => ask(() => client.from('trips').select(COLUMNS).eq('id', id))
+
+/** seen: the trip as its form took it. Written only while the stored one is still that one. */
+export const saveEdit = (trip: Trip, seen: AccountTrip): Promise<AccountTrip> => within(async ask => {
+  const { id } = seen, content = toRow(trip)
+  note(id, content)
+  const [row] = await change(id, seen.updatedAt, content, ask)
+  if (row) return done(id, row)
+  const [there] = await find(id, ask)
+  if (!there) throw 'gone'
+  if (there.updated_at === seen.updatedAt) throw 'denied'
+  return done(id, await goOn(id, there, content, ask))
+})
+
+export const remove = (trip: AccountTrip, seen: AccountTrip): Promise<void> => within(async ask => {
+  const rows = await ask(() => client.from('trips').delete().eq('id', trip.id).eq('updated_at', seen.updatedAt).select('id'))
+  if (rows.length) return
+  const [there] = await find(trip.id, ask)
+  if (there) throw there.updated_at === seen.updatedAt ? 'denied' : 'changed'
+})
+
+/** The name as it is stored. */
+export const rename = (name: string): Promise<string> => within(async (ask, me) => {
+  const [row] = await ask(() => client.from('profiles').update({ name }).eq('id', me).select('name'))
+  if (!row) throw 'denied'
+  return row.name
+})
+
+// ---------- signing in and out
+/** Leaves for Google, which sends the browser back to that page of this site. */
+export async function signIn(returnTo: string): Promise<void> {
+  const url = URL.canParse(returnTo, location.origin) ? new URL(returnTo, location.origin) : null
+  const redirectTo = location.origin + (url?.origin === location.origin ? url.pathname : '/')
+  const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, queryParams: { prompt: 'select_account' } } }) // else a shared phone goes on with the last person
+  if (error) throw 'offline'
+}
+/** Ends a sign-in with the code Google's answer brought, and gives the id of the person. */
+export const arrive = (code: string): Promise<string> => within(async () => {
+  const { data, error } = await client.auth.exchangeCodeForSession(code)
+  if (error) throw isAuthRetryableFetchError(error) ? 'offline' : 'denied'
+  return data.user.id
+})
+/** On this device only. */
+export async function signOut(): Promise<void> {
+  await client.auth.signOut({ scope: 'local' })
+}

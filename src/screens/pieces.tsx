@@ -71,6 +71,13 @@ const Arrow = () => <svg width="12" height="20" viewBox="0 0 12 20" aria-hidden=
 export const Back = () => <button type="button" className="back" aria-label="ย้อนกลับ" onClick={back}><Arrow /></button>
 const Cross = () => <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="m2 2 14 14M16 2 2 16" /></svg>
 export const Close = ({ onClick }: { onClick: () => void }) => <button type="button" className="close" aria-label="ปิด" onClick={onClick}><Cross /></button>
+export const Notice = ({ text, action, id, onAction, onClose }: { text: string; action?: string; id?: string; onAction?: () => void; onClose?: () => void }) => (
+  <div className="notice reminder">
+    <p>{text}</p>
+    {action && <button type="button" id={id} className="action" onClick={onAction}>{action}</button>}
+    {onClose && <Close onClick={onClose} />}
+  </div>
+)
 export const WholeMap = () => <Link to="/" className="whole-map"><Arrow />แผนที่ทั้งหมด</Link>
 export const Chevron = () => <svg className="chevron" width="11" height="18" viewBox="0 0 11 18" aria-hidden="true"><path d="m2 2 7 7-7 7" /></svg>
 

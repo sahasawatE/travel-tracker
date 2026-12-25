@@ -1,36 +1,42 @@
+import type { ReactNode } from 'react'
 import { formatDates, placeAndDates, placeName, type Trip, visitedCount } from '../data/trips.ts'
 import type { Scene } from '../map/render.ts'
-import { go, tripPath } from '../nav.ts'
-import { Add, Close, Faces, type Filter, Filtered, Groups, Link, Stack } from './pieces.tsx'
+import { go, toBackup, tripPath } from '../nav.ts'
+import { Add, Face, Faces, type Filter, Filtered, Groups, Link, Stack } from './pieces.tsx'
 
 const RECENT = 5
 
-type Props = Filter & { shown: Trip[]; tiles: Scene['tiles']; notice?: string; unknown: number; reminder?: { onClose: () => void }; onAdd: () => void; covered: boolean }
+type Props = Filter & {
+  shown: Trip[]
+  tiles: Scene['tiles']
+  waiting?: string // the trips are not known yet: nothing may look as if there were none
+  account?: { name?: string; onOpen: () => void } // name: of the person signed in
+  takesFile: boolean
+  onAdd: () => void
+  covered: boolean
+  children: ReactNode // the notices
+}
 
-/** unknown: how many trips are of no group that exists. covered: another screen lies over it. It still takes its place, which says where the map belongs. */
-export function Home({ shown, tiles, notice, unknown, reminder, onAdd, covered, ...filter }: Props) {
+/** covered: another screen lies over it. It still takes its place, which says where the map belongs. */
+export function Home({ shown, tiles, waiting, account, takesFile, onAdd, covered, children, ...filter }: Props) {
   const { trips, groups, visible } = filter
-  const empty = !trips.length, all = visible.size === groups.length
+  const empty = !waiting && !trips.length, all = visible.size === groups.length
   const newest = shown[0] as Trip | undefined
-  const toBackup = () => go('/', '#open-backup', true, '#backup')
   return (
     <div className="screen home" inert={covered}>
       <header>
         <span className="logo"><Stack layers={['none']} r={12.5} h={6.5} /><Stack layers={['solo']} r={12.5} h={12} /><Stack layers={['friends']} r={12.5} h={18.5} /></span>
         <h1 tabIndex={-1}>Trip Tracker</h1>
-        <p role="status"><span className="wide">{shown.length} ทริป ใน </span>{visitedCount(trips, visible)} จาก 77 จังหวัด</p>
+        <p role="status">{!waiting && <><span className="wide">{shown.length} ทริป ใน </span>{visitedCount(trips, visible)} จาก 77 จังหวัด</>}</p>
+        {account && (
+          <button type="button" id="account" aria-label={account.name === undefined ? 'เข้าสู่ระบบ' : account.name ? `บัญชีของ ${account.name}` : 'บัญชี'} onClick={account.onOpen}>
+            {account.name ? <Face name={account.name} /> : <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.5" /><path d="M3.5 21.5a8.5 8.5 0 0 1 17 0" /></svg>}
+          </button>
+        )}
       </header>
       <Groups {...filter} />
       <div className="notices">
-        {notice && <p className="notice">{notice}</p>}
-        {unknown > 0 && <p className="notice">มี {unknown} ทริปที่ไม่แสดง เพราะกลุ่มของทริปไม่มีแล้ว ทริปยังเก็บอยู่ในเครื่องนี้</p>}
-        {reminder && (
-          <div className="notice reminder">
-            <p>Safari อาจลบทริปในเครื่องนี้ ถ้าไม่ได้ใช้เว็บนี้เกิน 7 วัน</p>
-            <button type="button" id="open-backup" onClick={toBackup}>สำรองข้อมูล</button>
-            <Close onClick={reminder.onClose} />
-          </div>
-        )}
+        {children}
       </div>
       <div className="free">
         {empty && <p className="hint">แตะจังหวัดแรกที่เคยไป</p>}
@@ -49,7 +55,7 @@ export function Home({ shown, tiles, notice, unknown, reminder, onAdd, covered, 
             <span className="open">เปิดบันทึกทริป</span>
           </Link>
         ) : <Filtered {...filter} />}
-        {!empty && <button type="button" id="open-list" className="second" onClick={() => go('/', '#open-list', true)}>ดูเป็นรายการ</button>}
+        {!empty && !waiting && <button type="button" id="open-list" className="second" onClick={() => go('/', '#open-list', true)}>ดูเป็นรายการ</button>}
         {newest && (
           <section className="recent">
             <h2>ทริปล่าสุด</h2>
@@ -66,12 +72,12 @@ export function Home({ shown, tiles, notice, unknown, reminder, onAdd, covered, 
           </section>
         )}
         <Add onAdd={onAdd}>{empty ? 'เพิ่มทริปแรก' : 'เพิ่มทริป'}</Add>
-        {empty && <button type="button" id="open-backup" className="second" onClick={toBackup}>นำเข้าทริปจากไฟล์</button>}
+        {empty && takesFile && <button type="button" id="open-backup" className="second" onClick={toBackup}>นำเข้าทริปจากไฟล์</button>}
       </div>
-      <p className="key" aria-hidden="true">
+      {!waiting && <p className="key" aria-hidden="true">
         <Stack layers={['none']} r={14} h={8} />ยังไม่เคยไป
         <Stack layers={['family']} r={14} h={16} />1 ชั้น = 1 ทริป
-      </p>
+      </p>}
     </div>
   )
 }

@@ -30,7 +30,7 @@ export function TripList({ shown, backup, ...filter }: Filter & { shown: Trip[];
             )
           })}
         </ul>
-        <Backup {...backup} />
+        {backup.onImport && <Backup {...backup} />}
       </div>
     </div>
   )

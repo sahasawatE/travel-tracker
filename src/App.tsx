@@ -4,80 +4,26 @@ import './app.css'
 import { type Draft, EMPTY, fromTrip, toTrip } from './data/draft.ts'
 import { TILES } from './data/provinces.ts'
 import { type Group, groupOf, LOCAL_GROUPS } from './data/groups.ts'
-import { digest, importTrips, lastDownloaded, noteDownload, readAll } from './data/backup.ts'
-import { SAMPLE } from './data/sample.ts'
-import { addCopies, addTrip, buildScene, contentOf, loadTrips, newestFirst, newId, placeName, removeTrip, type Trip, updateTrip } from './data/trips.ts'
+import { buildScene, contentOf, newestFirst, newId, placeName, type Trip } from './data/trips.ts'
 import { type Insets, NO_INSETS, type Size } from './map/camera.ts'
 import { type MapHandle, MapView } from './map/MapView.tsx'
 import type { Drop } from './map/motion.ts'
 import type { Scene } from './map/render.ts'
-import { addPath, backTo, editPath, editPlacePath, focusScreen, go, isList, leaveForMap, tilePath, tripPath, usePath } from './nav.ts'
+import { accountPath, addPath, back, backTo, cameFrom, current, editPath, editPlacePath, focusScreen, go, isList, leaveForMap, tilePath, toBackup, tripPath, usePath } from './nav.ts'
+import { Account } from './screens/Account.tsx'
 import { ChoosePlace, TripForm } from './screens/AddTrip.tsx'
 import type { BackupProps } from './screens/Backup.tsx'
 import { Home } from './screens/Home.tsx'
-import { SmallSheet } from './screens/pieces.tsx'
+import { Notice, SmallSheet } from './screens/pieces.tsx'
 import { ProvinceSheet } from './screens/ProvinceSheet.tsx'
+import { SignIn } from './screens/SignIn.tsx'
 import { TripList } from './screens/TripList.tsx'
 import { TripView } from './screens/TripView.tsx'
+import { type Editing, onTold, PROJECT, rename, retry, type Sent, signIn, signOut, then, usePerson, useTrips } from './useTrips.ts'
 
 const HIDDEN = 'ทริปนี้ซ่อนอยู่'
 const NO_GROUP = 'เปิดทริปนี้ไม่ได้' // the trip is stored, but its group does not exist
 const missing = (path: string) => (path.startsWith('/t/') ? 'ไม่พบทริปนี้' : 'ไม่พบจังหวัดนี้')
-
-const DEMO = new URLSearchParams(location.search).has('demo')
-// Safari deletes what a page stored after 7 days of use without a tap on that page, but not of an app on the home screen: webkit.org/tracking-prevention
-const FORGETS = /^((?!chrom|crios|fxios|edgios|android).)*safari/i.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches
-
-/** Even reading the property throws where storage is blocked. */
-function inStorage<T>(job: (s: Storage) => T, blocked: T): T {
-  try {
-    return job(window.localStorage)
-  } catch {
-    return blocked
-  }
-}
-/** Asks the browser not to clear the trips when it needs room. Whatever it answers, they are saved. */
-const askToKeep = () => void navigator.storage?.persist?.().catch(() => {}) // no storage over plain http
-
-function load(): ReturnType<typeof loadTrips> {
-  if (DEMO) return { trips: SAMPLE, damaged: false }
-  return inStorage(loadTrips, { trips: [], damaged: false, blocked: true })
-}
-
-const FAILURES = {
-  full: 'บันทึกไม่ได้ พื้นที่ในเครื่องเต็ม',
-  unreadable: 'บันทึกไม่ได้ เปิดที่เก็บข้อมูลในเครื่องนี้ไม่ได้',
-  changed: 'บันทึกไม่ได้ ทริปนี้ถูกแก้ไขจากแท็บอื่นแล้ว คัดลอกสิ่งที่พิมพ์ไว้ แล้วย้อนกลับไปแก้ไขจากฉบับล่าสุด',
-  gone: 'บันทึกไม่ได้ ทริปนี้ถูกลบจากแท็บอื่นแล้ว สิ่งที่พิมพ์ไว้ยังอยู่ในหน้านี้',
-}
-const NOT_DELETED = {
-  full: 'ลบไม่ได้ พื้นที่ในเครื่องเต็ม',
-  unreadable: 'ลบไม่ได้ เปิดที่เก็บข้อมูลในเครื่องนี้ไม่ได้',
-  changed: 'ยังไม่ได้ลบ ทริปนี้ถูกแก้ไขจากแท็บอื่นแล้ว ดูฉบับล่าสุดก่อน',
-}
-const REFUSALS = {
-  broken: 'อ่านไฟล์นี้ไม่ได้ ไฟล์อาจเสียหาย',
-  foreign: 'ไฟล์นี้ไม่ใช่ไฟล์สำรองของ Trip Tracker',
-  newer: 'ไฟล์นี้มาจาก Trip Tracker รุ่นใหม่กว่า โหลดหน้านี้ใหม่แล้วลองอีกครั้ง',
-  full: 'นำเข้าไม่ได้ พื้นที่ในเครื่องเต็ม',
-  unreadable: 'นำเข้าไม่ได้ เปิดที่เก็บข้อมูลในเครื่องนี้ไม่ได้',
-}
-/** The trips with one more, as stored now, or why it could not be stored. */
-function store(trip: Trip, shown: Trip[]): ReturnType<typeof addTrip> {
-  if (DEMO) return { trips: [...shown, trip], damaged: false }
-  return inStorage(s => addTrip(s, trip), 'unreadable')
-}
-function edit(trip: Trip, seen: Trip, shown: Trip[]): ReturnType<typeof updateTrip> {
-  if (DEMO) return { trips: shown.map(t => (t.id === seen.id ? trip : t)), damaged: false }
-  return inStorage(s => updateTrip(s, trip, seen), 'unreadable')
-}
-function remove(seen: Trip, shown: Trip[]): ReturnType<typeof removeTrip> {
-  if (DEMO) return { trips: shown.filter(t => t.id !== seen.id), damaged: false }
-  return inStorage(s => removeTrip(s, seen), 'unreadable')
-}
-
-/** seen: the trip as it was when its form opened. picked: the province looked at in the step that changes it. left: its form was left without saving, and opened again. */
-type Editing = { seen: Trip; draft: Draft; picked?: string; left?: boolean }
 
 const PAIR_MS = 500, PAIR_PX = 40 // two taps closer than this in time and place are a double one
 /** Finds the second tap of a double one when the first has opened another screen, or opened or closed a dialog: it is not meant for what lies there now. */
@@ -109,20 +55,22 @@ function useSingleTaps(path: string) {
   return { isSecond, handlers }
 }
 
+/** Another person, or nobody, gets everything anew: no draft, no hidden group and no trip of the one before stays. */
 export default function App({ groups = LOCAL_GROUPS }: { groups?: Group[] }) {
-  const [{ trips: stored, damaged, blocked }, setStored] = useState(load)
+  const person = usePerson(), [first] = useState(person)
+  return <Main key={person} local={groups} moved={person !== first} />
+}
+
+function Main({ local, moved }: { local: Group[]; moved: boolean }) {
+  const data = useTrips(local), { source, trips: stored, groups, me, waiting, trouble, typed } = data
+  const expired = trouble === 'signed-out'
   const all = useMemo(() => new Set(groups.map(g => g.id)), [groups])
   const trips = useMemo(() => stored.filter(t => all.has(t.group)), [stored, all]) // what the screens show: each has a group with a name and a colour
-  // one at a time: the demo reads no storage, and a blocked one holds nothing that could be damaged
-  const notice = DEMO ? 'นี่คือทริปตัวอย่าง ทริปที่เพิ่มจะไม่ถูกเก็บไว้'
-    : blocked ? 'เปิดที่เก็บข้อมูลในเครื่องนี้ไม่ได้ ทริปที่เพิ่มจะบันทึกไม่ได้'
-      : damaged ? 'อ่านทริปบางรายการไม่ได้ ข้อมูลเดิมยังเก็บไว้ในเครื่องนี้' : undefined
-  const [downloaded, setDownloaded] = useState(() => (DEMO ? undefined : inStorage(s => lastDownloaded(s, stored), undefined)))
   const [reminded, setReminded] = useState(false)
-  const backedUp = useMemo(() => digest(stored) === downloaded, [stored, downloaded])
-  const remind = FORGETS && !notice && !reminded && stored.length > 0 && !backedUp
-  const [draft, setDraft] = useState<Draft>(EMPTY) // kept until it is saved, whatever screen comes in between
-  const [edits, setEdits] = useState<Editing[]>([]) // one for each trip, likewise kept until it is saved
+  const [draft, setDraft] = useState<Draft>(typed?.draft ?? EMPTY) // kept until it is saved, whatever screen comes in between
+  const [edits, setEdits] = useState<Editing[]>(typed?.edits ?? []) // one for each trip, likewise kept until it is saved
+  const [sent, setSent] = useState<Sent | undefined>(typed?.sent)
+  const [unsaved, setUnsaved] = useState<{ text: string; path: string }>() // the answer came after its screen was left
   const [drop, setDrop] = useState<Drop>()
   const [said, setSaid] = useState({ text: '', n: 0 })
   const say = (text: string) => setSaid(({ n }) => ({ text, n: n + 1 }))
@@ -149,7 +97,7 @@ export default function App({ groups = LOCAL_GROUPS }: { groups?: Group[] }) {
   const adding = choosing || !!formTile
   const tile = choosing ? (editing ? editing.picked ?? editing.draft.tileId : draft.tileId) : trip?.tileId ?? formTile ?? TILES.find(t => tilePath(t.id) === path)?.id
   const lifted = !trip && !adding && !!tile && tile in tiles
-  const groupId = editing ? editing.draft.group : draft.group ?? trips.at(-1)?.group ?? groups[0]?.id
+  const groupId = editing ? editing.draft.group : draft.group ?? trips.findLast(t => !me || t.createdBy === me.id)?.group ?? (groups.find(g => me && g.private) ?? groups[0])?.id // in an account never one that others see, unless this person used it last
   const group = groups.find(g => g.id === groupId) // none when the chosen one is gone: another might show the trip to others
 
   // Size, insets and focus reach the map together: apart, it would start a move to the wrong place.
@@ -161,6 +109,7 @@ export default function App({ groups = LOCAL_GROUPS }: { groups?: Group[] }) {
   }), [tiles, tile, lifted, choosing, adding, group?.color, label])
   const stray = !editing && stored.some(t => !all.has(t.group) && (isEdited(t) || path === tripPath(t.id)))
   const lost = !tile && !choosing && /^\/([pt]|add)\//.test(path)
+  const onAccount = PROJECT && path === accountPath
   useLayoutEffect(() => {
     const map = root.current!.querySelector('.map')!, free = root.current!.querySelector(tile ? '.free' : '.home .free')!
     const measure = () => {
@@ -178,13 +127,13 @@ export default function App({ groups = LOCAL_GROUPS }: { groups?: Group[] }) {
   }, [path, tile, visible])
 
   const name = editing ? 'แก้ไขทริป' : adding ? 'เพิ่มทริป' : isList(path) ? 'รายการ'
-    : trip ? (visible.has(trip.group) ? trip.title : HIDDEN) : tile ? placeName(tile) : stray ? NO_GROUP : lost ? missing(path) : ''
+    : trip ? (visible.has(trip.group) ? trip.title : HIDDEN) : tile ? placeName(tile) : stray ? NO_GROUP : lost && !waiting ? missing(path) : onAccount ? (source === 'account' && !expired ? 'บัญชี' : 'เข้าสู่ระบบ') : ''
   useEffect(() => {
     document.title = name ? `${name} · Trip Tracker` : 'Trip Tracker'
   }, [name])
 
   const shows = `${path} ${stray}` // a trip may lose its group while it is open
-  const focused = useRef(shows)
+  const focused = useRef(moved ? '' : shows)
   useEffect(() => {
     if (focused.current === shows) return // the first screen takes no focus
     focused.current = shows
@@ -223,31 +172,41 @@ export default function App({ groups = LOCAL_GROUPS }: { groups?: Group[] }) {
     if (tileId) choose(tileId)
     go(addPath(tileId), '.primary')
   }
-  function onSave(): string | null {
-    const trip: Trip = { id: newId(), ...toTrip(draft, formTile!, group!.id) } // the form saves only with a group
-    const next = store(trip, stored)
-    if (typeof next === 'string') return FAILURES[next]
-    if (!DEMO) askToKeep()
-    leaveForMap(() => {
-      const on = new Set([...visible, trip.group])
-      setStored({ ...next, damaged: damaged || next.damaged })
-      unhide(trip.group)
-      setDraft(EMPTY)
-      say(`วางทริป ${trip.title} ที่${placeName(trip.tileId)}แล้ว`)
-      setDrop({ id: trip.tileId, color: group!.color, from: buildScene(next.trips.filter(t => t.id !== trip.id), on, groups)[trip.tileId] })
-    })
-    return null
+  const typedNow = JSON.stringify(draft)
+  // left: what is typed from now on may be another trip. Once the account shows that it had arrived, the form is not to offer it again.
+  if (sent && !sent.left && (!adding || editing)) setSent({ ...sent, left: true })
+  if (sent?.left && stored.some(t => t.sourceId === sent.id)) {
+    setSent(undefined)
+    if (sent.draft === typedNow) setDraft(EMPTY)
   }
-  /** Takes over what other tabs have stored since. */
-  function refresh(): Trip[] {
-    const now = DEMO ? undefined : load()
-    if (!now || now.blocked) return stored
-    setStored({ ...now, damaged: damaged || now.damaged })
-    return now.trips
+  function onSave() {
+    const id = sent && (!sent.left || sent.draft === typedNow) ? sent.id : newId()
+    const trip: Trip = { id, ...toTrip(draft, formTile!, group!.id) } // the form saves only with a group
+    if (source === 'account') setSent({ id, draft: typedNow })
+    return then(data.add(trip), next => {
+      const here = current() === path
+      if (typeof next === 'string') {
+        if (!here) setUnsaved({ text: `ทริป ${trip.title} ${next}`, path })
+        return next
+      }
+      const land = () => {
+        const on = new Set([...visible, trip.group])
+        next.apply()
+        unhide(trip.group)
+        setSent(undefined)
+        setUnsaved(undefined)
+        setDraft(d => (here || JSON.stringify(d) === typedNow ? EMPTY : d))
+        say(`วางทริป ${trip.title} ที่${placeName(trip.tileId)}แล้ว`)
+        if (here) setDrop({ id: trip.tileId, color: group!.color, from: buildScene(next.trips.filter(t => t.id !== next.trip.id), on, groups)[trip.tileId] })
+      }
+      if (here) leaveForMap(land)
+      else land()
+      return null
+    })
   }
   /** Goes on with what was written before, unless the trip has changed since. */
   function onEdit(id: string) {
-    const now = refresh().find(t => t.id === id)
+    const now = data.refresh().find(t => t.id === id)
     if (!now) return toTitle(() => dropEdit(id)) // the screen says that it is missing
     const e = edits.find(e => e.seen.id === id)
     const left = !!e && contentOf(e.seen) === contentOf(now) && JSON.stringify(e.draft) !== JSON.stringify(fromTrip(e.seen))
@@ -256,7 +215,7 @@ export default function App({ groups = LOCAL_GROUPS }: { groups?: Group[] }) {
   }
   const [restarts, setRestarts] = useState(0) // each one begins with a new form; a save must not, its form ignores a second press
   const onRestart = () => toTitle(() => {
-    refresh()
+    data.refresh()
     dropEdit(editedId!) // the form takes the stored one again
     setRestarts(n => n + 1)
   })
@@ -265,93 +224,121 @@ export default function App({ groups = LOCAL_GROUPS }: { groups?: Group[] }) {
     changeEdit(e => ({ ...e, draft: { ...e.draft, tileId: tile } }))
     backTo(editPath(editing.seen.id))
   }
-  function onSaveEdit({ seen, draft }: Editing): string | null {
+  function onSaveEdit({ seen, draft }: Editing) {
     const trip: Trip = { ...seen, ...toTrip(draft, draft.tileId!, group!.id, seen) }
-    const next = edit(trip, seen, stored)
-    if (typeof next === 'string') {
-      if (next === 'changed' || next === 'gone') refresh()
-      return FAILURES[next]
-    }
-    setStored({ ...next, damaged: damaged || next.damaged })
-    unhide(trip.group)
-    dropEdit(seen.id)
-    say(`บันทึกทริป ${trip.title} แล้ว`)
-    backTo(tripPath(seen.id))
-    return null
+    return then(data.edit(trip, seen), next => {
+      const here = current() === path
+      if (typeof next === 'string') {
+        data.refresh()
+        if (!here) setUnsaved({ text: `ทริป ${trip.title} ${next}`, path })
+        return next
+      }
+      next.apply()
+      unhide(trip.group)
+      setUnsaved(undefined)
+      setEdits(all => all.filter(e => e.seen.id !== seen.id || (!here && JSON.stringify(e.draft) !== JSON.stringify(draft))))
+      say(`บันทึกทริป ${trip.title} แล้ว`)
+      if (here) backTo(tripPath(seen.id))
+      return null
+    })
   }
-  function onDelete(seen: Trip): string | null {
-    const next = remove(seen, stored)
-    if (typeof next === 'string') {
-      const now = next === 'changed' && refresh().find(t => t.id === seen.id)
-      if (now) unhide(now.group) // else it would take the answer with it
-      return NOT_DELETED[next]
-    }
-    const more = next.trips.some(t => t.tileId === seen.tileId && visible.has(t.group))
-    leaveForMap(() => {
-      setStored({ ...next, damaged: damaged || next.damaged })
-      dropEdit(seen.id)
-      say(`ลบทริป ${seen.title} แล้ว`)
-    }, more ? tilePath(seen.tileId) : undefined)
-    return null
+  function onDelete(seen: Trip) {
+    return then(data.remove(seen), next => {
+      const here = current() === path
+      if (typeof next === 'string') {
+        const now = data.refresh().find(t => t.id === seen.id)
+        if (now) unhide(now.group) // else it would take the answer with it
+        if (!here || !now) setUnsaved({ text: `ทริป ${seen.title} ${next}`, path })
+        return next
+      }
+      const more = next.trips.some(t => t.tileId === seen.tileId && visible.has(t.group))
+      const land = () => {
+        next.apply()
+        dropEdit(seen.id)
+        say(`ลบทริป ${seen.title} แล้ว`)
+      }
+      if (here) leaveForMap(land, more ? tilePath(seen.tileId) : undefined)
+      else land()
+      return null
+    })
   }
   const onClose = () => (editing ? backTo((choosing ? editPath : tripPath)(editing.seen.id)) : leaveForMap())
+  const { onImport, onAddCopies } = data.backup
   const backup: BackupProps = {
-    demo: DEMO,
-    read: () => (DEMO ? { trips: stored, unreadable: [] } : inStorage(readAll, null)),
-    onSaved(saved) {
-      if (DEMO) return
-      inStorage(s => noteDownload(s, saved), undefined)
-      setDownloaded(digest(saved))
-      refresh() // the file may hold trips added in another tab
-    },
-    onImport(text) {
-      const next = inStorage(s => importTrips(s, text), 'unreadable')
-      if (typeof next === 'string') return REFUSALS[next]
-      setStored({ trips: next.trips, damaged: damaged || next.damaged })
-      if (next.added) {
-        askToKeep()
-        setHidden([]) // what was added must show
-      }
+    ...data.backup,
+    onImport: onImport && (text => {
+      const next = onImport(text)
+      if (typeof next !== 'string' && next.added) setHidden([]) // what was added must show
       return next
-    },
-    onAddCopies(copies) {
-      const next = inStorage(s => addCopies(s, copies), 'unreadable')
-      if (typeof next === 'string') return REFUSALS[next]
-      setStored({ ...next, damaged: damaged || next.damaged })
-      setHidden([])
-      return null
-    },
+    }),
+    onAddCopies: onAddCopies && (copies => {
+      const why = onAddCopies(copies)
+      if (!why) setHidden([])
+      return why
+    }),
   }
-  const onReminded = () => toTitle(() => setReminded(true))
+  const toAccount = () => go(accountPath, '#account')
+  const toSignIn = expired ? () => go(accountPath, '#sign-in') : undefined
+  function onUnsaved() {
+    if (sent && unsaved!.path.startsWith(addPath())) setSent({ ...sent, left: false }) // the same trip once more
+    setUnsaved(undefined)
+    go(unsaved!.path, '#account')
+  }
   const filter = { trips, groups, visible, onToggle, onShowAll }
+  const again = toSignIn ? <button type="button" id="sign-in" className="second" onClick={toSignIn}>เข้าสู่ระบบอีกครั้ง</button>
+    : trouble && <button type="button" className="second" onClick={() => toTitle(retry)}>ลองใหม่</button>
+  const onDevice = data.onDevice ? `มี ${data.onDevice} ทริปอยู่ในเครื่องนี้ ยังไม่ได้ย้ายขึ้นบัญชี` : undefined
 
   let screen // stays empty on home
-  if (choosing) screen = <ChoosePlace {...{ trips, seen, onClose, onUse }} tileId={tile} state={tile ? tiles[tile] : undefined} onChoose={choose} />
+  if (onAccount && (source !== 'account' || expired)) {
+    screen = <SignIn expired={expired} problem={data.problem} onSkip={back} onSignOut={() => leaveForMap(signOut)} onSignIn={() => signIn(cameFrom(), { draft, edits, sent })} />
+  } else if (waiting && (lost || onAccount || isList(path) || (data.arriving && path !== '/'))) screen = (
+    <SmallSheet title="ทริปในบัญชี" text={waiting}>
+      {again}
+      {onAccount && !data.arriving && <button type="button" className="second" onClick={() => leaveForMap(signOut)}>ออกจากระบบ</button>}
+    </SmallSheet>
+  )
+  else if (onAccount) screen = <Account me={me!} onDevice={onDevice} backup={backup} onRename={rename} onSignOut={() => leaveForMap(signOut)} />
+  else if (choosing) screen = <ChoosePlace {...{ trips, seen, waiting, onClose, onUse }} tileId={tile} state={tile ? tiles[tile] : undefined} onChoose={choose} />
   else if (formTile) {
     const onPlace = () => {
       choose(formTile)
       toPlace()
     }
     screen = editing
-      ? <TripForm key={`${restarts} ${editedId}`} {...{ trips, seen, groups, group, onClose, onPlace }} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
+      ? <TripForm key={`${restarts} ${editedId}`} {...{ trips, seen, groups, group, waiting, onClose, onPlace }} onSignIn={toSignIn} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
           onRestart={editing.left ? onRestart : undefined} onChange={change => changeEdit(e => ({ ...e, draft: change(e.draft) }))} />
-      : <TripForm {...{ trips, draft, groups, group, onSave, onClose, onPlace }} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
+      : <TripForm {...{ trips, draft, groups, group, waiting, onSave, onClose, onPlace }} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
   } else if (isList(path)) screen = <TripList {...filter} {...{ shown, backup }} />
-  else if (trip && visible.has(trip.group)) screen = <TripView key={trip.id} trip={trip} group={groupOf(trip, groups)} onEdit={() => onEdit(trip.id)} onDelete={() => onDelete(trip)} />
+  else if (trip && visible.has(trip.group)) screen = <TripView key={trip.id} trip={trip} group={groupOf(trip, groups)} mayChange={!me || trip.createdBy === me.id || groupOf(trip, groups).owner === me.id} onEdit={() => onEdit(trip.id)} onDelete={() => onDelete(trip)} />
   else if (trip) {
     screen = (
       <SmallSheet title={HIDDEN} text={`อยู่ในกลุ่ม${groupOf(trip, groups).name}ที่ปิดไว้`}>
         <button type="button" className="second" onClick={onShowAll}>แสดงทุกกลุ่ม</button>
       </SmallSheet>
     )
-  } else if (tile) screen = <ProvinceSheet key={tile} tileId={tile} trips={trips} groups={groups} shown={shown} onShowAll={onShowAll} onAdd={onAdd} locate={locate} />
+  } else if (tile) screen = <ProvinceSheet key={tile} tileId={tile} trips={trips} groups={groups} shown={shown} waiting={waiting} onShowAll={onShowAll} onAdd={onAdd} locate={locate} />
   else if (stray) screen = <SmallSheet title={NO_GROUP} text="ทริปยังเก็บอยู่ในเครื่องนี้ แต่กลุ่มของทริปไม่มีแล้ว" />
-  else if (lost) screen = <SmallSheet title={missing(path)} text="ลิงก์อาจไม่ถูกต้อง หรือไม่มีข้อมูลนี้ในเครื่อง" />
+  else if (lost) screen = <SmallSheet title={missing(path)} text={source === 'account' ? 'ทริปอาจถูกลบ หรือคุณไม่ได้อยู่ในกลุ่มของทริปนี้' : 'ลิงก์อาจไม่ถูกต้อง หรือไม่มีข้อมูลนี้ในเครื่อง'} />
 
   return (
     <main ref={root} {...handlers}>
       {screen}
-      {!tile && <Home {...filter} shown={shown} tiles={tiles} notice={notice} unknown={stored.length - trips.length} reminder={remind ? { onClose: onReminded } : undefined} onAdd={() => onAdd()} covered={!!screen} />}
+      {!tile && (
+        <Home {...filter} {...{ shown, tiles, waiting }} covered={!!screen} onAdd={() => onAdd()} takesFile={!!onImport} account={PROJECT ? { name: source === 'account' ? me?.name ?? '' : undefined, onOpen: toAccount } : undefined}>
+          {data.notice && <p className="notice">{data.notice}</p>}
+          {stored.length > trips.length && <p className="notice">มี {stored.length - trips.length} ทริปที่ไม่แสดง เพราะกลุ่มของทริปไม่มีแล้ว ทริปยังเก็บอยู่ในเครื่องนี้</p>}
+          {data.forgets && !reminded && (
+            <Notice text="Safari อาจลบทริปในเครื่องนี้ ถ้าไม่ได้ใช้เว็บนี้เกิน 7 วัน" action="สำรองข้อมูล" id="open-backup" onAction={toBackup} onClose={() => toTitle(() => setReminded(true))} />
+          )}
+          {unsaved && <Notice text={unsaved.text} action="เปิดดู" onAction={onUnsaved} />}
+          {toSignIn ? <Notice text={waiting ?? 'หมดเวลาเข้าสู่ระบบแล้ว ข้อมูลที่เห็นอาจไม่ใช่ล่าสุด'} action="เข้าสู่ระบบอีกครั้ง" id="sign-in" onAction={toSignIn} />
+            : trouble ? <Notice text={waiting ?? 'เชื่อมต่อไม่ได้ กำลังแสดงข้อมูลล่าสุดที่โหลดไว้'} action="ลองใหม่" onAction={() => toTitle(retry)} />
+              : waiting && <p className="notice" role="status">{waiting}</p>}
+          {!!data.unreadable && <p className="notice">อ่าน {data.unreadable} รายการในบัญชีไม่ได้ ข้อมูลยังเก็บอยู่ในบัญชี</p>}
+          {!!data.onDevice && !data.told && <Notice text={onDevice!} onClose={() => toTitle(onTold)} />}
+        </Home>
+      )}
       <p className="aside" role="status"><span key={said.n}>{said.text}</span></p>
       <MapView ref={map} scene={scene} onTapTile={onTapTile} drop={drop} {...place} />
     </main>

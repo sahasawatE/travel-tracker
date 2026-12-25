@@ -2,7 +2,8 @@ import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 
-/** Serves dist, or the folder named second, as Vercel would: the headers of vercel.json by the path asked for, files first, then its rewrites. */
+/** Serves dist, or the folder named second, as Vercel would: the headers of vercel.json by the path asked for, files first, then its rewrites.
+ * With an address third, the page may connect to that one instead of the hosted project. */
 type Config = { headers: { source: string; headers: { key: string; value: string }[] }[]; rewrites: { source: string; destination: string }[] }
 const config: Config = JSON.parse(readFileSync('vercel.json', 'utf8'))
 const DIST = resolve(process.argv[3] ?? 'dist')
@@ -16,7 +17,12 @@ function matcher(source: string): RegExp {
   if (/\/:/.test(source)) throw new Error(`not supported here: ${source}`)
   return new RegExp(`^${source}$`)
 }
-const headers = config.headers.map(h => ({ ...h, source: matcher(h.source) }))
+const project = process.argv[4]
+const allow = (policy: string) => `${policy.replace(/; connect-src [^;]*/, '')}; connect-src ${project}`
+const headers = config.headers.map(h => ({
+  source: matcher(h.source),
+  headers: h.headers.map(({ key, value }) => ({ key, value: project && key === 'Content-Security-Policy' ? allow(value) : value })),
+}))
 const rewrites = config.rewrites.map(r => ({ ...r, source: matcher(r.source) }))
 
 function fileAt(path: string): string | undefined {

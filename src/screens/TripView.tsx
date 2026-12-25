@@ -3,12 +3,13 @@ import { flushSync } from 'react-dom'
 import type { Group } from '../data/groups.ts'
 import { placeAndDates, type Trip } from '../data/trips.ts'
 import { back } from '../nav.ts'
+import { then } from '../useTrips.ts'
 import { chipColors } from './colors.ts'
 import { Back, Close, Face, Meeple, Stack, WholeMap } from './pieces.tsx'
 
-type Props = { trip: Trip; group: Group; onEdit: () => void; onDelete: () => string | null } // why it was not deleted
+type Props = { trip: Trip; group: Group; mayChange: boolean; onEdit: () => void; onDelete: () => string | null | Promise<string | null> } // why it was not deleted
 
-export function TripView({ trip, group, onEdit, onDelete }: Props) {
+export function TripView({ trip, group, mayChange, onEdit, onDelete }: Props) {
   const { title, note, stops, people } = trip
   return (
     <div className="screen trip">
@@ -16,7 +17,7 @@ export function TripView({ trip, group, onEdit, onDelete }: Props) {
       <WholeMap />
       <div className="free" />
       <article className="sheet">
-        <Menu title={title} onEdit={onEdit} onDelete={onDelete} />
+        {mayChange && <Menu title={title} onEdit={onEdit} onDelete={onDelete} />}
         <Close onClick={back} />
         <h1 tabIndex={-1}>{title}</h1>
         <p className="muted">{placeAndDates(trip)}</p>
@@ -50,6 +51,7 @@ export function TripView({ trip, group, onEdit, onDelete }: Props) {
 function Menu({ title, onEdit, onDelete }: Pick<Props, 'onEdit' | 'onDelete'> & { title: string }) {
   const menu = useRef<HTMLDialogElement>(null), question = useRef<HTMLDialogElement>(null), cancel = useRef<HTMLButtonElement>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const deleted = useRef(false)
   function ask() {
     menu.current!.close()
@@ -58,10 +60,16 @@ function Menu({ title, onEdit, onDelete }: Pick<Props, 'onEdit' | 'onDelete'> & 
   }
   function remove() {
     if (deleted.current) return // the second tap of two
-    const why = onDelete()
-    if (!why) return void (deleted.current = true)
-    cancel.current!.focus() // the other button goes off
-    setFailure(why)
+    deleted.current = true
+    const answer = onDelete()
+    if (answer instanceof Promise) setBusy(true)
+    void then(answer, why => {
+      setBusy(false)
+      if (!why) return
+      deleted.current = false
+      cancel.current?.focus() // the other button goes off
+      setFailure(why)
+    })
   }
   const onBeside = (e: MouseEvent) => e.target === e.currentTarget && menu.current!.close()
   return (
@@ -74,12 +82,12 @@ function Menu({ title, onEdit, onDelete }: Pick<Props, 'onEdit' | 'onDelete'> & 
         <button type="button" className="delete" onClick={ask}>ลบทริป</button>
         <button type="button" onClick={() => menu.current!.close()}>ปิด</button>
       </dialog>
-      <dialog ref={question} className="question" role="alertdialog" aria-labelledby="question">
+      <dialog ref={question} className="question" role="alertdialog" aria-labelledby="question" onCancel={e => busy && e.preventDefault()}>
         <p id="question"><strong>{`ลบทริป "${title}" ใช่ไหม`}</strong> ลบแล้วเรียกคืนไม่ได้</p>
         {failure && <p className="error" role="alert">{failure}</p>}
         <div className="actions">
-          <button ref={cancel} type="button" className="second" onClick={() => question.current!.close()}>ยกเลิก</button>
-          <button type="button" className="primary danger" disabled={!!failure} onClick={remove}>ลบ</button>
+          <button ref={cancel} type="button" className="second" aria-disabled={busy} onClick={() => !busy && question.current!.close()}>ยกเลิก</button>
+          <button type="button" className="primary danger" disabled={!!failure} aria-disabled={busy} onClick={remove}>{busy ? 'กำลังลบ…' : 'ลบ'}</button>
         </div>
       </dialog>
     </>

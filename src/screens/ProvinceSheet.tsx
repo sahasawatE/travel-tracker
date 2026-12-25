@@ -10,7 +10,7 @@ import { Add, Back, Chevron, Faces, type Filter, Link, Meeple, SmallSheet, Stack
 
 const R = 78, LAYER = 26 // of the layers taken apart, from province() in design/source/c_b2.py
 
-type Props = Pick<Filter, 'trips' | 'groups' | 'onShowAll'> & { tileId: string; shown: Trip[]; onAdd: (tileId: string) => void; locate: MapHandle['locate'] }
+type Props = Pick<Filter, 'trips' | 'groups' | 'onShowAll'> & { tileId: string; shown: Trip[]; waiting?: string; onAdd: (tileId: string) => void; locate: MapHandle['locate'] }
 
 /**
  * Lets the layers fly from their stack on the map, r wide at x, y, to their places in the list.
@@ -45,7 +45,7 @@ function separate(list: HTMLElement, sky: HTMLElement, { x, y, r }: { x: number;
   return land
 }
 
-export function ProvinceSheet({ tileId, trips, groups, shown, onShowAll, onAdd, locate }: Props) {
+export function ProvinceSheet({ tileId, trips, groups, shown, waiting, onShowAll, onAdd, locate }: Props) {
   const list = useRef<HTMLOListElement>(null), sky = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const from = locate(tileId) // before the camera sets off
@@ -58,7 +58,7 @@ export function ProvinceSheet({ tileId, trips, groups, shown, onShowAll, onAdd, 
   const hidden = trips.filter(t => t.tileId === tileId).length - here.length
   if (!here.length) {
     return (
-      <SmallSheet title={name} text={hidden ? `มี ${hidden} ทริปที่ซ่อนอยู่ เพราะปิดกลุ่มไว้` : 'ยังไม่เคยไป'}>
+      <SmallSheet title={name} text={hidden ? `มี ${hidden} ทริปที่ซ่อนอยู่ เพราะปิดกลุ่มไว้` : waiting ?? 'ยังไม่เคยไป'}>
         <div className="actions">
           {hidden > 0 && <button type="button" className="second" onClick={onShowAll}>แสดงทุกกลุ่ม</button>}
           {add}

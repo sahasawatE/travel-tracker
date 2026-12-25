@@ -1,0 +1,755 @@
+import { readFile } from 'node:fs/promises'
+import { expect, type Page, type Route, test } from '@playwright/test'
+import { map } from '../helpers.ts'
+import { API, button, call, device, front, google, heading, kept, keys, open, pause, type Person, put, row, share, signUp, titles } from './people.ts'
+
+const TRIPS = `${API}/rest/v1/trips?**`
+const title = (page: Page) => page.getByLabel('ชื่อทริป')
+const failure = (page: Page) => page.locator('.save').getByRole('alert')
+const said = (page: Page) => page.locator('main > [role=status]')
+const saveNew = (page: Page) => button(page, 'วางหมุด')
+const saveEdit = (page: Page) => button(page, 'บันทึกการแก้ไข')
+/** The label: a lock lies over the button of a private group. */
+const choose = (page: Page, group: string) => page.locator('.group-cards label').filter({ hasText: group }).click()
+const count = (page: Page, trips: number) => expect(page.locator('.groups b').first()).toHaveText(new RegExp(`^${trips} `))
+const EXPIRE = `{ const s = JSON.parse(localStorage['account.session']); localStorage['account.session'] = JSON.stringify({ ...s, expires_at: 1, refresh_token: 'gone' }) }`
+const DEVICE = JSON.stringify([{ id: 'd1', title: 'ทริปในเครื่อง', tileId: 'TH-10', group: 'family', start: '2024-01-01', end: '2024-01-02', people: [], stops: [], note: '' }])
+
+async function fill(page: Page, name: string) {
+  await title(page).fill(name)
+  await page.getByLabel('วันไป').fill('2025-03-01')
+}
+async function add(page: Page, name: string, tile = 'TH-55') {
+  await open(page, `/add/${tile}`)
+  await expect(page.getByRole('radio').first()).toBeVisible()
+  await fill(page, name)
+}
+/** Lets the server do what is asked and loses its answer. */
+async function loseAnswers(page: Page, method: string) {
+  const lose = async (route: Route) => {
+    if (route.request().method() !== method) return route.fallback()
+    await route.fetch()
+    await route.abort('connectionreset')
+  }
+  await page.route(TRIPS, lose)
+  return () => page.unroute(TRIPS, lose)
+}
+const answer = (page: Page, method: string, status: number, code: string) => page.route(TRIPS, route =>
+  route.request().method() === method ? route.fulfill({ status, json: { code, message: 'x' }, headers: { 'access-control-allow-origin': '*' } }) : route.fallback())
+/** Holds the answers to reading trips back until told. */
+async function hold(page: Page, url = TRIPS, method = 'GET') {
+  let release = () => {}
+  const gate = new Promise<void>(open => { release = open }), asked = page.waitForRequest(r => r.method() === method && r.url().startsWith(url.replace('**', '')))
+  await page.route(url, async route => {
+    if (route.request().method() !== method) return route.fallback()
+    const response = await route.fetch()
+    await gate
+    await route.fulfill({ response }).catch(() => {}) // the page may be gone
+  })
+  return { release, asked }
+}
+
+let min: Person
+test.beforeEach(async () => {
+  min = await signUp('มิน')
+})
+
+// ---------- signing in and out
+test('a real sign-in leads back to the page, shows the account, leaves the trips of the device alone, and out again', async ({ page }) => {
+  const complaints: string[] = []
+  page.on('console', m => ['error', 'warning'].includes(m.type()) && complaints.push(m.text()))
+  await put(min, 'ทริปในบัญชี')
+  await page.goto('/')
+  await page.evaluate(`localStorage.trips = ${JSON.stringify(DEVICE)}`)
+  await open(page, '/p/TH-55')
+  await expect(page.getByText('ยังไม่เคยไป')).toBeVisible()
+  await page.evaluate(`history.pushState({ depth: 1, from: '/p/TH-55' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
+  const codes = await google(page, min)
+  await button(page, 'เข้าสู่ระบบด้วย Google').click()
+  await expect(page.getByRole('link', { name: /ทริปในบัญชี/ })).toBeVisible()
+  await expect(page).toHaveURL('/p/TH-55') // and no code in it
+  expect(await page.evaluate('localStorage.trips')).toBe(DEVICE)
+
+  await open(page)
+  await expect(page.getByText('ทริปในเครื่อง')).toHaveCount(0)
+  const told = page.getByText('มี 1 ทริปอยู่ในเครื่องนี้ ยังไม่ได้ย้ายขึ้นบัญชี')
+  await expect(told).toBeVisible()
+  await page.locator('.notices').getByRole('button', { name: 'ปิด' }).click()
+  await expect(told).toHaveCount(0)
+  await page.reload()
+  await expect(button(page, 'บัญชีของ มิน')).toBeVisible()
+  await expect(told).toHaveCount(0)
+
+  await pause(page)
+  await button(page, 'บัญชีของ มิน').click()
+  await expect(heading(page)).toHaveText('บัญชี')
+  await expect(told).toBeVisible() // here always
+  await button(page, 'ออกจากระบบ').click()
+  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  await expect(page).toHaveURL('/')
+  await expect(page.getByText('ทริปในเครื่อง').first()).toBeVisible()
+  await expect.poll(() => keys(page)).toEqual(['trips'])
+  expect(await page.evaluate('localStorage.trips')).toBe(DEVICE)
+  expect(await kept(page)).not.toContain('ทริปในบัญชี')
+  expect(complaints).toEqual([])
+
+  await open(page, `/?code=${codes[0]}`) // the same code once more
+  await expect(page.locator('.sign-in').getByRole('alert')).toHaveText('เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง')
+  expect(await keys(page)).toEqual(['trips'])
+})
+
+test('a code that belongs to another browser signs nobody in, and does not end a session', async ({ browser, page }) => {
+  const other = await signUp('คนอื่น')
+  await google(page, other)
+  await open(page, '/account')
+  await page.addInitScript(`localStorage['account.session-code-verifier'] &&= JSON.stringify('another')`)
+  await button(page, 'เข้าสู่ระบบด้วย Google').click()
+  await expect(page.locator('.sign-in').getByRole('alert')).toHaveText('เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง')
+
+  const mine = await device(browser, min)
+  await open(mine, '/?code=5f0a')
+  await expect(button(mine, 'บัญชีของ มิน')).toBeVisible()
+  await expect(mine).toHaveURL('/')
+  await mine.context().close()
+})
+
+test('signing out in one tab signs the other out, with no trip left on it, and late answers are dropped', async ({ browser }) => {
+  const trip = await put(min, 'ทริปลับ')
+  const one = await device(browser, min, { trips: DEVICE }), two = await one.context().newPage()
+  await open(one)
+  await open(two, `/t/${trip.id}`)
+  await expect(heading(two)).toHaveText('ทริปลับ')
+  await button(one, 'บัญชีของ มิน').click()
+  const held = await hold(two)
+  await front(two)
+  await held.asked
+  await pause(one)
+  await button(one, 'ออกจากระบบ').click()
+  await expect(button(one, 'เข้าสู่ระบบ')).toBeVisible()
+  await expect(heading(two)).toHaveText('ไม่พบทริปนี้')
+  await expect(two).toHaveTitle('ไม่พบทริปนี้ · Trip Tracker')
+  held.release()
+  await two.waitForTimeout(500)
+  await expect(heading(two)).toHaveText('ไม่พบทริปนี้')
+  await expect(two.getByText('ทริปลับ')).toHaveCount(0)
+  for (const page of [one, two]) expect(await kept(page)).not.toContain('ทริปลับ')
+  await expect.poll(() => keys(two)).toEqual(['trips'])
+  await one.context().close()
+})
+
+test('signing out works without a connection and while the answer to a save is on its way', async ({ browser }) => {
+  const page = await device(browser, min, { trips: DEVICE })
+  await add(page, 'ช้าไป')
+  const held = await hold(page, TRIPS, 'POST')
+  await saveNew(page).click()
+  await held.asked
+  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await page.route(`${API}/auth/**`, route => route.abort())
+  await button(page, 'ออกจากระบบ').click()
+  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/add/TH-55'); dispatchEvent(new PopStateEvent('popstate'))`) // the same form, of the device now
+  await expect(page.getByRole('radio')).toHaveCount(3)
+  held.release()
+  await page.waitForTimeout(700)
+  await expect(page).toHaveURL('/add/TH-55') // the late answer leads nowhere
+  await expect(said(page)).toHaveText('')
+  await expect(title(page)).toHaveValue('')
+  await expect.poll(() => keys(page)).toEqual(['trips'])
+  expect(await page.evaluate('localStorage.trips')).toBe(DEVICE)
+  await page.context().close()
+})
+
+test('another person on the same phone finds nothing of the first', async ({ browser }) => {
+  const other = await signUp('ต้น')
+  await put(min, 'ของมินเท่านั้น')
+  await put(other, 'ของต้น')
+  const page = await device(browser, min)
+  await add(page, 'ร่างของมิน')
+  await page.evaluate(EXPIRE)
+  await saveNew(page).click()
+  await expect(failure(page)).toContainText('เข้าสู่ระบบอีกครั้ง')
+  await google(page, other)
+  await page.locator('.save').getByRole('button', { name: 'เข้าสู่ระบบอีกครั้ง' }).click()
+  await pause(page)
+  const { release } = await hold(page) // nothing of the first may show while the second one's trips load
+  await button(page, 'เข้าสู่ระบบด้วย Google').click()
+  await expect(page).toHaveURL('/add/TH-55')
+  await expect(page.locator('.save')).toBeVisible()
+  await expect(title(page)).toHaveValue('')
+  expect(await page.content()).not.toContain('ของมินเท่านั้น')
+  release()
+  await open(page)
+  await expect(page.getByText('ของต้น').first()).toBeVisible()
+  await expect(page.getByText('มิน')).toHaveCount(0)
+  for (const mine of ['ของมินเท่านั้น', 'ร่างของมิน', min.id]) expect(await kept(page)).not.toContain(mine)
+  await page.context().close()
+})
+
+test('a second tab follows when someone else signs in, and does not write into the wrong account', async ({ browser }) => {
+  const other = await signUp('ต้น')
+  await put(min, 'ของมินเท่านั้น')
+  const one = await device(browser, min), two = await one.context().newPage()
+  await add(one, 'ร่างของมิน')
+  await open(two)
+  await two.evaluate(`localStorage['account.session'] = ${JSON.stringify(JSON.stringify(other.session))}`) // a moment before the first tab hears of it
+  await saveNew(one).click()
+  await expect(failure(one)).toContainText('เข้าสู่ระบบอีกครั้ง')
+  expect(await titles(other)).toEqual([])
+  await two.evaluate(`localStorage['account.user'] = '${other.id}'`)
+  await expect(title(one)).toHaveValue('')
+  await open(one)
+  await expect(button(one, 'บัญชีของ ต้น')).toBeVisible()
+  expect(await kept(one)).not.toContain('ของมินเท่านั้น')
+  await one.context().close()
+})
+
+test('an expired session asks to sign in, keeps the form over the way to Google, and then saves', async ({ browser }) => {
+  await put(min, 'เดิม')
+  const page = await device(browser, min)
+  await add(page, 'พิมพ์นานมาก')
+  await page.getByLabel('บันทึก', { exact: true }).fill('ยาวๆ')
+  await page.evaluate(EXPIRE)
+  await saveNew(page).click()
+  await expect(failure(page)).toHaveText('ยังไม่ได้บันทึก ต้องเข้าสู่ระบบอีกครั้งก่อน สิ่งที่พิมพ์ไว้จะยังอยู่')
+  await expect(title(page)).toHaveValue('พิมพ์นานมาก')
+  await google(page, min)
+  await page.locator('.save').getByRole('button', { name: 'เข้าสู่ระบบอีกครั้ง' }).click()
+  await pause(page)
+  await expect(page.locator('.sign-in')).toContainText('หมดเวลาเข้าสู่ระบบแล้ว')
+  await button(page, 'เข้าสู่ระบบด้วย Google').click()
+  await expect(page).toHaveURL('/add/TH-55')
+  await expect(title(page)).toHaveValue('พิมพ์นานมาก')
+  await expect(page.getByLabel('บันทึก', { exact: true })).toHaveValue('ยาวๆ')
+  await expect(page.getByRole('radio', { name: 'ส่วนตัว' })).toBeChecked()
+  await saveNew(page).click()
+  await expect(said(page)).toHaveText('วางทริป พิมพ์นานมาก ที่น่านแล้ว')
+  expect((await titles(min)).sort()).toEqual(['พิมพ์นานมาก', 'เดิม'].sort())
+  expect(await page.evaluate('sessionStorage.length')).toBe(0)
+  await page.context().close()
+})
+
+test('what was typed on the device goes along into the account', async ({ page }) => {
+  await open(page, '/add/TH-10')
+  await fill(page, 'พิมพ์ก่อนล็อกอิน')
+  await choose(page, 'ครอบครัว')
+  await page.evaluate(`history.pushState({ depth: 1, from: '/add/TH-10' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await google(page, min)
+  await button(page, 'เข้าสู่ระบบด้วย Google').click()
+  await expect(page.getByRole('radio', { name: 'ส่วนตัว' })).toBeChecked() // its group exists only on the device
+  await expect(title(page)).toHaveValue('พิมพ์ก่อนล็อกอิน')
+  await saveNew(page).click()
+  await expect(said(page)).toHaveText('วางทริป พิมพ์ก่อนล็อกอิน ที่กรุงเทพฯแล้ว')
+  expect(await titles(min)).toEqual(['พิมพ์ก่อนล็อกอิน'])
+  expect(await page.evaluate('localStorage.trips')).toBeUndefined()
+})
+
+test('whose session has expired sees the last copy, is told, and can sign out', async ({ browser }) => {
+  await put(min, 'ฉบับล่าสุด')
+  const page = await device(browser, min)
+  await open(page)
+  await expect(page.getByText('ฉบับล่าสุด').first()).toBeVisible()
+  await page.evaluate(EXPIRE)
+  await front(page)
+  await expect(page.locator('.notices')).toContainText('หมดเวลาเข้าสู่ระบบแล้ว')
+  await expect(page.getByText('ฉบับล่าสุด').first()).toBeVisible()
+  await button(page, 'เข้าสู่ระบบอีกครั้ง').click()
+  await pause(page)
+  await button(page, 'ออกจากระบบ').click()
+  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  await expect.poll(() => keys(page)).toEqual([])
+  await page.context().close()
+})
+
+// ---------- trips
+test('two devices see the same trips: added, edited, moved to another group, deleted', async ({ browser }) => {
+  const gang = await share(min, 'แก๊งดำน้ำ', 'sky')
+  const one = await device(browser, min), two = await device(browser, min)
+  await open(two)
+  await add(one, 'ปัวหน้าหนาว')
+  await choose(one, 'แก๊งดำน้ำ')
+  await saveNew(one).click()
+  await expect(one).toHaveURL('/')
+  await expect(said(one)).toHaveText('วางทริป ปัวหน้าหนาว ที่น่านแล้ว')
+  await front(two)
+  await expect(two.getByText('ปัวหน้าหนาว').first()).toBeVisible()
+  expect((await call(min, 'GET', '/rest/v1/trips?select=title,group_id,tile_id,start_on,end_on')))
+    .toEqual([{ title: 'ปัวหน้าหนาว', group_id: gang, tile_id: 'TH-55', start_on: '2025-03-01', end_on: '2025-03-01' }])
+
+  await two.getByRole('link', { name: /ปัวหน้าหนาว/ }).first().click()
+  await button(two, 'ตัวเลือกของทริป').click()
+  await button(two, 'แก้ไข').click()
+  await title(two).fill('ปัวหน้าฝน')
+  await choose(two, 'ส่วนตัว')
+  await pause(two)
+  await saveEdit(two).click()
+  await expect(heading(two)).toHaveText('ปัวหน้าฝน')
+  await expect(two.locator('.badge')).toHaveText('ส่วนตัว')
+  await front(one)
+  await expect(one.getByText('ปัวหน้าฝน').first()).toBeVisible()
+  await button(two, 'ตัวเลือกของทริป').click()
+  await button(two, 'ลบทริป').click()
+  await two.locator('.question').getByRole('button', { name: 'ลบ', exact: true }).click()
+  await expect(said(two)).toHaveText('ลบทริป ปัวหน้าฝน แล้ว')
+  await expect(two).toHaveURL('/')
+  await front(one)
+  await expect(one.getByText('ปัวหน้าฝน')).toHaveCount(0)
+  expect(await titles(min)).toEqual([])
+  await one.context().close()
+  await two.context().close()
+})
+
+test('the answer to a save is lost: pressing again makes one trip, also with a corrected title', async ({ browser }) => {
+  const page = await device(browser, min)
+  await add(page, 'หายไประหว่างทาง')
+  let found = await loseAnswers(page, 'POST')
+  await saveNew(page).click()
+  await expect(failure(page)).toHaveText('ยังไม่รู้ว่าบันทึกแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ทริปจะไม่ซ้ำ')
+  await expect(title(page)).toHaveValue('หายไประหว่างทาง')
+  expect(await titles(min)).toEqual(['หายไประหว่างทาง'])
+  await found()
+  await saveNew(page).click()
+  await expect(said(page)).toHaveText('วางทริป หายไประหว่างทาง ที่น่านแล้ว')
+  expect(await titles(min)).toEqual(['หายไประหว่างทาง'])
+
+  await add(page, 'ผิด')
+  found = await loseAnswers(page, 'POST')
+  await saveNew(page).click()
+  await expect(failure(page)).toBeVisible()
+  await found()
+  await title(page).fill('ถูก')
+  await saveNew(page).click()
+  await expect(said(page)).toHaveText('วางทริป ถูก ที่น่านแล้ว')
+  expect(await titles(min)).toEqual(['ถูก', 'หายไประหว่างทาง'])
+  await page.context().close()
+})
+
+test('the answer is lost and the form left: the same trip stays one, another trip does not overwrite it', async ({ browser }) => {
+  const page = await device(browser, min)
+  await add(page, 'หนึ่ง')
+  let found = await loseAnswers(page, 'POST')
+  await saveNew(page).click()
+  await expect(failure(page)).toBeVisible()
+  await page.locator('header').getByRole('button').last().click()
+  await expect(page).toHaveURL('/')
+  await found()
+  await pause(page)
+  await button(page, 'เพิ่มทริปแรก').click()
+  await page.getByRole('searchbox').fill('น่าน')
+  await page.keyboard.press('Enter')
+  await pause(page)
+  await button(page, 'ใช้จังหวัดนี้').click()
+  await expect(title(page)).toHaveValue('หนึ่ง')
+  await fill(page, 'สอง')
+  await pause(page)
+  await saveNew(page).click()
+  await expect(said(page)).toHaveText('วางทริป สอง ที่น่านแล้ว')
+  expect((await titles(min)).sort()).toEqual(['สอง', 'หนึ่ง'].sort())
+
+  await pause(page) // once the account shows that it had arrived, the form is empty again
+  await add(page, 'สาม')
+  found = await loseAnswers(page, 'POST')
+  await saveNew(page).click()
+  await expect(failure(page)).toBeVisible()
+  await found()
+  await page.locator('header').getByRole('button').last().click()
+  await front(page)
+  await expect(page.getByText('สาม').first()).toBeVisible()
+  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/add/TH-55'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await expect(title(page)).toHaveValue('')
+  await page.context().close()
+})
+
+test('the answer to an edit or a deletion is lost: pressing again finishes it', async ({ browser }) => {
+  const trip = await put(min, 'ก่อน')
+  const page = await device(browser, min)
+  await open(page, `/t/${trip.id}/edit`)
+  await title(page).fill('กลาง')
+  let found = await loseAnswers(page, 'PATCH')
+  await saveEdit(page).click()
+  await expect(failure(page)).toContainText('ยังไม่รู้ว่าบันทึกแล้วหรือไม่')
+  expect(await titles(min)).toEqual(['กลาง'])
+  await found()
+  await title(page).fill('หลัง')
+  await saveEdit(page).click()
+  await expect(heading(page)).toHaveText('หลัง')
+  expect(await titles(min)).toEqual(['หลัง'])
+
+  found = await loseAnswers(page, 'DELETE')
+  await button(page, 'ตัวเลือกของทริป').click()
+  await button(page, 'ลบทริป').click()
+  const question = page.locator('.question'), del = question.getByRole('button', { name: 'ลบ', exact: true })
+  await del.click()
+  await expect(question.getByRole('alert')).toHaveText('ยังไม่รู้ว่าลบแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วลองลบอีกครั้ง')
+  await found()
+  await button(page, 'ยกเลิก').click()
+  await button(page, 'ตัวเลือกของทริป').click()
+  await button(page, 'ลบทริป').click()
+  await del.click()
+  await expect(said(page)).toHaveText('ลบทริป หลัง แล้ว')
+  await page.context().close()
+})
+
+test('two people edit one trip: the second is told, nothing is overwritten, and the latest is there to edit', async ({ browser }) => {
+  const friend = await signUp('ต้น'), gang = await share(min, 'แก๊ง', 'friends', friend)
+  const trip = await put(friend, 'เดิม', { group_id: gang })
+  const one = await device(browser, min), two = await device(browser, friend)
+  for (const page of [one, two]) {
+    await open(page, `/t/${trip.id}`)
+    await button(page, 'ตัวเลือกของทริป').click()
+    await button(page, 'แก้ไข').click()
+    await expect(title(page)).toHaveValue('เดิม')
+    await pause(page)
+  }
+  await title(one).fill('ของมิน')
+  await saveEdit(one).click()
+  await expect(heading(one)).toHaveText('ของมิน')
+  await front(two) // having seen the news in the background is no permission to overwrite it
+  await title(two).fill('ของต้น')
+  await saveEdit(two).click()
+  await expect(failure(two)).toHaveText('บันทึกไม่ได้ ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว คัดลอกสิ่งที่พิมพ์ไว้ แล้วย้อนกลับไปแก้ไขจากฉบับล่าสุด')
+  await expect(title(two)).toHaveValue('ของต้น')
+  expect(await titles(min)).toEqual(['ของมิน'])
+  await two.locator('header').getByRole('button').last().click()
+  await expect(heading(two)).toHaveText('ของมิน')
+  await pause(two)
+
+  await call(min, 'PATCH', `/rest/v1/trips?id=eq.${trip.id}`, { title: 'ใหม่กว่า' })
+  await button(two, 'ตัวเลือกของทริป').click()
+  await button(two, 'ลบทริป').click()
+  await two.locator('.question').getByRole('button', { name: 'ลบ', exact: true }).click()
+  await expect(two.locator('.question').getByRole('alert')).toHaveText('ยังไม่ได้ลบ ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว ดูฉบับล่าสุดก่อน')
+  await expect(heading(two)).toHaveText('ใหม่กว่า')
+  await button(two, 'ยกเลิก').click()
+  await button(two, 'ตัวเลือกของทริป').click()
+  await button(two, 'แก้ไข').click()
+  await expect(title(two)).toHaveValue('ใหม่กว่า')
+
+  await call(min, 'DELETE', `/rest/v1/trips?id=eq.${trip.id}`)
+  await title(two).fill('สายไป')
+  await pause(two)
+  await saveEdit(two).click()
+  await expect(failure(two)).toContainText('ทริปนี้ถูกลบแล้ว หรือคุณไม่ได้อยู่ในกลุ่มของทริปแล้ว')
+  await expect(title(two)).toHaveValue('สายไป')
+  await one.context().close()
+  await two.context().close()
+})
+
+test('a trip changed between the look and the write is not overwritten: the check is part of the write', async ({ browser }) => {
+  const trip = await put(min, 'เดิม')
+  const page = await device(browser, min)
+  await open(page, `/t/${trip.id}/edit`)
+  await title(page).fill('ของฉัน')
+  await page.route(TRIPS, async route => {
+    if (route.request().method() === 'PATCH') await call(min, 'PATCH', `/rest/v1/trips?id=eq.${trip.id}`, { title: 'เฉียดฉิว' }) // the very last moment
+    return route.fallback()
+  })
+  await saveEdit(page).click()
+  await expect(failure(page)).toContainText('แก้ไขจากที่อื่นแล้ว')
+  expect(await titles(min)).toEqual(['เฉียดฉิว'])
+  await page.context().close()
+})
+
+test('only the creator and the owner of the group are offered to change a trip', async ({ browser }) => {
+  const friend = await signUp('ต้น'), gang = await share(min, 'แก๊ง', 'friends', friend)
+  const trip = await put(min, 'ของมิน', { group_id: gang }), theirs = await put(friend, 'ของต้น', { group_id: gang })
+  const one = await device(browser, min), two = await device(browser, friend)
+  for (const [page, id, may] of [[one, trip.id, 1], [one, theirs.id, 1], [two, trip.id, 0], [two, theirs.id, 1]] as const) {
+    await open(page, `/t/${id}`)
+    await expect(page.locator('.badge')).toBeVisible()
+    await expect(button(page, 'ตัวเลือกของทริป')).toHaveCount(may)
+  }
+  await one.context().close()
+  await two.context().close()
+})
+
+test('a new trip is private unless its author chose otherwise, whatever others added last', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends'), friend = await signUp('ต้น')
+  await call(friend, 'POST', '/rest/v1/rpc/join_group', { token: await call(min, 'POST', '/rest/v1/rpc/create_invite', { group_id: gang }) })
+  await put(min, 'ของมิน', { group_id: gang })
+  const page = await device(browser, friend)
+  await open(page, '/add/TH-55')
+  await expect(page.getByRole('radio')).toHaveCount(2)
+  await expect(page.getByRole('radio', { name: 'ส่วนตัว' })).toBeChecked()
+  await page.context().close()
+})
+
+test('whoever is removed while the app is open sees nothing of the group after the next write', async ({ browser }) => {
+  const friend = await signUp('ต้น'), gang = await share(min, 'แก๊ง', 'friends', friend)
+  await put(min, 'ความลับของแก๊ง', { group_id: gang })
+  const page = await device(browser, friend)
+  await add(page, 'มาช้า')
+  await choose(page, 'แก๊ง')
+  await call(min, 'POST', '/rest/v1/rpc/remove_member', { group_id: gang, user_id: friend.id })
+  await saveNew(page).click()
+  await expect(failure(page)).toContainText('บัญชีนี้ไม่มีสิทธิ์ในกลุ่มหรือทริปนี้แล้ว')
+  await expect(title(page)).toHaveValue('มาช้า')
+  await expect(page.getByText('กลุ่มที่เลือกไว้ไม่มีแล้ว เลือกกลุ่มใหม่')).toBeVisible()
+  expect(await kept(page)).not.toContain('ความลับของแก๊ง')
+  await choose(page, 'ส่วนตัว')
+  await saveNew(page).click()
+  await expect(said(page)).toHaveText('วางทริป มาช้า ที่น่านแล้ว')
+  await expect(page.getByText('ความลับของแก๊ง')).toHaveCount(0)
+  await page.context().close()
+})
+
+for (const [status, code, message] of [
+  [409, 'group_full', 'บันทึกไม่ได้ กลุ่มนี้มีครบ 1,000 ทริปแล้ว เลือกกลุ่มอื่น'],
+  [403, '42501', 'บัญชีนี้ไม่มีสิทธิ์'],
+  [400, '23514', 'บันทึกไม่ได้'],
+  [401, 'PGRST303', 'ต้องเข้าสู่ระบบอีกครั้ง'],
+  [540, '', 'ยังไม่รู้ว่าบันทึกแล้วหรือไม่'],
+] as const) {
+  test(`a refused save keeps the form and says why: ${status} ${code}`, async ({ browser }) => {
+    const page = await device(browser, min)
+    await add(page, 'ยังอยู่')
+    await answer(page, 'POST', status, code)
+    await saveNew(page).click()
+    await expect(failure(page)).toContainText(message)
+    await expect(title(page)).toHaveValue('ยังอยู่')
+    await expect(saveNew(page)).toBeEnabled()
+    await page.context().close()
+  })
+}
+
+test('a save shows that it runs, takes no second press, and gives up after 15 seconds', async ({ browser }) => {
+  const page = await device(browser, min)
+  await page.clock.install()
+  await add(page, 'รอนาน')
+  let posts = 0
+  await page.route(TRIPS, route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    posts++ // and no answer ever
+  })
+  await saveNew(page).click()
+  const busy = button(page, 'กำลังบันทึก…')
+  await expect(busy).toBeVisible()
+  await busy.click({ force: true })
+  await page.clock.fastForward(14_000)
+  await expect(busy).toBeVisible()
+  await page.clock.fastForward(1_500)
+  await expect(failure(page)).toContainText('ยังไม่รู้ว่าบันทึกแล้วหรือไม่')
+  await expect(title(page)).toHaveValue('รอนาน')
+  expect(posts).toBe(1)
+  await page.context().close()
+})
+
+test('a save that fails after the form was left is told on the map, and one that works leads nowhere', async ({ browser }) => {
+  const page = await device(browser, min)
+  await add(page, 'ไปก่อน')
+  let held = await hold(page, TRIPS, 'POST')
+  await saveNew(page).click()
+  await held.asked
+  await page.locator('header').getByRole('button').last().click()
+  await expect(page).toHaveURL('/')
+  await pause(page)
+  await button(page, 'ดูเป็นรายการ').or(button(page, 'บัญชีของ มิน')).first().click()
+  const where = page.url()
+  held.release()
+  await expect(said(page)).toHaveText('วางทริป ไปก่อน ที่น่านแล้ว')
+  expect(page.url()).toBe(where)
+  await page.unroute(TRIPS)
+
+  await add(page, 'ไม่ผ่าน')
+  await page.route(TRIPS, async route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    await new Promise(done => setTimeout(done, 1500))
+    await route.abort()
+  })
+  await saveNew(page).click()
+  await page.locator('header').getByRole('button').last().click()
+  await expect(page.locator('.notices')).toContainText('ทริป ไม่ผ่าน ยังไม่รู้ว่าบันทึกแล้วหรือไม่')
+  await pause(page)
+  await button(page, 'เปิดดู').click()
+  await expect(title(page)).toHaveValue('ไม่ผ่าน')
+  await page.context().close()
+})
+
+// ---------- reading
+test('unreachable: the last copy shows with a notice, trips of the device are untouched, and trying again works', async ({ browser }) => {
+  await put(min, 'เคยโหลดแล้ว')
+  const page = await device(browser, min, { trips: DEVICE })
+  await open(page)
+  await expect(page.getByText('เคยโหลดแล้ว').first()).toBeVisible()
+  await page.route(`${API}/**`, route => route.fulfill({ status: 540, body: 'Project paused' }))
+  await page.reload()
+  await expect(page.getByText('เคยโหลดแล้ว').first()).toBeVisible()
+  await expect(page.locator('.notices')).toContainText('เชื่อมต่อไม่ได้ กำลังแสดงข้อมูลล่าสุดที่โหลดไว้')
+  expect(await page.evaluate('localStorage.trips')).toBe(DEVICE)
+  await put(min, 'ใหม่')
+  await page.unroute(`${API}/**`)
+  await pause(page)
+  await button(page, 'ลองใหม่').click()
+  await expect(page.getByText('ใหม่').first()).toBeVisible()
+  await expect(page.getByText('เชื่อมต่อไม่ได้')).toHaveCount(0)
+  await page.context().close()
+})
+
+test('a tab opened without a connection gets the sign-in code once the connection is back', async ({ browser }) => {
+  await put(min, 'กลับมาแล้ว')
+  const page = await device(browser, min)
+  await page.route('**/assets/account*.js', route => route.abort())
+  await open(page)
+  await expect(page.locator('.notices')).toContainText('โหลดทริปในบัญชีไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่')
+  await page.unroute('**/assets/account*.js')
+  await pause(page)
+  await button(page, 'ลองใหม่').click()
+  await expect(page.getByText('กลับมาแล้ว').first()).toBeVisible()
+  await page.context().close()
+})
+
+test('while trips and groups load, or cannot be loaded, nothing says that they are gone or were never there', async ({ browser }) => {
+  const trip = await put(min, 'มีอยู่แล้ว')
+  const never = /ยังไม่เคยไป|ไม่มีแล้ว|ไม่มีกลุ่ม|ยังไม่มีกลุ่ม|ไม่พบ|แตะจังหวัดแรก|รอสีจากคุณ|เพิ่มทริปแรก|0 จาก 77|ชั้นแรก|ชั้นที่ 1|0 ทริป/
+  for (const path of ['/', '/p/TH-55', `/t/${trip.id}`, `/t/${trip.id}/edit`, '/add', '/add/TH-55', '/account']) {
+    const page = await device(browser, min)
+    const { release, asked } = await hold(page)
+    await page.route(`${API}/rest/v1/groups?**`, async route => { await asked; await route.fallback() })
+    await open(page, path)
+    await asked
+    if (path === '/add') {
+      await page.getByRole('searchbox').fill('น่าน')
+      await page.keyboard.press('Enter')
+    }
+    const text = page.locator('.screen:not([inert])')
+    await expect(text.first()).toBeVisible()
+    expect(await text.last().innerText(), path).not.toMatch(never)
+    await expect(text.last(), path).toContainText('กำลังโหลด')
+    release()
+    await expect(page.getByText(/^กำลังโหลด/)).toHaveCount(0)
+    await page.context().close()
+  }
+  const page = await device(browser, min)
+  await open(page)
+  await button(page, 'ดูเป็นรายการ').click()
+  await expect(heading(page)).toHaveText('ทริปทั้งหมด')
+  await page.route(`${API}/rest/**`, route => route.abort())
+  await page.evaluate(`delete localStorage['account.book']`)
+  await page.reload()
+  await expect(page.locator('.screen:not([inert])').last()).toContainText('โหลดทริปในบัญชีไม่ได้')
+  expect(await page.locator('.screen:not([inert])').last().innerText()).not.toMatch(never)
+  for (const path of ['/', '/p/TH-55', `/t/${trip.id}`]) {
+    await open(page, path)
+    await expect(page.locator('.screen:not([inert])').last()).toContainText('โหลดทริปในบัญชีไม่ได้')
+    expect(await page.locator('.screen:not([inert])').last().innerText()).not.toMatch(never)
+  }
+  await open(page, '/account')
+  await button(page, 'ออกจากระบบ').click() // also from here
+  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  await page.context().close()
+})
+
+test('an open form survives the reading of the same groups, and groups that come', async ({ browser }) => {
+  const page = await device(browser, min)
+  await add(page, 'ร่าง')
+  await share(min, 'มาใหม่', 'orange')
+  await front(page)
+  await expect(page.getByRole('radio')).toHaveCount(2)
+  await expect(title(page)).toHaveValue('ร่าง')
+  await expect(page.getByRole('radio', { name: 'ส่วนตัว' })).toBeChecked()
+  const frames = await map(page).evaluate(c => (c as unknown as { frames: number }).frames)
+  await page.waitForTimeout(300)
+  const read = page.waitForResponse(r => r.url().includes('/rest/v1/trips'))
+  await front(page)
+  await read
+  await page.waitForTimeout(500)
+  expect(await map(page).evaluate(c => (c as unknown as { frames: number }).frames)).toBe(frames) // the same content draws nothing anew
+  await page.context().close()
+})
+
+test('more trips than one answer holds are all there, in the order they were added', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends')
+  const many = (n: number, group: string, name: string) => Array.from({ length: n }, (_, i) => row(min, `${name} ${i}`, { group_id: group }))
+  await call(min, 'POST', '/rest/v1/trips', many(990, gang, 'แก๊ง'))
+  await call(min, 'POST', '/rest/v1/trips', many(30, min.home, 'เดี่ยว'))
+  await put(min, 'สุดท้าย')
+  const page = await device(browser, min)
+  await open(page)
+  await expect(page.locator('.groups b')).toHaveText([/^31 /, /^990 /])
+  await expect(page.locator('.recent a').first().or(page.locator('.newest')).first()).toContainText('สุดท้าย')
+  await page.context().close()
+})
+
+test('text of others is only text, and rows that cannot be read are counted and kept in the backup', async ({ browser }) => {
+  const nasty = '<img src=x onerror="window.hit=1">'
+  const gang = await share(min, nasty, 'purple')
+  await put(min, nasty, { group_id: gang, note: nasty, people: [nasty], stops: ['javascript:alert(1)'] })
+  await put(min, 'ที่ไหนไม่รู้', { tile_id: 'XX-1' })
+  const page = await device(browser, min)
+  await open(page)
+  await expect(page.locator('.notices')).toContainText('อ่าน 1 รายการในบัญชีไม่ได้ ข้อมูลยังเก็บอยู่ในบัญชี')
+  await count(page, 0)
+  await page.getByRole('link', { name: nasty }).first().click()
+  await expect(page.locator('.sheet h1, .chips span').filter({ hasText: nasty }).first()).toBeVisible()
+  expect(await page.evaluate('window.hit')).toBeUndefined()
+  await expect(page.locator('main img')).toHaveCount(0)
+  await open(page, '/account')
+  const saved = page.waitForEvent('download')
+  await button(page, 'ดาวน์โหลดทริป').click()
+  const file = JSON.parse(await readFile(await (await saved).path(), 'utf8'))
+  expect(file.trips.map((t: { title: string }) => t.title)).toEqual([nasty])
+  expect(file.unreadable).toHaveLength(1)
+  expect(file.unreadable[0]).toContain('ที่ไหนไม่รู้')
+  await page.context().close()
+})
+
+// ---------- the account screen
+test('the name can be changed, a blank one is refused', async ({ browser }) => {
+  const page = await device(browser, min)
+  await open(page, '/account')
+  const name = page.getByLabel('ชื่อของคุณ'), rename = button(page, 'บันทึกชื่อ')
+  await expect(name).toHaveValue('มิน')
+  await expect(name).toHaveAttribute('maxlength', '40')
+  await name.fill('มินนี่')
+  await rename.click()
+  await expect(page.getByRole('status').filter({ hasText: 'เปลี่ยนชื่อแล้ว' })).toBeVisible()
+  expect(await call(min, 'GET', `/rest/v1/profiles?select=name&id=eq.${min.id}`)).toEqual([{ name: 'มินนี่' }])
+  await name.fill('\u2800')
+  await rename.click()
+  await expect(page.getByRole('alert')).toHaveText('ใช้ชื่อนี้ไม่ได้ ลองชื่ออื่น')
+  await name.fill('ค้าง')
+  await page.route(`${API}/rest/v1/profiles?**`, route => route.abort())
+  await rename.click()
+  await expect(page.getByRole('alert')).toHaveText('เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง')
+  await expect(name).toHaveValue('ค้าง')
+  await page.unroute(`${API}/rest/v1/profiles?**`)
+  await open(page)
+  await expect(button(page, 'บัญชีของ มินนี่')).toBeVisible()
+  await page.context().close()
+})
+
+test('the backup of an account can be read on a device without one', async ({ browser, page: signedOut }) => {
+  const friend = await signUp('ต้น')
+  const groups = [await share(min, 'บ้านเรา', 'family'), await share(friend, 'แก๊งดำน้ำ', 'sky', min)]
+  await put(min, 'หนึ่ง')
+  await put(min, 'สอง', { group_id: groups[0] })
+  await put(friend, 'สาม', { group_id: groups[1] })
+  const page = await device(browser, min)
+  await open(page, '/account')
+  const saved = page.waitForEvent('download')
+  await button(page, 'ดาวน์โหลดทริป').click()
+  const path = await (await saved).path(), file = JSON.parse(await readFile(path, 'utf8'))
+  expect(file).toMatchObject({ app: 'trip-tracker', version: 1, unreadable: [] })
+  expect(file.trips.map((t: Record<string, string>) => [t.title, t.group, t.groupName])).toEqual([['หนึ่ง', 'solo', 'ส่วนตัว'], ['สอง', 'family', 'บ้านเรา'], ['สาม', 'friends', 'แก๊งดำน้ำ']])
+  expect(JSON.stringify(file)).not.toContain(min.id)
+  await open(signedOut)
+  await button(signedOut, 'นำเข้าทริปจากไฟล์').click()
+  const chooser = signedOut.waitForEvent('filechooser')
+  await button(signedOut, 'นำเข้าจากไฟล์').click()
+  await (await chooser).setFiles(path)
+  await expect(signedOut.getByText('เพิ่ม 3 ทริป')).toBeVisible()
+  expect(await signedOut.evaluate('JSON.parse(localStorage.trips).map(t => t.groupName)')).toEqual(['ส่วนตัว', 'บ้านเรา', 'แก๊งดำน้ำ'])
+  await page.context().close()
+})
+
+test('hidden groups stay with their account, and an empty account has its own words', async ({ browser }) => {
+  const page = await device(browser, min, { trips: DEVICE })
+  await open(page)
+  await expect(button(page, 'เพิ่มทริปแรก')).toBeVisible()
+  await expect(button(page, 'นำเข้าทริปจากไฟล์')).toHaveCount(0)
+  await page.getByRole('checkbox', { name: /ส่วนตัว/ }).uncheck()
+  await button(page, 'บัญชีของ มิน').click()
+  await pause(page)
+  await button(page, 'ออกจากระบบ').click()
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(3)
+  await page.context().close()
+})

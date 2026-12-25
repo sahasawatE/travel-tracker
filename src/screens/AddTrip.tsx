@@ -4,20 +4,21 @@ import { check, datesOf, dayOf, type Draft, type Errors, findTiles, FIRST_DAY, k
 import type { Group } from '../data/groups.ts'
 import { formatDates, isDate, MAX_LAYERS, placeName, type Trip } from '../data/trips.ts'
 import type { TileState } from '../map/render.ts'
+import { then } from '../useTrips.ts'
 import { chipColors } from './colors.ts'
 import { Back, Close, Face, Meeple, Stack } from './pieces.tsx'
 
 const MAX = { title: 80, name: 40, stop: 60, note: 1000 }
 const RECENT_NAMES = 8 // more would make the form screens long
 
-type Common = { trips: Trip[]; seen?: Trip; onClose: () => void } // seen: the trip that is being edited, not added
+type Common = { trips: Trip[]; seen?: Trip; waiting?: string; onClose: () => void } // seen: the trip that is being edited, not added. waiting: why the trips are not known yet
 
 const Step = ({ n, seen }: { n: number; seen?: Trip }) => <p className="step">{seen ? 'แก้ไขทริป' : `${n} จาก 2`}</p>
 /** The trips a province has beside the edited one. */
 const others = (trips: Trip[], tileId?: string, seen?: Trip) => trips.filter(t => t.tileId === tileId && t.id !== seen?.id).length
 
 /** Step 1: which province. A tap on the map chooses too. */
-export function ChoosePlace({ tileId, trips, seen, state, onChoose, onUse, onClose }: Common & { tileId?: string; state?: TileState; onChoose: (tileId: string) => void; onUse: () => void }) {
+export function ChoosePlace({ tileId, trips, seen, waiting, state, onChoose, onUse, onClose }: Common & { tileId?: string; state?: TileState; onChoose: (tileId: string) => void; onUse: () => void }) {
   const [query, setQuery] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const screen = useKeyboard()
@@ -61,6 +62,7 @@ export function ChoosePlace({ tileId, trips, seen, state, onChoose, onUse, onClo
             <h2>{tileId ? placeName(tileId) : 'ยังไม่ได้เลือกจังหวัด'}</h2>
             <p>
               {!tileId ? 'แตะบนแผนที่ หรือพิมพ์ค้นหา'
+                : waiting ? waiting
                 : !visits ? 'ยังไม่เคยไป ทริปนี้จะเป็นชั้นแรก'
                   : visits < MAX_LAYERS ? `เคยไปแล้ว ${visits} ทริป ทริปนี้จะเป็นชั้นที่ ${visits + 1}` : `เคยไปแล้ว ${visits} ทริป`}
             </p>
@@ -79,14 +81,16 @@ type FormProps = Common & {
   group?: Group // none: the chosen one does not exist any more
   onChange: (change: (draft: Draft) => Draft) => void
   onPlace: () => void
-  onSave: () => string | null // why it was not saved
+  onSave: () => string | null | Promise<string | null> // why it was not saved
+  onSignIn?: () => void // nothing can be saved before
   onRestart?: () => void // the draft was left here earlier; back to the trip as it is stored
 }
 
 /** Step 2: everything else. */
-export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, onPlace, onSave, onRestart, onClose }: FormProps) {
+export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, onChange, onPlace, onSave, onSignIn, onRestart, onClose }: FormProps) {
   const [tried, setTried] = useState(false) // from then on errors come and go while typing
   const [failure, setFailure] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const saved = useRef(false)
   const form = useRef<HTMLFormElement>(null)
   const screen = useKeyboard()
@@ -111,9 +115,18 @@ export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, 
       setFailure(null)
       return (cards.current!.querySelector('input') ?? cards.current!).focus()
     }
-    const why = onSave()
-    if (why) setFailure(why)
-    else saved.current = true
+    saved.current = true
+    const answer = onSave()
+    if (answer instanceof Promise) {
+      setBusy(true)
+      setFailure(null)
+    }
+    void then(answer, why => {
+      setBusy(false)
+      if (!why) return
+      saved.current = false
+      setFailure(why)
+    })
   }
   /** Return on a phone keyboard means "done with this field", never "save a half filled form". */
   function onKeyDown(e: KeyboardEvent) {
@@ -132,7 +145,7 @@ export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, 
       </header>
       <div className="free" />
       <form ref={form} className="sheet" noValidate onSubmit={save} onKeyDown={onKeyDown}>
-        <div className="fields">
+        <div className="fields" inert={busy}>
           {onRestart && (
             <div className="unsaved">
               <p>มีการแก้ไขที่ยังไม่ได้บันทึก</p>
@@ -141,7 +154,7 @@ export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, 
           )}
           <div className="place">
             <Stack layers={[group?.color ?? 'none']} r={15} h={10} />
-            <p><strong>{name}</strong><small>{nth > MAX_LAYERS ? `ทริปที่ ${nth}` : `ชั้นที่ ${nth}`} ของจังหวัดนี้</small></p>
+            <p><strong>{name}</strong><small>{waiting ?? (nth > MAX_LAYERS ? `ทริปที่ ${nth}` : `ชั้นที่ ${nth}`) + ' ของจังหวัดนี้'}</small></p>
             <button type="button" onClick={onPlace}>เปลี่ยน</button>
           </div>
 
@@ -167,7 +180,7 @@ export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, 
 
           <fieldset ref={cards} className="field" tabIndex={-1} aria-describedby={group ? undefined : `${id}group-error`}>
             <legend>กลุ่ม</legend>
-            {!group && <p className="error" role="alert" id={`${id}group-error`}>{groups.length ? 'กลุ่มที่เลือกไว้ไม่มีแล้ว เลือกกลุ่มใหม่' : 'ยังไม่มีกลุ่มให้เลือก'}</p>}
+            {!group && <p className={waiting ? 'muted' : 'error'} role="alert" id={`${id}group-error`}>{groups.length ? 'กลุ่มที่เลือกไว้ไม่มีแล้ว เลือกกลุ่มใหม่' : waiting ?? 'ยังไม่มีกลุ่มให้เลือก'}</p>}
             <div className="group-cards">
               {groups.map(g => (
                 <label key={g.id} style={chipColors(g.color)}>
@@ -192,7 +205,8 @@ export function TripForm({ tileId, trips, seen, draft, groups, group, onChange, 
         </div>
         <div className="save">
           {failure && <p className="error" role="alert">{failure}</p>}
-          <button className="primary">{seen ? 'บันทึกการแก้ไข' : 'วางหมุด'}</button>
+          {onSignIn && <button type="button" id="sign-in" className="second" onClick={onSignIn}>เข้าสู่ระบบอีกครั้ง</button>}
+          <button className="primary" aria-disabled={busy}>{busy ? 'กำลังบันทึก…' : seen ? 'บันทึกการแก้ไข' : 'วางหมุด'}</button>
         </div>
       </form>
     </div>

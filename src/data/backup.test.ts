@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { backupFile, digest, importTrips, lastDownloaded, MAX_BYTES, noteDownload, readAll } from './backup.ts'
+import { backupFile, digest, forDevice, importTrips, lastDownloaded, MAX_BYTES, noteDownload, readAll } from './backup.ts'
+import type { Group } from './groups.ts'
 import { addCopies, addTrip, loadTrips, removeTrip, type Trip, updateTrip } from './trips.ts'
 
 const trip = (id: string, over: object = {}): Trip =>
@@ -224,4 +225,17 @@ test('the marker of earlier versions, the id of the last trip, counts until some
   removeTrip(s, trip('c'))
   updateTrip(s, trip('a', { title: 'new' }), trip('a'))
   expect(backedUp(s)).toBe(false) // b became the last one again, but the file has another a
+})
+
+test('the backup of an account has the groups of a device, the real name beside them, and nothing of the account', () => {
+  const groups: Group[] = [
+    { id: 'a', name: 'ส่วนตัว', color: 'solo', private: true, owner: 'me' },
+    { id: 'b', name: 'บ้าน', color: 'family', private: false },
+    { id: 'c', name: 'แก๊ง', color: 'sky', private: false },
+  ]
+  const own = forDevice(groups.map(g => trip(g.name, { group: g.id, createdBy: 'me', updatedAt: 'now', sourceId: 's' })), groups)
+  expect(own).toEqual([trip('ส่วนตัว', { group: 'solo', groupName: 'ส่วนตัว' }), trip('บ้าน', { group: 'family', groupName: 'บ้าน' }), trip('แก๊ง', { group: 'friends', groupName: 'แก๊ง' })])
+  const s = device()
+  expect(importTrips(s, JSON.stringify({ app: 'trip-tracker', version: 1, trips: own, unreadable: [] }))).toMatchObject({ added: 3, unread: 0 })
+  expect(stored(s)).toEqual(own)
 })

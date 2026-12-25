@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { expect, type Page, test } from '@playwright/test'
 import { map } from './helpers.ts'
 
@@ -144,4 +144,13 @@ test('the page can go to a home screen: manifest, icons, colour', async ({ page,
   for (const src of [...linked, ...manifest.icons.map((i: { src: string }) => i.src)]) expect((await request.get(src)).headers()['content-type'], src).toMatch(/^image\//)
   const png = await (await request.get('/apple-touch-icon.png')).body()
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([180, 180])
+})
+
+test('the security policy lets the page reach the project of the build and no other host', () => {
+  const policy = JSON.parse(readFileSync('vercel.json', 'utf8')).headers.flatMap((h: { headers: { key: string; value: string }[] }) => h.headers).find((h: { key: string }) => h.key === 'Content-Security-Policy').value
+  const env = existsSync('.env.production') ? readFileSync('.env.production', 'utf8') : ''
+  const url = /^VITE_SUPABASE_URL=(\S+)$/m.exec(env)?.[1], key = /^VITE_SUPABASE_PUBLISHABLE_KEY=(\S+)$/m.exec(env)?.[1]
+  expect(/connect-src ([^;]+)/.exec(policy)?.[1]).toBe(url)
+  if (env) expect(key).toMatch(/^sb_publishable_/) // never a secret one
+  if (url) expect(url).toMatch(/^https:\/\/[a-z0-9]+\.supabase\.co$/)
 })

@@ -1,12 +1,12 @@
 import { useSyncExternalStore } from 'react'
 
-// Paths: / , /p/:tileId , /t/:tripId , /t/:tripId/edit (the form) , /t/:tripId/edit/place (choose another province) , /add (choose a province) , /add/:tileId (the form). The list has no path of its own: it is an entry of the browser history on /.
+// Paths: / , /p/:tileId , /t/:tripId , /t/:tripId/edit (the form) , /t/:tripId/edit/place (choose another province) , /add (choose a province) , /add/:tileId (the form) , /account (sign in, or the account). The list has no path of its own: it is an entry of the browser history on /.
 type Entry = { depth: number; from?: string; list?: boolean; opener?: string; focus?: string } // depth: entries of this app before it; from: the path of the one before; opener: selector of what was pressed to leave it; focus: selector of what to go to in it, else its title
 
 const entry = (): Entry => history.state ?? { depth: 0 }
 const changed = () => dispatchEvent(new PopStateEvent('popstate'))
 const LIST = '/#list'
-const current = () => (entry().list ? LIST : location.pathname)
+export const current = () => (entry().list ? LIST : location.pathname)
 function subscribe(listener: () => void) {
   addEventListener('popstate', listener)
   return () => removeEventListener('popstate', listener)
@@ -17,7 +17,11 @@ export const tripPath = (id: string) => `/t/${encodeURIComponent(id)}`
 export const editPath = (id: string) => `${tripPath(id)}/edit`
 export const editPlacePath = (id: string) => `${editPath(id)}/place`
 export const addPath = (tileId?: string) => (tileId ? `/add/${encodeURIComponent(tileId)}` : '/add')
+export const accountPath = '/account'
 export const href = (path: string) => path + location.search // keeps ?demo
+
+/** The page this one was opened from. */
+export const cameFrom = () => entry().from ?? '/'
 
 /** The path shown, LIST for the list. */
 export const usePath = () => useSyncExternalStore(subscribe, current)
@@ -44,6 +48,9 @@ export function backTo(path: string) {
   history.replaceState({ ...entry(), opener: undefined }, '', href(path))
   changed()
 }
+
+/** Where trips are saved to a file and read from one: at the end of the list. */
+export const toBackup = () => go('/', '#open-backup', true, '#backup')
 
 let landing: (() => void) | undefined // what to do on arrival at the first entry
 // Added before the app adds its own: a window calls its listeners in that order, in Chromium also those for the capture phase.
