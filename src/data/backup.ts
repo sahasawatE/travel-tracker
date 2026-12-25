@@ -1,5 +1,5 @@
 import { dayOf } from './draft.ts'
-import { backUp, DAMAGED_KEY, isTrip, KEY, type loadTrips, parseTrips, saveTrips, type Trip, withOwnIds } from './trips.ts'
+import { backUp, contentOf, DAMAGED_KEY, isTrip, KEY, type loadTrips, parseTrips, saveTrips, type Trip, withOwnIds } from './trips.ts'
 
 const APP = 'trip-tracker', VERSION = 1
 /** Above the largest file the app can write: a browser stores up to 5 Mi characters per site, and one of them takes at most 12 bytes here (see the test). */
@@ -25,10 +25,6 @@ export function backupFile({ trips, unreadable }: Contents, now = new Date()): F
   const text = JSON.stringify({ app: APP, version: VERSION, exportedAt: now.toISOString(), trips, unreadable })
   return new File([text], `${APP}-${dayOf(now)}.json`, { type: 'application/json' })
 }
-
-/** Equal for trips that differ only in their id or in the order of their fields. */
-const contentOf = (trip: Trip) => JSON.stringify({ ...trip, id: undefined }, (_, v) =>
-  v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
 
 export type Imported = ReturnType<typeof loadTrips> & { added: number; skipped: number; unread: number }
 
@@ -71,15 +67,31 @@ export function importTrips(s: Storage, text: string): Imported | 'broken' | 'fo
   return { trips: next, damaged: !clean, added: fresh.length, skipped: good.length - fresh.length, unread: bad.length + unreadable.length }
 }
 
-/** Remembers the newest trip of the last backup file. Trips are only ever added at the end, so another last one means some are not in it. */
+/** Stands for a list of trips in few characters: any change to one of them gives another. Not crypto.subtle, which a page over plain http has not. */
+export function digest(trips: Trip[]): string {
+  const text = JSON.stringify(trips)
+  let hash = 0x811c9dc5 // FNV-1a
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
+  return `#${text.length}:${(hash >>> 0).toString(16)}`
+}
+
+/** Remembers what the last backup file holds. Another digest means that some trip was added, edited or deleted since. */
 export function noteDownload(s: Storage, trips: Trip[]) {
   try {
-    if (trips.length) s.setItem(DOWNLOADED_KEY, trips.at(-1)!.id)
+    s.setItem(DOWNLOADED_KEY, digest(trips))
   } catch {
     // full: the reminder comes back at the next visit
   }
 }
 
-export function lastDownloaded(s: Storage): string | undefined {
-  return s.getItem(DOWNLOADED_KEY) ?? undefined
+/** The digest of the trips in the last backup file. trips: as stored now. */
+export function lastDownloaded(s: Storage, trips: Trip[]): string | undefined {
+  const marker = s.getItem(DOWNLOADED_KEY)
+  if (!marker || marker.startsWith('#')) return marker ?? undefined
+  // Earlier versions only added trips and kept the id of the last one. Replaced before the first edit, which that id would not show.
+  if (marker === trips.at(-1)?.id) {
+    noteDownload(s, trips)
+    return digest(trips)
+  }
+  s.removeItem(DOWNLOADED_KEY)
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import { backupFile, importTrips, lastDownloaded, MAX_BYTES, noteDownload, readAll } from './backup.ts'
-import { loadTrips, type Trip } from './trips.ts'
+import { backupFile, digest, importTrips, lastDownloaded, MAX_BYTES, noteDownload, readAll } from './backup.ts'
+import { addTrip, loadTrips, removeTrip, type Trip, updateTrip } from './trips.ts'
 
 const trip = (id: string, over: object = {}): Trip =>
   ({ id, title: id, tileId: 'TH-50', group: 'friends', start: '2025-01-01', end: '2025-01-02', people: [], stops: [], note: '', ...over })
@@ -157,11 +157,42 @@ test('a blocked storage says so', () => {
 })
 
 // ---------- what the last file holds
-test('the last download is remembered by its newest trip, and a full storage does not matter', () => {
-  const s = storage()
-  expect(lastDownloaded(s)).toBeUndefined()
-  noteDownload(s, [trip('a'), trip('b')])
-  expect(lastDownloaded(s)).toBe('b')
-  expect(readAll(s)).toEqual({ trips: [], unreadable: [] })
+const backedUp = (s: Storage) => {
+  const { trips } = loadTrips(s)
+  return lastDownloaded(s, trips) === digest(trips)
+}
+
+test('trips count as backed up until one is added, edited or deleted, and a full storage does not matter', () => {
+  const s = device(trip('a'), trip('b'))
+  expect(lastDownloaded(s, stored(s))).toBeUndefined()
+  for (const change of [
+    () => addTrip(s, trip('c')),
+    () => updateTrip(s, trip('a', { title: 'new' }), trip('a')), // not the last one
+    () => removeTrip(s, trip('b')),
+    () => removeTrip(s, trip('c')), // the last one
+  ]) {
+    noteDownload(s, stored(s))
+    expect(backedUp(s)).toBe(true)
+    change()
+    expect(backedUp(s)).toBe(false)
+  }
+  expect(readAll(s)!.unreadable).toEqual([])
   expect(() => noteDownload(storage({}, { room: 0 }), [trip('a')])).not.toThrow()
+})
+
+test('the marker of earlier versions, the id of the last trip, counts until something changes', () => {
+  const old = (...trips: Trip[]) => storage({ trips: JSON.stringify(trips), 'trips.downloaded': 'b' })
+  expect(backedUp(old(trip('a'), trip('b')))).toBe(true)
+  expect(backedUp(old(trip('a'), trip('b'), trip('c')))).toBe(false)
+  for (const change of [(s: Storage) => updateTrip(s, trip('a', { title: 'new' }), trip('a')), (s: Storage) => removeTrip(s, trip('a'))]) {
+    const s = old(trip('a'), trip('b'))
+    lastDownloaded(s, stored(s)) // the app opens
+    change(s) // b is still the last one
+    expect(backedUp(s)).toBe(false)
+  }
+  const s = old(trip('a'), trip('b'), trip('c'))
+  lastDownloaded(s, stored(s))
+  removeTrip(s, trip('c'))
+  updateTrip(s, trip('a', { title: 'new' }), trip('a'))
+  expect(backedUp(s)).toBe(false) // b became the last one again, but the file has another a
 })

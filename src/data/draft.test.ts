@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { check, christian, dayOf, type Draft, EMPTY, findTiles, knownPeople, toTrip, withEnd, withStart } from './draft.ts'
+import { check, christian, dayOf, type Draft, EMPTY, findTiles, fromTrip, knownPeople, toTrip, withEnd, withStart } from './draft.ts'
 import { SAMPLE } from './sample.ts'
 
 const names = (query: string) => findTiles(query).map(t => t.name)
@@ -94,4 +94,12 @@ test('names are known also where arrays have no toReversed', () => {
   } finally {
     Array.prototype.toReversed = real
   }
+})
+
+test('a trip opened for editing and saved as it is stays the same, and its end stays when the start moves', () => {
+  for (const { id: _, ...trip } of SAMPLE) {
+    expect(toTrip(fromTrip({ id: 'x', ...trip }), trip.tileId, trip.group)).toEqual(trip)
+    expect(check(fromTrip({ id: 'x', ...trip }), '2026-12-25')).toEqual({})
+  }
+  expect(withStart(fromTrip({ ...SAMPLE[0], start: '2025-01-05', end: '2025-01-05' }), '2025-01-03').end).toBe('2025-01-05')
 })

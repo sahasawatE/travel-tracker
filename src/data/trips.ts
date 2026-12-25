@@ -156,8 +156,9 @@ export function saveTrips(s: Storage, trips: Trip[]): boolean {
 export const newId = (): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')
 
-/** Adds to what is stored now, never to a list read earlier: that one may be older, or empty because reading it failed. In words: why nothing was written. */
-export function addTrip(s: Storage, trip: Trip): ReturnType<typeof loadTrips> | 'unreadable' | 'full' {
+type Stored = ReturnType<typeof loadTrips>
+/** Changes what is stored now, never a list read earlier: that one may be older, or empty because reading it failed. In words: why nothing was written. */
+function change<Refusal extends string>(s: Storage, job: (trips: Trip[]) => Trip[] | Refusal): Stored | 'unreadable' | 'full' | Refusal {
   let raw: string | null
   try {
     raw = s.getItem(KEY)
@@ -165,6 +166,28 @@ export function addTrip(s: Storage, trip: Trip): ReturnType<typeof loadTrips> | 
     return 'unreadable'
   }
   const { trips, clean } = raw === null ? { trips: [], clean: true } : parseTrips(raw)
-  const next = [...trips, trip]
-  return saveTrips(s, next) ? { trips: next, damaged: !clean } : 'full'
+  const next = job(trips)
+  if (typeof next === 'string') return next
+  return next === trips || saveTrips(s, next) ? { trips: next, damaged: !clean } : 'full'
 }
+
+export const addTrip = (s: Storage, trip: Trip) => change<never>(s, trips => [...trips, trip])
+
+/** Equal for trips that differ only in their id or in the order of their fields. */
+export const contentOf = (trip: Trip) => JSON.stringify({ ...trip, id: undefined }, (_, v) =>
+  v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
+
+/** seen: the trip as the user knows it. If the stored one is another by now, nothing is written over it. */
+export const updateTrip = (s: Storage, trip: Trip, seen: Trip) => change<'changed' | 'gone'>(s, trips => {
+  const now = trips.find(t => t.id === seen.id)
+  if (!now) return 'gone'
+  if (contentOf(now) !== contentOf(seen)) return 'changed'
+  return trips.map(t => (t === now ? { ...now, ...trip } : t))
+})
+
+export const removeTrip = (s: Storage, seen: Trip) => change<'changed'>(s, trips => {
+  const now = trips.find(t => t.id === seen.id)
+  if (!now) return trips
+  if (contentOf(now) !== contentOf(seen)) return 'changed'
+  return trips.filter(t => t !== now)
+})

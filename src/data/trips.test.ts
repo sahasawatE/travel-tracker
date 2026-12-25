@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import type { GroupId } from '../map/render.ts'
 import { SAMPLE } from './sample.ts'
-import { addTrip, buildScene, formatDates, loadTrips, newestFirst, newId, placeName, saveTrips, type Trip, visitedCount } from './trips.ts'
+import { addTrip, buildScene, formatDates, loadTrips, newestFirst, newId, placeName, removeTrip, saveTrips, type Trip, updateTrip, visitedCount } from './trips.ts'
 
 const ALL = new Set<GroupId>(['friends', 'family', 'solo'])
 
@@ -249,6 +249,71 @@ test('a full storage reports it and keeps what is there', () => {
   const raw = JSON.stringify([trip('a')]), s = storage({ trips: raw }, { set: true })
   expect(addTrip(s, trip('new'))).toBe('full')
   expect(s.map.get('trips')).toBe(raw)
+})
+
+// ---------- editing and deleting
+const list = (...trips: unknown[]) => JSON.stringify(trips)
+
+test('an edit replaces the trip in its place, keeps fields the app does not know, and what another tab added', () => {
+  const s = storage({ trips: list({ ...trip('a'), photo: { id: 7 } }, trip('b')) }), [seen] = loadTrips(s).trips
+  s.setItem('trips', list({ ...trip('a'), photo: { id: 7 } }, trip('b'), trip('other tab')))
+  const next = [{ ...trip('a', { title: 'new', tileId: 'TH-55' }), photo: { id: 7 } }, trip('b'), trip('other tab')]
+  expect(updateTrip(s, trip('a', { title: 'new', tileId: 'TH-55' }), seen)).toEqual({ trips: next, damaged: false })
+  expect(JSON.parse(s.map.get('trips')!)).toEqual(next)
+})
+
+test('a delete takes only that trip, also from a list that grew in another tab', () => {
+  const s = storage({ trips: list(trip('a'), trip('b'), trip('other tab')) })
+  expect(removeTrip(s, trip('b'))).toEqual({ trips: [trip('a'), trip('other tab')], damaged: false })
+  expect(stored(s)).toEqual(['a', 'other tab'])
+})
+
+test('of two trips stored under one id, only the one seen is edited or deleted', () => {
+  const raw = list(trip('x', { title: '1' }), trip('x', { title: '2' })), s = storage({ trips: raw })
+  updateTrip(s, trip('x~2', { title: 'new' }), loadTrips(s).trips[1])
+  expect(loadTrips(s).trips.map(t => t.title)).toEqual(['1', 'new'])
+  const other = storage({ trips: raw })
+  removeTrip(other, loadTrips(other).trips[0])
+  expect(loadTrips(other).trips.map(t => t.title)).toEqual(['2'])
+})
+
+test('a trip changed since it was seen is neither edited nor deleted', () => {
+  for (const now of [trip('a', { note: 'other tab' }), { ...trip('a'), photo: 1 }]) {
+    const raw = list(now, trip('b')), s = storage({ trips: raw })
+    expect(updateTrip(s, trip('a', { title: 'new' }), trip('a'))).toBe('changed')
+    expect(removeTrip(s, trip('a'))).toBe('changed')
+    expect([...s.map]).toEqual([['trips', raw]])
+  }
+})
+
+test('the order of its fields does not make a trip a changed one', () => {
+  const { id, ...rest } = trip('a'), s = storage({ trips: list({ ...rest, id }) })
+  expect(updateTrip(s, trip('a', { title: 'new' }), trip('a'))).toMatchObject({ trips: [{ title: 'new' }] })
+})
+
+test('a trip that is gone is not brought back by an edit, and deleting it again is fine', () => {
+  for (const entries of [{ trips: list(trip('b')) }, {}] as Record<string, string>[]) {
+    const s = storage(entries, { set: true })
+    expect(updateTrip(s, trip('a', { title: 'new' }), trip('a'))).toBe('gone')
+    expect(removeTrip(s, trip('a'))).toMatchObject({ damaged: false })
+    expect(Object.fromEntries(s.map)).toEqual(entries)
+  }
+})
+
+test.each([
+  ['an edit', (s: Storage) => updateTrip(s, trip('a', { title: 'new' }), trip('a'))],
+  ['a delete', (s: Storage) => removeTrip(s, trip('a'))],
+])('%s that cannot be stored changes nothing, and damage is copied first', (_, job) => {
+  const raw = list(trip('a'), trip('b')), broken = list(trip('a'), { id: 'broken' })
+  for (const [value, fail, why] of [[raw, { set: true }, 'full'], [raw, { get: true }, 'unreadable'], [broken, { copy: true }, 'full']] as const) {
+    const s = storage({ trips: value }, fail)
+    expect(job(s)).toBe(why)
+    expect([...s.map]).toEqual([['trips', value]])
+  }
+  const s = storage({ trips: broken })
+  expect(job(s)).toMatchObject({ damaged: true })
+  expect(s.map.get('trips.damaged')).toBe(broken)
+  expect(s.map.get('trips')).not.toBe(broken)
 })
 
 test('a new id needs no secure page, fits an address and does not repeat', () => {

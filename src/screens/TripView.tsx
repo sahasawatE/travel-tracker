@@ -1,9 +1,13 @@
+import { type MouseEvent, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { placeAndDates, type Trip } from '../data/trips.ts'
 import { back } from '../nav.ts'
 import { NAMES } from './groups.ts'
 import { Back, Close, Face, Meeple, Stack, WholeMap } from './pieces.tsx'
 
-export function TripView({ trip }: { trip: Trip }) {
+type Props = { trip: Trip; onEdit: () => void; onDelete: () => string | null } // why it was not deleted
+
+export function TripView({ trip, onEdit, onDelete }: Props) {
   const { title, group, note, stops, people } = trip
   return (
     <div className="screen trip">
@@ -11,6 +15,7 @@ export function TripView({ trip }: { trip: Trip }) {
       <WholeMap />
       <div className="free" />
       <article className="sheet">
+        <Menu title={title} onEdit={onEdit} onDelete={onDelete} />
         <Close onClick={back} />
         <h1 tabIndex={-1}>{title}</h1>
         <p className="muted">{placeAndDates(trip)}</p>
@@ -37,5 +42,44 @@ export function TripView({ trip }: { trip: Trip }) {
         )}
       </article>
     </div>
+  )
+}
+
+/** What can be done with a trip. Modal dialogs, so that a tap beside one closes it and does not reach the map. */
+function Menu({ title, onEdit, onDelete }: Omit<Props, 'trip'> & { title: string }) {
+  const menu = useRef<HTMLDialogElement>(null), question = useRef<HTMLDialogElement>(null), cancel = useRef<HTMLButtonElement>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+  const deleted = useRef(false)
+  function ask() {
+    menu.current!.close()
+    flushSync(() => setFailure(null))
+    question.current!.showModal() // the focus goes to the first button
+  }
+  function remove() {
+    if (deleted.current) return // the second tap of two
+    const why = onDelete()
+    if (!why) return void (deleted.current = true)
+    cancel.current!.focus() // the other button goes off
+    setFailure(why)
+  }
+  const onBeside = (e: MouseEvent) => e.target === e.currentTarget && menu.current!.close()
+  return (
+    <>
+      <button type="button" id="trip-menu" className="more" aria-label="ตัวเลือกของทริป" aria-haspopup="dialog" onClick={() => menu.current!.showModal()}>
+        <svg width="20" height="6" viewBox="0 0 20 6" aria-hidden="true"><path d="M3 3h0M10 3h0M17 3h0" /></svg>
+      </button>
+      <dialog ref={menu} className="menu" aria-label="ตัวเลือกของทริป" onClick={onBeside}>
+        <button type="button" onClick={onEdit}>แก้ไข</button>
+        <button type="button" onClick={ask}>ลบทริป</button>
+      </dialog>
+      <dialog ref={question} className="question" role="alertdialog" aria-labelledby="question">
+        <p id="question"><strong>{`ลบทริป "${title}" ใช่ไหม`}</strong> ลบแล้วเรียกคืนไม่ได้</p>
+        {failure && <p className="error" role="alert">{failure}</p>}
+        <div className="actions">
+          <button ref={cancel} type="button" className="second" onClick={() => question.current!.close()}>ยกเลิก</button>
+          <button type="button" className="primary danger" disabled={!!failure} onClick={remove}>ลบ</button>
+        </div>
+      </dialog>
+    </>
   )
 }

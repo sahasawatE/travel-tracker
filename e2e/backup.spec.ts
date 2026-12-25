@@ -67,7 +67,7 @@ test('trips go into a file and come back on a new device, also after a reload', 
   await expect(section(page).getByRole('status')).toHaveText('สำรองแล้ว 2 ทริป')
   await expect(confirm(page)).toHaveCount(0)
   await expect(section(page).getByRole('heading')).toBeFocused()
-  expect(await marker(page)).toBe('t2')
+  expect(await marker(page)).toMatch(/^#/) // stands for the trips in the file
 
   const other = await (await browser.newContext()).newPage()
   await open(other)
@@ -182,7 +182,7 @@ test('on a touch device the file goes to the share sheet, once', async ({ page, 
   await button(page, 'ดาวน์โหลดทริป').click()
   await expect(section(page).getByRole('status')).toHaveText('สำรองแล้ว 1 ทริป')
   await expect(confirm(page)).toHaveCount(0)
-  expect(await marker(page)).toBe('t1')
+  expect(await marker(page)).toMatch(/^#/)
   expect(await shared(page)).toEqual([expect.stringMatching(/^trip-tracker-.*\.json$/)])
 })
 
@@ -288,8 +288,22 @@ test.describe('in Safari', () => {
     await elsewhere(page, [trip(1), trip(2)])
     await confirm(page).click()
     await expect(section(page).getByRole('status')).toHaveText('สำรองแล้ว 1 ทริป')
-    expect(await marker(page)).toBe('t1')
+    expect(await marker(page)).toMatch(/^#/)
     await page.goBack()
+    await expect(page.locator('.notice')).toContainText(REMINDER)
+  })
+
+  test('a trip edited since the download brings the reminder back, and the marker of an earlier version does not', async ({ page }) => {
+    await openWith(page, [trip(1), trip(2)])
+    await expect(page.locator('.notice')).toContainText(REMINDER)
+    await page.evaluate(`localStorage.setItem('trips.downloaded', 't2')`) // the id of the last trip
+    await open(page)
+    await expect(page.locator('.notice')).toHaveCount(0)
+    await open(page, '/t/t1/edit')
+    await page.getByLabel('ชื่อทริป').fill('ชื่อใหม่')
+    await button(page, 'บันทึกการแก้ไข').click()
+    await expect(heading(page)).toHaveText('ชื่อใหม่')
+    await open(page)
     await expect(page.locator('.notice')).toContainText(REMINDER)
   })
 

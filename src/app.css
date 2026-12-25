@@ -138,6 +138,7 @@
 .back svg,
 .whole-map svg,
 .close svg,
+.more svg,
 .chevron {
   fill: none;
   stroke: currentColor;
@@ -157,7 +158,8 @@
 
 .back,
 .whole-map,
-.close {
+.close,
+.more {
   display: grid;
   flex: none;
   place-items: center;
@@ -744,6 +746,81 @@ legend {
   font-size: 16px;
 }
 
+.more { /* in the corner of the screen; on a wide one, of the panel */
+  position: absolute;
+  top: calc(16px + var(--edge-top));
+  right: calc(16px + env(safe-area-inset-right, 0px));
+}
+
+.more svg {
+  stroke-width: 5;
+}
+
+.trip dialog {
+  border: 0;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+
+.trip .menu {
+  inset: calc(70px + var(--edge-top)) calc(16px + env(safe-area-inset-right, 0px)) auto auto;
+  width: 168px;
+  margin: 0;
+  padding: 0;
+  box-shadow: 0 6px var(--lip);
+}
+
+.menu::backdrop {
+  background: #101a4d40;
+}
+
+.menu button {
+  display: block;
+  width: 100%;
+  min-height: 50px;
+  padding: 6px 18px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  text-align: left;
+  font-weight: 600;
+}
+
+.menu button + button {
+  border-top: 1.5px solid var(--line);
+  border-radius: 0 0 14px 14px;
+  color: #ab1c62;
+}
+
+.trip .question {
+  width: min(360px, 100% - 32px);
+  max-width: none;
+  padding: 20px;
+}
+
+.question::backdrop {
+  background: #101a4d99;
+}
+
+.question strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.question .actions {
+  margin-top: 18px;
+}
+
+.danger {
+  background: #c2185b;
+  box-shadow: 0 5px #8a1042;
+}
+
 /* ---------- adding a trip */
 .add {
   --field: #7785c2;
@@ -1207,6 +1284,35 @@ legend {
 
 .place {
   display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 10px;
+  background: var(--tint);
+}
+
+.edit .place { /* the step before it is the trip, not the choice of a province */
+  display: flex;
+}
+
+.place p {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.place small {
+  font-size: 13px;
+}
+
+.place button {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font-weight: 700;
 }
 
 /* ---------- list */
@@ -1599,7 +1705,7 @@ main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
   }
 
   .trip h1 {
-    padding-right: 60px;
+    padding-right: 112px;
     font-size: 32px;
   }
 
@@ -1610,6 +1716,18 @@ main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
     display: grid;
     background: var(--tint);
     box-shadow: none;
+  }
+
+  .more {
+    top: 24px;
+    right: calc(76px + env(safe-area-inset-right, 0px));
+    background: var(--tint);
+    box-shadow: none;
+  }
+
+  .trip .menu {
+    top: 76px;
+    right: calc(76px + env(safe-area-inset-right, 0px));
   }
 
   main:has(> .trip) .zoom {
@@ -1713,31 +1831,6 @@ main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
 
   .place {
     display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 4px 4px 4px 12px;
-    border-radius: 10px;
-    background: var(--tint);
-  }
-
-  .place p {
-    display: grid;
-    flex: 1;
-    min-width: 0;
-    line-height: 1.3;
-  }
-
-  .place small {
-    font-size: 13px;
-  }
-
-  .place button {
-    min-height: 44px;
-    padding: 0 10px;
-    border: 0;
-    background: none;
-    color: var(--link);
-    font-weight: 700;
   }
 
   .list {

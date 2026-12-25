@@ -48,6 +48,10 @@ export const toTrip = (d: Draft, tileId: string, group: GroupId): Omit<Trip, 'id
   people: withName(d.people, d.person), stops: withName(d.stops, d.stop), note: d.note.trim(),
 })
 
+/** endSet: moving the start of a trip that is already dated must not move its end unasked. */
+export const fromTrip = ({ title, tileId, group, start, end, people, stops, note }: Trip): Draft =>
+  ({ ...EMPTY, title, tileId, group, start, end, endSet: true, people, stops, note })
+
 /** Everyone named before, those of the last added trip first. */
 export const knownPeople = (trips: Trip[]): string[] => [...new Set([...trips].reverse().flatMap(t => t.people))]
 
