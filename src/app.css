@@ -424,6 +424,12 @@ legend {
   white-space: nowrap;
 }
 
+.words > *,
+.province li strong { /* room for a tone mark above a vowel, which would be cut */
+  margin: -5px -3px 0;
+  padding: 5px 3px 0;
+}
+
 .screen small {
   color: var(--mute);
   font-size: 14px;

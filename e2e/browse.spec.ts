@@ -40,6 +40,27 @@ test('home counts provinces, and the groups filter the map', async ({ page }) =>
   await expect(heading(page)).toBeFocused() // the button that had the focus is gone
 })
 
+test('no title loses the tone mark above a vowel', async ({ page }) => {
+  await openWith(page, [trip(1, { title: 'น้ำ ปิ่น ปี๊' }), trip(2, { title: 'ปี๊ น้ำ ปิ่น' })])
+  for (const path of ['/', '/p/TH-50', '/#list']) {
+    if (path === '/#list') {
+      await open(page, '/')
+      await openList(page).click()
+    } else await open(page, path)
+    const titles = page.locator('.screen:not([inert]) strong:visible', { hasText: 'น้ำ' })
+    expect(await titles.count(), path).toBeGreaterThan(0)
+    await page.waitForTimeout(1500) // the layers have landed
+    await page.evaluate(`document.fonts.ready.then(() => document.querySelectorAll('.stack').forEach(e => { e.style.visibility = 'hidden' }))`) // its edges are not always drawn the same
+    for (const title of await titles.all()) {
+      const { x, y, width, height } = (await title.boundingBox())!, clip = { x: x - 6, y: y - 12, width: width + 12, height: height + 12 }
+      const cut = await page.screenshot({ clip })
+      await title.evaluate(e => (e as unknown as { style: { overflow: string } }).style.overflow = 'visible')
+      const whole = await page.screenshot({ clip })
+      expect(cut.equals(whole), path).toBe(true)
+    }
+  }
+})
+
 test('the newest trip that is shown opens from home', async ({ page }) => {
   await open(page)
   await row(page, 'หนาวแรกบนดอย').first().click()

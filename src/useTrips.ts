@@ -3,7 +3,6 @@ import { digest, importTrips, lastDownloaded, noteDownload, readAll } from './da
 import type { AccountTrip, Book, Failure, Me } from './data/account.ts'
 import type { Draft } from './data/draft.ts'
 import type { Group } from './data/groups.ts'
-import { SAMPLE } from './data/sample.ts'
 import { addCopies, addTrip, isTrip, loadTrips, MOVED_KEY, removeTrip, type Trip, updateTrip } from './data/trips.ts'
 import { accountPath, go, invitePath } from './nav.ts'
 import type { BackupProps } from './screens/Backup.tsx'
@@ -50,7 +49,7 @@ export type Trips = {
 /** Goes on at once where there is nothing to wait for. */
 export const then = <A, B>(answer: A | Promise<A>, next: (answer: A) => B): B | Promise<B> => (answer instanceof Promise ? answer.then(next) : next(answer))
 
-const DEMO = new URLSearchParams(location.search).has('demo')
+export const DEMO = new URLSearchParams(location.search).has('demo')
 // Safari deletes what a page stored after 7 days of use without a tap on that page, but not of an app on the home screen: webkit.org/tracking-prevention
 const FORGETS = /^((?!chrom|crios|fxios|edgios|android).)*safari/i.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches
 
@@ -67,8 +66,12 @@ function inStorage<T>(job: (s: Storage) => T, blocked: T): T {
 /** Asks the browser not to clear the trips when it needs room. Whatever it answers, they are saved. */
 const askToKeep = () => void navigator.storage?.persist?.().catch(() => {}) // no storage over plain http
 
+let sample: Trip[]
+/** Only the demo needs them, before it is drawn. */
+export const loadSample = () => import('./data/sample.ts').then(({ SAMPLE }) => { sample = SAMPLE })
+
 function load(): ReturnType<typeof loadTrips> {
-  if (DEMO) return { trips: SAMPLE, damaged: false }
+  if (DEMO) return { trips: sample, damaged: false }
   return inStorage(loadTrips, { trips: [], damaged: false, blocked: true })
 }
 

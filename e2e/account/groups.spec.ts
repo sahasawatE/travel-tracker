@@ -241,20 +241,34 @@ test('leaving failed, and the owner puts the person out later: that is told', as
   await page.context().close()
 })
 
-test('left, but the answer and the look after it are lost: once connected it goes on by itself, and nobody else is said to have done it', async ({ browser }) => {
+test('leaving failed and so did the look after it, then the owner puts the person out: that is told, and not as leaving', async ({ browser }) => {
   const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, ton, gang)
   await button(page, 'ออกจากกลุ่ม').click()
-  const books = `${API}/rest/v1/**`, cut = (route: Route) => (route.request().method() === 'GET' ? route.abort() : route.fallback())
-  await page.route(books, cut)
-  await lose(page, RPC('remove_member'), 'POST', true)
+  const books = `${API}/rest/v1/**`, cut = (route: Route) => route.abort()
+  await page.route(books, cut) // nothing arrives, neither the leaving nor the look
   await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
   await expect(question(page).getByRole('alert')).toContainText(OFFLINE)
-  await page.waitForTimeout(500) // the look has failed too
+  await page.waitForTimeout(500)
   await page.unroute(books, cut)
+  await rpc(min, 'remove_member', { group_id: gang, user_id: ton.id })
   await front(page)
+  await expect(page.locator('.shut')).toContainText(SHUT('แก๊ง'))
+  await expect(page.locator('main > [role=status]')).not.toContainText('ออกจากกลุ่ม')
+  await page.context().close()
+})
+
+test('left in one tab and joined again in another: being put out later is told', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, ton, gang)
+  await button(page, 'ออกจากกลุ่ม').click()
+  await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
   await expect(page).toHaveURL('/')
-  await expect(page.locator('main > [role=status]')).toHaveText('ออกจากกลุ่ม แก๊ง แล้ว')
-  await expect(page.locator('.shut')).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: /แก๊ง/ })).toHaveCount(0)
+  await rpc(ton, 'join_group', { token: await rpc(min, 'create_invite', { group_id: gang }) })
+  await front(page)
+  await expect(page.getByRole('checkbox', { name: /แก๊ง/ })).toBeVisible()
+  await rpc(min, 'remove_member', { group_id: gang, user_id: ton.id })
+  await front(page)
+  await expect(page.locator('.shut')).toContainText(SHUT('แก๊ง'))
   await page.context().close()
 })
 
@@ -283,9 +297,15 @@ test('a copy that the version before has kept: its trips show without a connecti
     await to(page, `/g/${gang}`)
     await expect(button(page, 'ลองใหม่')).toBeVisible()
     await page.waitForTimeout(700) // its own try has failed
+    for (let press = 0; press < 2; press++) { // each says that it was tried
+      await button(page, 'ลองใหม่').click()
+      await expect(alert(page)).toContainText('ยังเชื่อมต่อไม่ได้')
+      await expect(button(page, 'ลองใหม่')).toBeFocused()
+    }
     await page.unroute(`${API}/**`)
     await button(page, 'ลองใหม่').click()
     await expect(page.locator('.members li')).toHaveCount(2)
+    await expect(heading(page)).toBeFocused() // the button has gone
     await expect(page.getByText('ลบกลุ่มนี้')).toHaveCount(who === min ? 1 : 0)
     await page.context().close()
   }

@@ -258,7 +258,7 @@ select is(pg_temp.try('owner', 'select public.create_invite({fam}) from generate
 select is(pg_temp.try('owner', 'select public.create_invite({lone}) from generate_series(1, 20)'), '20', 'create_invite: 20 for each group');
 insert into public.invites (group_id, token_hash, expires_at) values (pg_temp.id('other'), sha256('elsewhere'), now());
 do $$ begin perform pg_temp.invite(); perform set_config('role', 'postgres', true); end $$;
-select is((select string_agg(encode(token_hash, 'hex'), ',') from public.invites where expires_at <= now()), encode(sha256('elsewhere'), 'hex'), 'create_invite: clears the expired ones of its group only');
+select is((select string_agg(encode(token_hash, 'hex'), ',') from public.invites where expires_at <= now() and group_id in (select id from ids)), encode(sha256('elsewhere'), 'hex'), 'create_invite: clears the expired ones of its group only');
 insert into public.invites (group_id, token_hash, expires_at) values (pg_temp.id('fam'), sha256('expired'), now());
 
 select is(pg_temp.ask(who, $$select group_name || '/' || inviter || '/' || member_count from public.invite_info('live')$$), 'fam/owner/3', 'invite_info: for ' || who) from unnest(array['anon', 'outsider', 'member']) who;
@@ -369,6 +369,7 @@ insert into ids values ('ghost', gen_random_uuid());
 select is(pg_temp.try('ghost', 'select public.ensure_account()'), '42501 not allowed', 'ensure_account: nothing for an account that is gone');
 
 -- ---------- who may sign up
+delete from private.allowed_emails; -- of whoever uses this database
 insert into private.allowed_emails (email, note) values (E' \u200bAnna.B+x@Example.TEST\u00a0\n', 'sister');
 select is((select email || '/' || note from private.allowed_emails), 'anna.b+x@example.test/sister', 'allow list: an address is kept in lower case and trimmed');
 update private.allowed_emails set email = E'\tANNA@example.test ';

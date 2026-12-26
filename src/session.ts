@@ -37,7 +37,9 @@ export async function arriveAs(before: string | null, ...answer: Parameters<type
 
 /** Groups that this page has left or deleted itself: nobody needs to be told that they are gone. */
 export const own = new Set<string>()
-/** Of these the answer was lost: the next reading shows whether it is done. */
+/** Being left or deleted at this moment. */
+const leaving = new Set<string>()
+/** Of these the answer was lost: the look directly after it shows whether it is done. */
 const unsure = new Map<string, () => void>()
 
 /** The same content stays the same object, so that nothing is drawn anew. */
@@ -66,13 +68,15 @@ export async function reread() {
     const book = await account.loadBook()
     if (late()) return
     take(book)
+    for (const { id } of book.groups) if (!leaving.has(id)) own.delete(id) // still or again in it: should it go later, somebody else has done it
     for (const [id, onDone] of [...unsure]) {
       unsure.delete(id)
-      if (book.groups.some(g => g.id === id)) own.delete(id) // should it go later, somebody else has done it
-      else onDone()
+      if (own.has(id)) onDone()
     }
   } catch (e) {
     if (late()) return
+    for (const id of unsure.keys()) own.delete(id) // by the next look somebody else may have done it
+    unsure.clear()
     const trouble = wordOf(e), denied = trouble === 'denied'
     if (denied) forget(BOOK)
     set({ ...state, trouble, book: denied ? undefined : state.book })
@@ -133,12 +137,13 @@ export const removeTrip = (seen: AccountTrip) => ask(code => code.remove(seen, s
 export const contentsOf = (book: Book) => ({ trips: forDevice(book.trips, book.groups), unreadable: book.unreadable })
 /** Unreadable rows of a group, as ids. */
 export const unreadableIn = (book: Book, group: string): string[] => book.unreadable.map(r => JSON.parse(r) as { id: string; group_id: string }).filter(r => r.group_id === group).map(r => r.id)
-/** Leaves or deletes a group. onDone comes later when only the answer was lost. In words: why it is not known to be done. */
+/** Leaves or deletes a group. onDone comes a little later when only the answer was lost. In words: why it is not known to be done. */
 export async function quit(id: string, job: Parameters<typeof ask<void, null>>[0], onDone: () => void): Promise<string | null> {
   const { n } = state
   own.add(id)
-  unsure.delete(id)
+  leaving.add(id)
   const why = await ask(job, 'group', () => null)
+  leaving.delete(id)
   if (why) {
     unsure.set(id, () => n === state.n && onDone())
     void reread()

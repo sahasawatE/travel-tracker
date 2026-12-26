@@ -4,6 +4,7 @@ import App from './App.tsx'
 import type { Group } from './data/groups.ts'
 import { ErrorScreen } from './screens/ErrorScreen.tsx'
 import './index.css'
+import { DEMO, loadSample } from './useTrips.ts'
 
 const root = document.getElementById('root')!
 if (new URLSearchParams(location.search).has('perf')) {
@@ -17,9 +18,13 @@ if (new URLSearchParams(location.search).has('perf')) {
       </ErrorScreen>
     </StrictMode>,
   )
-  if (import.meta.env.MODE === 'e2e') { // only in the build that playwright.config.ts makes for groups.spec.ts
-    const test = window as { testGroups?: Group[]; setTestGroups?: typeof show }
-    test.setTestGroups = show
-    show(test.testGroups)
-  } else show()
+  const start = () => {
+    if (import.meta.env.MODE === 'e2e') { // only in the build that playwright.config.ts makes for groups.spec.ts
+      const test = window as { testGroups?: Group[]; setTestGroups?: typeof show }
+      test.setTestGroups = show
+      show(test.testGroups)
+    } else show()
+  }
+  if (DEMO) void loadSample().then(start)
+  else start()
 }

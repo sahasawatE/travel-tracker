@@ -127,11 +127,6 @@
   flex: 1;
 }
 
-.members strong { /* room for a tone mark above a vowel, which the ellipsis would cut */
-  margin-top: -5px;
-  padding-top: 5px;
-}
-
 .members .face {
   flex: none;
 }

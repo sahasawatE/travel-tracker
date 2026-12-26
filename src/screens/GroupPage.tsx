@@ -9,7 +9,7 @@ import { formatDates, visitedCount } from '../data/trips.ts'
 import type { ColorId } from '../map/render.ts'
 import { backTo, current, go, groupPath, leaveForMap } from '../nav.ts'
 import { ask, dropGroup, quit, unreadableIn, useHere } from '../session.ts'
-import { reload } from '../useTrips.ts'
+import { reload, state } from '../useTrips.ts'
 import { Backup, type BackupProps } from './Backup.tsx'
 import { chipColors } from './colors.ts'
 import { Back, Face, Meeple, SmallSheet } from './pieces.tsx'
@@ -242,6 +242,27 @@ function Looks({ group }: { group: Group }) {
   )
 }
 
+/** When the button that had the focus is gone. */
+const toTitle = () => {
+  if (document.activeElement === document.body) document.querySelector<HTMLElement>('.group h1')?.focus()
+}
+
+/** A copy that was kept before the members were read. */
+function NoMembers() {
+  const [failure, setFailure] = useState<string>(), { busy, run } = useJob()
+  const retry = () => run(async () => {
+    setFailure(undefined)
+    await reload()
+    if (state.trouble) setFailure('ยังเชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่')
+    else toTitle()
+  })
+  return <>
+    <p>ต้องต่ออินเทอร์เน็ตเพื่อดูรายชื่อสมาชิก</p>
+    <Failure>{failure}</Failure>
+    <button type="button" className="second" aria-disabled={busy} onClick={retry}>{busy ? 'รอสักครู่…' : 'ลองใหม่'}</button>
+  </>
+}
+
 /** trips: the ids of all of them, also of those this version cannot show. */
 function Deletion({ group, trips, members, onDelete }: { group: Group; trips: string[]; members: Member[]; onDelete: (people: string[]) => Promise<string | null> }) {
   const people = members.map(m => m.id), shown = [...trips, ...people].sort().join()
@@ -305,7 +326,7 @@ export function GroupPage({ me, group, book, joined, backup, say }: Props) {
     if (!why) {
       await reload()
       say(`เอา ${m.name} ออกจากกลุ่มแล้ว`)
-      if (document.activeElement === document.body) document.querySelector<HTMLElement>('.group h1')?.focus() // the button has gone with the member
+      toTitle() // the button has gone with the member
     } else if (!isHere()) say(why)
     return why
   }
@@ -326,10 +347,7 @@ export function GroupPage({ me, group, book, joined, backup, say }: Props) {
         {group.private && <p>กลุ่มส่วนตัว เห็นเฉพาะคุณ ชวนใครเข้ามาไม่ได้</p>}
         <section>
           <h2>สมาชิก{members && ` ${members.length} คน`}</h2>
-          {!members && <>
-            <p>ต้องต่ออินเทอร์เน็ตเพื่อดูรายชื่อสมาชิก</p>
-            <button type="button" className="second" onClick={() => void reload()}>ลองใหม่</button>
-          </>}
+          {!members && <NoMembers />}
           <ul className="members">
             {members?.map(m => (
               <li key={m.id}>
