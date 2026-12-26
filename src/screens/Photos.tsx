@@ -9,6 +9,7 @@ import { choose, FORM, giveUp, isWhole, load, removeOne, roomIn, sendAgain, take
 import { Asking } from './GroupPage.tsx'
 import { Close, Notice } from './pieces.tsx'
 
+const CHOOSE_AGAIN = 'รูปที่ยังไม่ได้อัปโหลดต้องเลือกใหม่หลังเข้าสู่ระบบ' // files do not survive the way to Google
 const nameOf = (n: number, title: string) => `รูปที่ ${n} ของทริป ${title}`
 
 function Choose({ of, label }: { of: string; label: string }) {
@@ -26,8 +27,14 @@ function Choose({ of, label }: { of: string; label: string }) {
   </>
 }
 
+/** Beside the button that leaves to sign in again, in the form of a new trip. */
+export function PhotoLoss() {
+  const { items, preparing } = useBatch(FORM)
+  return items.length + preparing > 0 ? <p className="error" role="alert">{CHOOSE_AGAIN}</p> : null
+}
+
 /** In the form of a new trip. */
-export function PhotoField({ expired }: { expired: boolean }) {
+export function PhotoField() {
   const { items } = useBatch(FORM), field = useRef<HTMLFieldSetElement>(null)
   function remove(id: string) {
     flushSync(() => takeBack(FORM, id))
@@ -36,7 +43,7 @@ export function PhotoField({ expired }: { expired: boolean }) {
   return (
     <fieldset ref={field} className="field photos">
       <legend>รูป</legend>
-      <p className="muted">ทุกคนที่เห็นทริปนี้จะเห็นรูปด้วย{expired && items.length > 0 && ' หลังเข้าสู่ระบบอีกครั้ง ต้องเลือกรูปใหม่'}</p>
+      <p className="muted">ทุกคนที่เห็นทริปนี้จะเห็นรูปด้วย</p>
       <ul>
         {items.map((item, n) => (
           <li key={item.id}>
@@ -140,7 +147,7 @@ export function Photos({ trip, mayChange, onSignIn }: { trip: Trip; mayChange: b
       <p role="status">{!failure && items.length > 0 && `อัปโหลดแล้ว ${done} จาก ${done + items.length + preparing} รูป`}</p>
       {!failure && items.length > 0 && <progress value={done} max={done + items.length + preparing} aria-hidden="true" />}
       {failure && <>
-        <p className="error" role="alert">อัปโหลดไม่สำเร็จ {items.length} รูป ทริปบันทึกไว้แล้ว {onSignIn ? `${REFUSALS.photo['signed-out']} รูปที่ยังไม่ได้อัปโหลดต้องเลือกใหม่หลังเข้าสู่ระบบ` : failure}</p>
+        <p className="error" role="alert">อัปโหลดไม่สำเร็จ {items.length} รูป ทริปบันทึกไว้แล้ว {onSignIn ? `${REFUSALS.photo['signed-out']} ${CHOOSE_AGAIN}` : failure}</p>
         <div className="actions">
           <button type="button" className="second" onClick={() => answer(giveUp)}>ไม่ใส่รูปที่เหลือ</button>
           {onSignIn ? <button type="button" id="sign-in" className="primary" onClick={onSignIn}>เข้าสู่ระบบอีกครั้ง</button>

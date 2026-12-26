@@ -362,6 +362,28 @@ test('the session has ended when a photo is deleted: nothing is said about choos
   await page.context().close()
 })
 
+const AGAIN = 'รูปที่ยังไม่ได้อัปโหลดต้องเลือกใหม่หลังเข้าสู่ระบบ'
+for (const chosen of [1, 0]) {
+  test(`the session has ended when a trip with ${chosen} chosen photos is saved: beside the failure it says what becomes of them`, async ({ browser }) => {
+    const page = await device(browser, min)
+    await open(page)
+    await form(page, 'หมดเวลา')
+    await expect(page.getByRole('radio', { name: 'ส่วนตัว' })).toBeChecked() // the account is read: a press before that saves nothing
+    if (chosen) {
+      await choose(page, await draw(page, 40, 30))
+      await expect(seen(page)).toHaveCount(1)
+    }
+    await page.evaluate(`{ const s = JSON.parse(localStorage['account.session']); localStorage['account.session'] = JSON.stringify({ ...s, expires_at: 1, refresh_token: 'gone' }) }`)
+    await save(page)
+    const beside = page.locator('.save')
+    await expect(beside).toContainText('สิ่งที่พิมพ์ไว้จะยังอยู่')
+    if (chosen) await expect(beside.getByText(AGAIN)).toBeInViewport({ ratio: 1 })
+    else await expect(beside).not.toContainText(AGAIN)
+    await expect(page.getByText('ต้องเลือก')).toHaveCount(chosen) // said once
+    await page.context().close()
+  })
+}
+
 test('the session ends while photos go up: they are to be chosen again, and the way to sign in is there', async ({ browser }) => {
   const page = await device(browser, min), { id } = await put(min, 'หมดเวลา')
   await open(page, `/t/${id}`)

@@ -347,6 +347,61 @@ for (const [what, rpcName, owner, start] of [
   })
 }
 
+const GROUPS = `${API}/rest/v1/groups?**`
+/** The owner renames, the answer is held back and will be lost. */
+async function rename(page: Page) {
+  await lose(page, GROUPS, 'PATCH', false)
+  const answer = await hold(page, GROUPS)
+  await page.getByLabel('ชื่อกลุ่ม', { exact: true }).fill('ชื่อใหม่')
+  await button(page, 'บันทึก').click()
+  await answer.asked
+  return answer
+}
+
+test('left while a group is renamed, and it fails: the map shows it; again it works, and no failure stays', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, min, gang)
+  const answer = await rename(page)
+  await elsewhere(page)
+  answer.release()
+  await expect(page.locator('main > [role=status]')).toContainText(OFFLINE)
+  await to(page, '/')
+  const notice = page.locator('.notice', { hasText: OFFLINE })
+  await expect(notice).toContainText('กลุ่ม แก๊ง ยังไม่รู้ว่า')
+  await pause(page)
+  await to(page, `/g/${gang}`)
+  await page.getByLabel('ชื่อกลุ่ม', { exact: true }).fill('ชื่อใหม่')
+  await button(page, 'บันทึก').click()
+  await expect(heading(page)).toHaveText('ชื่อใหม่')
+  await to(page, '/')
+  await expect(heading(page)).toHaveText('Trip Tracker')
+  await expect(notice).toHaveCount(0)
+  await page.context().close()
+})
+
+test('left and back again while renaming, and it fails: told once', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, min, gang)
+  const answer = await rename(page)
+  await to(page, '/add/TH-10')
+  await to(page, `/g/${gang}`)
+  await expect(heading(page)).toHaveText('แก๊ง')
+  answer.release()
+  await expect(page.locator('main > [role=status]')).toContainText(OFFLINE)
+  await expect(page.locator('.group').getByRole('alert')).toHaveCount(0)
+  await readNotice(page, 'แก๊ง')
+  await page.context().close()
+})
+
+test('a rename that fails while the page is open is told there only', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends'), page = await show(browser, min, gang)
+  const answer = await rename(page)
+  answer.release()
+  await expect(page.locator('.group').getByRole('alert')).toContainText(OFFLINE)
+  await to(page, '/')
+  await expect(heading(page)).toHaveText('Trip Tracker')
+  await expect(page.locator('.notice', { hasText: OFFLINE })).toHaveCount(0)
+  await page.context().close()
+})
+
 test('left while leaving, the answer is lost but it is done: no failure stays on the map', async ({ browser }) => {
   const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, ton, gang)
   await button(page, 'ออกจากกลุ่ม').click()

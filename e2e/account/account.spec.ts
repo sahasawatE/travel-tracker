@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { expect, type Page, type Route, test } from '@playwright/test'
+import { type Browser, expect, type Page, type Route, test } from '@playwright/test'
 import { map } from '../helpers.ts'
 import { API, button, call, device, front, google, heading, kept, keys, open, pause, type Person, put, row, share, signUp, titles, to } from './people.ts'
 
@@ -695,8 +695,8 @@ test('two people edit one trip: the second is told, nothing is overwritten, and 
   await title(one).fill('ของมิน')
   await saveEdit(one).click()
   await expect(heading(one)).toHaveText('ของมิน')
-  await front(two) // having seen the news in the background is no permission to overwrite it
   await title(two).fill('ของต้น')
+  await front(two) // having seen the news in the background is no permission to overwrite it
   await saveEdit(two).click()
   await expect(failure(two)).toHaveText('บันทึกไม่ได้ ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว คัดลอกสิ่งที่พิมพ์ไว้ แล้วย้อนกลับไปแก้ไขจากฉบับล่าสุด')
   await expect(title(two)).toHaveValue('ของต้น')
@@ -724,6 +724,76 @@ test('two people edit one trip: the second is told, nothing is overwritten, and 
   await expect(title(two)).toHaveValue('สายไป')
   await one.context().close()
   await two.context().close()
+})
+
+/** The edit form is opened at its own address, from the stored copy, while the account is still being read. */
+async function reopen(browser: Browser, meanwhile: (id: string) => Promise<unknown>) {
+  const { id } = await put(min, 'เก่า', { note: 'บันทึกเก่า' })
+  const page = await device(browser, min)
+  await open(page, `/t/${id}`)
+  await expect(heading(page)).toHaveText('เก่า')
+  await meanwhile(id)
+  const read = await hold(page, TRIPS, 'GET')
+  await open(page, `/t/${id}/edit`)
+  await expect(title(page)).toHaveValue('เก่า')
+  await read.asked
+  return { page, id, read }
+}
+const change = (content: object) => (id: string) => call(min, 'PATCH', `/rest/v1/trips?id=eq.${id}`, content)
+const note = (page: Page) => page.getByLabel('บันทึก', { exact: true })
+const caret = (page: Page) => page.evaluate('document.activeElement.selectionStart') // of the field with the focus
+
+test('an untouched edit form takes the newer copy, and focus and caret stay', async ({ browser }) => {
+  const { page, read } = await reopen(browser, change({ note: 'บันทึกใหม่' }))
+  await title(page).focus()
+  await page.evaluate('document.activeElement.setSelectionRange(2, 2)')
+  read.release()
+  await expect(note(page)).toHaveValue('บันทึกใหม่')
+  await expect(title(page)).toBeFocused()
+  expect(await caret(page)).toBe(2)
+  await title(page).fill('หลังอ่าน')
+  await saveEdit(page).click()
+  await expect(heading(page)).toHaveText('หลังอ่าน')
+  expect((await call(min, 'GET', '/rest/v1/trips?select=title,note'))).toEqual([{ title: 'หลังอ่าน', note: 'บันทึกใหม่' }])
+  await page.unrouteAll({ behavior: 'ignoreErrors' }) // a later read may still be held
+  await page.context().close()
+})
+
+test('an edit form that was typed in keeps what was typed, and saving it overwrites nothing', async ({ browser }) => {
+  const { page, read } = await reopen(browser, change({ note: 'บันทึกใหม่' }))
+  await title(page).fill('พิมพ์แล้ว')
+  read.release()
+  await expect(page.locator('.save').getByRole('alert')).toHaveCount(0)
+  await pause(page) // the read has arrived
+  await expect(title(page)).toHaveValue('พิมพ์แล้ว')
+  await expect(note(page)).toHaveValue('บันทึกเก่า')
+  await saveEdit(page).click()
+  await expect(failure(page)).toContainText('ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว')
+  await expect(title(page)).toHaveValue('พิมพ์แล้ว')
+  expect((await call(min, 'GET', '/rest/v1/trips?select=title,note'))).toEqual([{ title: 'เก่า', note: 'บันทึกใหม่' }])
+  await page.unrouteAll({ behavior: 'ignoreErrors' }) // a later read may still be held
+  await page.context().close()
+})
+
+test('an untouched edit form takes a move to another group', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends')
+  const { page, read } = await reopen(browser, change({ group_id: gang }))
+  read.release()
+  await expect(page.getByRole('radio', { name: 'แก๊ง' })).toBeChecked()
+  await page.unrouteAll({ behavior: 'ignoreErrors' }) // a later read may still be held
+  await page.context().close()
+})
+
+test('the trip of an open edit form is deleted elsewhere: the form stays and saving says so', async ({ browser }) => {
+  const { page, read } = await reopen(browser, id => call(min, 'DELETE', `/rest/v1/trips?id=eq.${id}`))
+  read.release()
+  await pause(page)
+  await expect(title(page)).toHaveValue('เก่า')
+  await saveEdit(page).click()
+  await expect(failure(page)).toContainText('ทริปนี้ถูกลบแล้ว')
+  expect(await titles(min)).toEqual([])
+  await page.unrouteAll({ behavior: 'ignoreErrors' }) // a later read may still be held
+  await page.context().close()
 })
 
 test('a trip changed between the look and the write is not overwritten: the check is part of the write', async ({ browser }) => {

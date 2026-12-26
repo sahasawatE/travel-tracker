@@ -222,7 +222,8 @@ function Links({ group, members }: { group: string; members?: number }) {
   )
 }
 
-function Looks({ group }: { group: Group }) {
+function Looks({ group, fail }: { group: Group; fail: Fail }) {
+  const here = useHere()
   const [name, setName] = useState(group.name), [color, setColor] = useState(group.color)
   const [said, setSaid] = useState<{ failure: string | null }>(), { busy, run } = useJob()
   function save(e: FormEvent) {
@@ -231,7 +232,10 @@ function Looks({ group }: { group: Group }) {
     setSaid(undefined)
     void run(async () => {
       const failure = await ask(code => code.changeGroup(group.id, name, color), 'group', () => null)
-      if (!failure) await reload()
+      if (!failure) {
+        fail(group.id)
+        await reload()
+      } else if (!here.current) fail(group.id, failure, group.name)
       setSaid({ failure })
     })
   }
@@ -377,7 +381,7 @@ export function GroupPage({ me, group, book, joined, backup, say, fail }: Props)
         </section>
         {mine && !group.private && <>
           <Links group={id} members={members?.length} />
-          <Looks group={group} />
+          <Looks group={group} fail={fail} />
           {members && <Deletion group={group} trips={all} members={members} onDelete={people => end(() => removeGroup(id, all, people), `ลบกลุ่ม ${group.name} แล้ว`)} />}
         </>}
         {!mine && (

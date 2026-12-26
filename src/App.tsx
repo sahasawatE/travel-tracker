@@ -24,6 +24,9 @@ const HIDDEN = 'ทริปนี้ซ่อนอยู่'
 const NO_GROUP = 'เปิดทริปนี้ไม่ได้' // the trip is stored, but its group does not exist
 const missing = (path: string) => (path.startsWith('/t/') ? 'ไม่พบทริปนี้' : 'ไม่พบจังหวัดนี้')
 
+/** Something in the form differs from the trip it began with. */
+const changed = (e: Editing) => JSON.stringify(e.draft) !== JSON.stringify(fromTrip(e.seen))
+
 const PAIR_MS = 500, PAIR_PX = 40 // two taps closer than this in time and place are a double one
 /** Finds the second tap of a double one when the first has opened another screen, or opened or closed a dialog: it is not meant for what lies there now. */
 function useSingleTaps(path: string) {
@@ -88,9 +91,9 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   const path = usePath()
   useEffect(() => {
     const keep = () => {
-      const changed = edits.filter(e => JSON.stringify(e.draft) !== JSON.stringify(fromTrip(e.seen))) // an untouched one would bring old content back
+      const worked = edits.filter(changed) // an untouched one would bring old content back
       const typed = JSON.stringify({ ...draft, tileId: undefined, group: undefined }) !== JSON.stringify(EMPTY) // chosen is not typed
-      if (typed || changed.length) keepTyped({ draft, edits: changed, sent })
+      if (typed || worked.length) keepTyped({ draft, edits: worked, sent })
     }
     addEventListener('pagehide', keep)
     return () => removeEventListener('pagehide', keep)
@@ -103,6 +106,9 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   const opened = kept ? undefined : trips.find(isEdited)
   const editing: Editing | undefined = kept ?? (opened && { seen: opened, draft: fromTrip(opened) })
   if (opened) setEdits(all => [...all, { seen: opened, draft: fromTrip(opened) }])
+  // The form may have opened from a copy stored before the account was read again: untouched, it takes what has arrived since.
+  const newer = kept && !changed(kept) ? trips.find(t => t.id === kept.seen.id) : undefined // none: deleted, and saving says so
+  if (newer && JSON.stringify(newer) !== JSON.stringify(kept!.seen)) setEdits(all => all.map(e => (e.seen.id === newer.id ? { ...e, seen: newer, draft: fromTrip(newer) } : e)))
   const seen = editing?.seen, editedId = seen?.id
   const landed = drop?.id
   // the form shows the edited trip as a layer above the others
@@ -247,7 +253,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
     const now = data.refresh().find(t => t.id === id)
     if (!now) return toTitle(() => dropEdit(id)) // the screen says that it is missing
     const e = edits.find(e => e.seen.id === id)
-    const left = !!e && contentOf(e.seen) === contentOf(now) && JSON.stringify(e.draft) !== JSON.stringify(fromTrip(e.seen))
+    const left = !!e && contentOf(e.seen) === contentOf(now) && changed(e)
     setEdits([...edits.filter(other => other !== e), left ? { ...e, left } : { seen: now, draft: fromTrip(now) }])
     go(editPath(id), '#trip-menu')
   }
@@ -350,7 +356,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
     screen = editing
       ? <TripForm key={`${restarts} ${editedId}`} {...{ trips, seen, group, waiting, me, onClose, onPlace }} groups={isMine(editing.seen) ? groups : groups.filter(g => g.id === editing.seen.group)} onSignIn={toSignIn} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
           onRestart={editing.left ? onRestart : undefined} onChange={change => changeEdit(e => ({ ...e, draft: change(e.draft) }))} />
-      : <TripForm {...{ trips, draft, groups, group, waiting, saving, onSave, me, onClose, onPlace }} note={note} photos={me && code ? <code.PhotoField expired={expired} /> : PROJECT && source === 'device' && <p className="muted">เพิ่มรูปได้เมื่อเข้าสู่ระบบ ทริปในเครื่องนี้เก็บรูปไม่ได้</p>} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
+      : <TripForm {...{ trips, draft, groups, group, waiting, saving, onSave, me, onClose, onPlace }} note={note} lost={me && code && <code.PhotoLoss />} photos={me && code ? <code.PhotoField /> : PROJECT && source === 'device' && <p className="muted">เพิ่มรูปได้เมื่อเข้าสู่ระบบ ทริปในเครื่องนี้เก็บรูปไม่ได้</p>} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
   } else if (isList(path)) screen = <TripList {...filter} {...{ shown, backup }} />
   else if (trip && visible.has(trip.group)) {
     const mayChange = isMine(trip) || groupOf(trip, groups).owner === me!.id

@@ -8,7 +8,7 @@ export function actAs(id: string) {
   forgetPhotos()
 }
 export { add, arriveAs, contentsOf, edit, removeTrip, reread, titleOf } from './session.ts'
-export { PhotoCount, PhotoField, Photos } from './screens/Photos.tsx'
+export { PhotoCount, PhotoField, PhotoLoss, Photos } from './screens/Photos.tsx'
 export { hasChosen, sendChosen } from './uploads.ts'
 export { InAccount, Notices, Shut } from './screens/InAccount.tsx'
 export { Invite } from './screens/Invite.tsx'
