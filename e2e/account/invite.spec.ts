@@ -425,6 +425,34 @@ test('left while joining, and it fails: the map shows it until it is closed', as
   await page.context().close()
 })
 
+for (const answered of [false, true]) {
+  test(`left while joining, the answer is lost ${answered ? 'after' : 'before'} the server acted, and again it works: no failure stays`, async ({ browser }) => {
+    const page = await device(browser, ton), join = `${API}/rest/v1/rpc/join_group`
+    await show(page)
+    await page.route(join, async route => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      await new Promise(done => setTimeout(done, 1000))
+      if (answered) await route.fetch()
+      await route.abort()
+    })
+    await button(page, JOIN).click()
+    await to(page, '/')
+    const notice = page.locator('.notice', { hasText: 'ยังไม่รู้ว่าเข้ากลุ่มแล้วหรือไม่' })
+    await expect(notice).toBeVisible()
+    await page.unroute(join)
+    await to(page, '/i')
+    if (!answered) {
+      await pause(page)
+      await button(page, JOIN).click()
+    }
+    await expect(page).toHaveURL(`/g/${gang}`)
+    await to(page, '/')
+    await expect(heading(page)).toHaveText('Trip Tracker')
+    await expect(notice).toHaveCount(0)
+    await page.context().close()
+  })
+}
+
 test('left while joining by a link that has ended meanwhile: that is told', async ({ browser }) => {
   const page = await device(browser, ton)
   await show(page)

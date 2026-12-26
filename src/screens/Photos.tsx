@@ -140,7 +140,7 @@ export function Photos({ trip, mayChange, onSignIn }: { trip: Trip; mayChange: b
       <p role="status">{!failure && items.length > 0 && `อัปโหลดแล้ว ${done} จาก ${done + items.length + preparing} รูป`}</p>
       {!failure && items.length > 0 && <progress value={done} max={done + items.length + preparing} aria-hidden="true" />}
       {failure && <>
-        <p className="error" role="alert">อัปโหลดไม่สำเร็จ {items.length} รูป ทริปบันทึกไว้แล้ว {onSignIn ? REFUSALS.photo['signed-out'] : failure}</p>
+        <p className="error" role="alert">อัปโหลดไม่สำเร็จ {items.length} รูป ทริปบันทึกไว้แล้ว {onSignIn ? `${REFUSALS.photo['signed-out']} รูปที่ยังไม่ได้อัปโหลดต้องเลือกใหม่หลังเข้าสู่ระบบ` : failure}</p>
         <div className="actions">
           <button type="button" className="second" onClick={() => answer(giveUp)}>ไม่ใส่รูปที่เหลือ</button>
           {onSignIn ? <button type="button" id="sign-in" className="primary" onClick={onSignIn}>เข้าสู่ระบบอีกครั้ง</button>

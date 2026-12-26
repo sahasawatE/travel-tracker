@@ -331,6 +331,37 @@ test('signing out while photos wait says that they will not be sent, until they 
   await page.context().close()
 })
 
+test('photos of a trip that the person can no longer see are not counted at sign-out', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), { id } = await put(ton, 'ของกลุ่ม', { group_id: gang })
+  const page = await device(browser, ton)
+  await open(page, `/t/${id}`)
+  const files = await hold(page, FILES)
+  await choose(page, await draw(page, 40, 30))
+  await files.asked
+  await to(page, '/account')
+  await expect(page.locator('#unsent')).toBeVisible()
+  await rpc(min, 'remove_member', { group_id: gang, user_id: ton.id })
+  await front(page)
+  await expect(page.locator('.shut')).toBeVisible()
+  await expect(page.locator('#unsent')).toHaveCount(0)
+  files.release()
+  await page.context().close()
+})
+
+test('the session has ended when a photo is deleted: nothing is said about choosing photos', async ({ browser }) => {
+  const page = await device(browser, min), { id } = await put(min, 'ลบไม่ได้')
+  await give(min, id)
+  await open(page, `/t/${id}`)
+  await tile(page, 1).click()
+  await pause(page)
+  await button(page, 'ลบรูปนี้').click()
+  await page.evaluate(`{ const s = JSON.parse(localStorage['account.session']); localStorage['account.session'] = JSON.stringify({ ...s, expires_at: 1, refresh_token: 'gone' }) }`)
+  await pause(page)
+  await yes(page)
+  await expect(question(page).getByRole('alert')).toHaveText('ต้องเข้าสู่ระบบอีกครั้งก่อน')
+  await page.context().close()
+})
+
 test('the session ends while photos go up: they are to be chosen again, and the way to sign in is there', async ({ browser }) => {
   const page = await device(browser, min), { id } = await put(min, 'หมดเวลา')
   await open(page, `/t/${id}`)

@@ -1085,6 +1085,29 @@ test('signed in without the code file: a save says that reloading may help, and 
   await page.context().close()
 })
 
+test('what a reload kept is gone with a sign-out', async ({ browser }) => {
+  const page = await device(browser, min)
+  await open(page)
+  await expect(button(page, 'บัญชีของ มิน')).toBeVisible()
+  await page.route('**/assets/account*.js', route => route.fulfill({ status: 404 }))
+  await open(page, '/add/TH-55')
+  await fill(page, 'ของมินที่พิมพ์ค้าง')
+  await saveNew(page).click()
+  await expect(failure(page)).toContainText('หรือโหลดหน้านี้ใหม่')
+  await page.unroute('**/assets/account*.js')
+  await page.reload()
+  await expect(title(page)).toHaveValue('ของมินที่พิมพ์ค้าง')
+  await to(page, '/account')
+  await pause(page)
+  await button(page, 'ออกจากระบบ').click()
+  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  await page.reload()
+  await to(page, '/add/TH-55')
+  await expect(title(page)).toHaveValue('')
+  expect(await kept(page)).not.toContain('ของมินที่พิมพ์ค้าง')
+  await page.context().close()
+})
+
 test('while trips and groups load, or cannot be loaded, nothing says that they are gone or were never there', async ({ browser }) => {
   const trip = await put(min, 'มีอยู่แล้ว')
   const never = /ยังไม่เคยไป|ไม่มีแล้ว|ไม่มีกลุ่ม|ยังไม่มีกลุ่ม|ไม่พบ|แตะจังหวัดแรก|รอสีจากคุณ|เพิ่มทริปแรก|0 จาก 77|ชั้นแรก|ชั้นที่ 1|0 ทริป/

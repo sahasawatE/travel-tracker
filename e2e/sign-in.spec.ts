@@ -236,6 +236,66 @@ test('a tab whose code file is gone is told that reloading may help, and the rel
   expect(await page.evaluate('sessionStorage.length')).toBe(0)
 })
 
+/** Presses the button while the code file is gone, then goes on without signing in. */
+async function miss(page: Page, from: string) {
+  await page.evaluate(`history.pushState({ depth: 1, from: '${from}' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await page.route('**/assets/account*.js', route => route.fulfill({ status: 404 }))
+  await google(page).click()
+  await expect(problem(page)).toContainText('โหลดหน้านี้ใหม่')
+  await pause(page)
+  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
+  await expect(page).toHaveURL(`${SITE}${from}`)
+}
+/** What a reload at this moment would keep. */
+const wouldKeep = (page: Page) => page.evaluate<string | null>(`dispatchEvent(new PageTransitionEvent('pagehide')), sessionStorage.getItem('account.typed')`)
+
+test('what a reload kept outlasts the next reload, and a saved trip does not come back', async ({ page }) => {
+  await open(page, '/add/TH-10')
+  await page.getByLabel('ชื่อทริป').fill('พิมพ์ค้างไว้')
+  await page.getByLabel('วันไป').fill('2025-01-23')
+  await miss(page, '/add/TH-10')
+  await page.unroute('**/assets/account*.js')
+  await page.reload()
+  await page.reload()
+  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('พิมพ์ค้างไว้')
+  await pause(page)
+  await button(page, 'วางหมุด').click()
+  await expect(heading(page)).toHaveText('Trip Tracker')
+  await open(page, '/add/TH-10')
+  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('')
+})
+
+test('a signed-out reload where the code was never missed keeps nothing', async ({ page }) => {
+  await open(page, '/add/TH-10')
+  await page.getByLabel('ชื่อทริป').fill('ทะเล')
+  expect(await wouldKeep(page)).toBeNull()
+  await page.reload()
+  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('')
+  expect(await page.evaluate('sessionStorage.length')).toBe(0)
+})
+
+test('a tab without the code keeps only what was typed or changed', async ({ page }) => {
+  await seed(page)
+  await open(page, '/add/TH-10')
+  await miss(page, '/add/TH-10')
+  expect(await wouldKeep(page)).toBeNull()
+  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/t/t1/edit'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('เดินช้าๆ')
+  expect(await wouldKeep(page)).toBeNull() // opened, and nothing changed
+  await page.getByLabel('ชื่อทริป').fill('แก้แล้ว')
+  expect(await wouldKeep(page)).toContain('แก้แล้ว')
+})
+
+test('the reload of a tab without the code leaves the sign-in of another tab alone', async ({ page }) => {
+  await open(page, '/add/TH-10')
+  await page.getByLabel('ชื่อทริป').fill('พิมพ์ค้างไว้')
+  await miss(page, '/add/TH-10')
+  await page.evaluate(`localStorage['account.session-code-verifier'] = '"x"'`) // the other tab is at Google
+  await page.reload()
+  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('พิมพ์ค้างไว้')
+  expect(await keys(page)).toContain('account.session-code-verifier')
+})
+
 const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)'
 test.describe('in the browser of LINE', () => {
   test.use({ userAgent: `${PHONE} Safari Line/15.2.1` })

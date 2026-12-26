@@ -271,6 +271,82 @@ for (const [what, rpcName, start] of [
   })
 }
 
+for (const [what, rpcName, again] of [
+  ['made', 'create_group', async (page: Page) => {
+    await to(page, '/g/new')
+    await page.getByLabel('ชื่อกลุ่ม').fill('ใหม่')
+    await button(page, 'สร้างกลุ่ม').click()
+    await expect(heading(page)).toHaveText('ใหม่')
+  }],
+  ['rid of a member', 'remove_member', async (page: Page, gang: string) => {
+    await to(page, `/g/${gang}`)
+    await button(page, 'เอา ต้น ออกจากกลุ่ม').click()
+    await pause(page)
+    await question(page).getByRole('button', { name: 'เอาออก' }).click()
+    await expect(button(page, 'เอา ต้น ออกจากกลุ่ม')).toHaveCount(0)
+  }],
+] as const) {
+  test(`left while a group is ${what}, it fails, and again it works: no failure stays`, async ({ browser }) => {
+    const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, min, gang)
+    if (what === 'made') {
+      await to(page, '/g/new')
+      await page.getByLabel('ชื่อกลุ่ม').fill('ใหม่')
+    }
+    await lose(page, RPC(rpcName), 'POST', false)
+    const answer = await hold(page, RPC(rpcName))
+    if (what === 'made') await button(page, 'สร้างกลุ่ม').click()
+    else {
+      await button(page, 'เอา ต้น ออกจากกลุ่ม').click()
+      await pause(page)
+      await question(page).getByRole('button', { name: 'เอาออก' }).click()
+    }
+    await answer.asked
+    await elsewhere(page)
+    answer.release()
+    await expect(page.locator('main > [role=status]')).toContainText(OFFLINE)
+    await pause(page)
+    await again(page, gang)
+    await to(page, '/')
+    await expect(heading(page)).toHaveText('Trip Tracker')
+    await expect(page.locator('.notice', { hasText: OFFLINE })).toHaveCount(0)
+    await page.context().close()
+  })
+}
+
+for (const [what, rpcName, owner, start] of [
+  ['leaving', 'remove_member', false, async (page: Page) => {
+    await button(page, 'ออกจากกลุ่ม').click()
+    await pause(page)
+    await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
+  }],
+  ['deleting', 'delete_group', true, async (page: Page) => {
+    await page.getByText('ลบกลุ่มนี้').click()
+    await page.getByLabel(/^พิมพ์ชื่อกลุ่ม/).fill('แก๊ง')
+    await button(page, 'ลบกลุ่ม').click()
+  }],
+  ['removing a member', 'remove_member', true, async (page: Page) => {
+    await button(page, 'เอา ต้น ออกจากกลุ่ม').click()
+    await pause(page)
+    await question(page).getByRole('button', { name: 'เอาออก' }).click()
+  }],
+] as const) {
+  test(`left and back again while ${what}, and it fails: told once`, async ({ browser }) => {
+    const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, owner ? min : ton, gang)
+    await lose(page, RPC(rpcName), 'POST', false)
+    const answer = await hold(page, RPC(rpcName))
+    await start(page)
+    await answer.asked
+    await to(page, '/add/TH-10')
+    await to(page, `/g/${gang}`)
+    await expect(heading(page)).toHaveText('แก๊ง')
+    answer.release()
+    await expect(page.locator('main > [role=status]')).toContainText(OFFLINE)
+    await expect(page.locator('.group').getByRole('alert')).toHaveCount(0)
+    await readNotice(page, 'แก๊ง')
+    await page.context().close()
+  })
+}
+
 test('left while leaving, the answer is lost but it is done: no failure stays on the map', async ({ browser }) => {
   const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, ton, gang)
   await button(page, 'ออกจากกลุ่ม').click()

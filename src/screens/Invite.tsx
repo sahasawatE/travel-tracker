@@ -18,7 +18,7 @@ type Props = {
   join?: Join // pressed before that, by this person
   onSignIn: (join: Join) => Promise<string | null> // why the browser does not leave for Google
   say: (text: string) => void
-  fail: (group?: string, text?: string) => void // told on the map too
+  fail: (key: string, text?: string, group?: string) => void // told on the map too
 }
 
 /** signedIn: false as well for a session that has ended, which begins anew like a sign-in. */
@@ -31,6 +31,7 @@ export function Invite({ signedIn, name, problem, join, onSignIn, say, fail }: P
 
   /** The map becomes the first entry, so that Back does not lead to an invitation that is done with. */
   function arriveIn(group: string) {
+    fail(token!) // also of an earlier try whose answer was lost
     dropInvitation()
     leaveForMap(undefined, groupPath(group))
   }
@@ -43,15 +44,16 @@ export function Invite({ signedIn, name, problem, join, onSignIn, say, fail }: P
   async function onAnswer(answer: Awaited<ReturnType<typeof joinNow>>) {
     if (typeof answer === 'string') {
       setFailure(answer)
-      if (!here.current) fail(groupName, answer)
+      if (!here.current) fail(token!, answer, groupName)
     } else if (!answer.group) {
       dead()
-      if (!here.current) fail(undefined, 'เข้ากลุ่มไม่ได้ ลิงก์นี้ใช้ไม่ได้แล้ว')
+      if (!here.current) fail(token!, 'เข้ากลุ่มไม่ได้ ลิงก์นี้ใช้ไม่ได้แล้ว')
     } else {
       own.delete(answer.group)
       await reload()
       setArrived(answer.group)
       if (here.current) return arriveIn(answer.group)
+      fail(token!)
       dropInvitation()
       say(`เข้ากลุ่ม ${state.book?.groups.find(g => g.id === answer.group)?.name ?? ''} แล้ว`)
     }

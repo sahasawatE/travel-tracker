@@ -72,14 +72,14 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   const [saving, setSaving] = useState(false) // a new trip
   const refused = useRef({ why: '', until: 0 }) // since another trip is stored under its id
   const [late, setLate] = useState<{ title: string; text: string; path?: string }>() // the answer came after its screen was left. path: where to go on when nothing came of it
-  const [failed, setFailed] = useState<{ group?: string; text: string }>() // on a group, after its page was left
+  const [failed, setFailed] = useState<{ key: string; group?: string; text: string }>() // on a group, after its page was left
   const [drop, setDrop] = useState<Drop>()
   const [said, setSaid] = useState({ text: '', n: 0 })
   const say = (text: string) => setSaid(({ n }) => ({ text, n: n + 1 }))
-  /** Without a text: it has been done after all. */
-  function fail(group?: string, text?: string) {
-    if (!text) return setFailed(f => (f?.group === group ? undefined : f))
-    setFailed({ group, text })
+  /** key: of what was tried. Without a text: it has been done after all. */
+  function fail(key: string, text?: string, group?: string) {
+    if (!text) return setFailed(f => (f?.key === key ? undefined : f))
+    setFailed({ key, group, text })
     say(text)
   }
   const [hidden, setHidden] = useState<string[]>([]) // not the ones shown: a group that comes new is on
@@ -87,7 +87,11 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   const unhide = (id: string) => setHidden(ids => ids.filter(x => x !== id))
   const path = usePath()
   useEffect(() => {
-    const keep = () => keepTyped({ draft, edits, sent })
+    const keep = () => {
+      const changed = edits.filter(e => JSON.stringify(e.draft) !== JSON.stringify(fromTrip(e.seen))) // an untouched one would bring old content back
+      const typed = JSON.stringify({ ...draft, tileId: undefined, group: undefined }) !== JSON.stringify(EMPTY) // chosen is not typed
+      if (typed || changed.length) keepTyped({ draft, edits: changed, sent })
+    }
     addEventListener('pagehide', keep)
     return () => removeEventListener('pagehide', keep)
   }, [draft, edits, sent])

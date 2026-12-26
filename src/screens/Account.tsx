@@ -1,9 +1,10 @@
 import { type FormEvent, useState } from 'react'
 import type { Me } from '../data/account.ts'
 import type { Group } from '../data/groups.ts'
+import type { Trip } from '../data/trips.ts'
 import { groupPath } from '../nav.ts'
 import { ask } from '../session.ts'
-import { useBatches } from '../uploads.ts'
+import { FORM, useBatches } from '../uploads.ts'
 import { retry } from '../useTrips.ts'
 import { Backup, type BackupProps } from './Backup.tsx'
 import { Back, Chevron, Link, Meeple } from './pieces.tsx'
@@ -11,16 +12,18 @@ import { Back, Chevron, Link, Meeple } from './pieces.tsx'
 type Props = {
   me: Me
   groups: Group[]
+  trips: Trip[]
   onDevice?: string // says that trips are still there
   onMove: () => void
   backup: BackupProps
   onSignOut: () => void
 }
 
-export function Account({ me, groups, onDevice, onMove, backup, onSignOut }: Props) {
+export function Account({ me, groups, trips, onDevice, onMove, backup, onSignOut }: Props) {
   const [name, setName] = useState(me.name), [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<{ failure: string | null }>()
-  const unsent = Object.values(useBatches()).reduce((n, b) => n + b.items.length + b.preparing, 0) // only in memory
+  const unsent = Object.entries(useBatches()).filter(([key]) => key === FORM || trips.some(t => t.id === key)) // a trip that is gone takes none
+    .reduce((n, [, b]) => n + b.items.length + b.preparing, 0) // only in memory
   async function save(e: FormEvent) {
     e.preventDefault()
     if (busy) return

@@ -58,7 +58,7 @@ function NameAndColor({ name, color, busy, onName, onColor }: { name: string; co
 /** Beside the names of the groups on the map. */
 export const NewGroupChip = () => <button type="button" id="new-group" onClick={() => go('/g/new', '#new-group')}><span aria-hidden="true">+ </span>สร้างกลุ่ม</button>
 
-type Fail = (group?: string, text?: string) => void
+type Fail = (key: string, text?: string, group?: string) => void
 export function NewGroup({ say, fail }: { say: (text: string) => void; fail: Fail }) {
   const here = useHere()
   const [name, setName] = useState(''), [color, setColor] = useState<ColorId>('friends'), [failure, setFailure] = useState<string>(), { busy, run } = useJob()
@@ -68,7 +68,9 @@ export function NewGroup({ say, fail }: { say: (text: string) => void; fail: Fai
     setFailure(undefined)
     void run(async () => {
       const made = await ask(code => code.createGroup(name, color), 'create', id => ({ id }))
-      if (typeof made === 'string') return here.current ? setFailure(made) : fail(cleanName(name), made)
+      const key = `new ${cleanName(name)}`
+      if (typeof made === 'string') return here.current ? setFailure(made) : fail(key, made, cleanName(name))
+      fail(key)
       await reload()
       if (here.current) backTo(groupPath(made.id))
       else say(`สร้างกลุ่ม ${cleanName(name)} แล้ว`)
@@ -314,24 +316,25 @@ export function GroupPage({ me, group, book, joined, backup, say, fail }: Props)
   const trips = book.trips.filter(t => t.group === id), all = [...trips.map(t => t.id), ...unreadableIn(book, id)]
   const by = (person: string) => trips.filter(t => t.createdBy === person).length
   useEffect(() => void reload(), []) // who is in it may have changed since
-  const isHere = () => current() === groupPath(id)
+  const isHere = () => current() === groupPath(id), here = useHere() // here: this very page, which alone can show a failure
   const end = async (job: Parameters<typeof quit>[1], text: string) => {
     const why = await quit(id, job, () => {
       if (isHere()) leaveForMap(() => dropGroup(id))
       else dropGroup(id)
-      fail(group.name) // also when only the answer was lost, and that has been told by now
+      fail(id) // also when only the answer was lost, and that has been told by now
       say(text)
     })
-    if (why && !isHere()) fail(group.name, why)
+    if (why && !here.current) fail(id, why, group.name)
     return why
   }
   const remove = async (m: Member) => {
     const why = await ask(code => code.removeMember(id, m.id), 'group', () => null)
     if (!why) {
+      fail(id)
       await reload()
       say(`เอา ${m.name} ออกจากกลุ่มแล้ว`)
       toTitle() // the button has gone with the member
-    } else if (!isHere()) fail(group.name, why)
+    } else if (!here.current) fail(id, why, group.name)
     return why
   }
   const leave = () => end(code => code.removeMember(id, me.id), `ออกจากกลุ่ม ${group.name} แล้ว`)

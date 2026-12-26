@@ -167,7 +167,7 @@ const WAITING: Partial<Record<Failure, string>> = {
 }
 
 /** What was not saved before the way to Google. owner: the account it is of. */
-export type Typed = { owner?: string; draft: Draft; edits: Editing[]; sent?: Sent; join?: Join }
+export type Typed = { owner?: string; draft: Draft; edits: Editing[]; sent?: Sent; join?: Join; kept?: boolean } // kept: by keepTyped, not on the way to Google
 export type Join = { at: number; token: string }
 type State = Pick<Trips, 'arriving' | 'trouble' | 'problem' | 'told' | 'typed' | 'join' | 'shut' | 'book'> & {
   n: number // goes up whenever another person, or nobody, is signed in: what was asked before is then dropped
@@ -193,7 +193,7 @@ function lastCopy(id: string): Book | undefined {
 const takeTyped = () => inStorage(() => {
   const text = sessionStorage.getItem(TYPED)
   sessionStorage.removeItem(TYPED)
-  if (text) forget(...underWay())
+  if (text && !(JSON.parse(text) as Typed).kept) forget(...underWay()) // a kept copy says nothing about a sign-in under way, which may be another tab's
   return text
 }, null)
 /** What was typed on the device goes along into the account, without its group. */
@@ -236,9 +236,9 @@ const loadCode = () => account ??= soon(import('./account.ts')).then(code => {
   missed = true
   throw e
 })
-/** The page is going away. Where the person was told to reload it, what was typed comes back, as after the way to Google. */
+/** The page is going away. Where the person was told to reload it, what was typed comes back, also after the reload that follows. */
 export function keepTyped(typed: Omit<Typed, 'owner'>) {
-  if (missed && !loaded) inStorage(() => sessionStorage.setItem(TYPED, JSON.stringify({ ...typed, owner: state.id })), undefined) // no room, or blocked: it is lost
+  if ((missed || state.typed) && !loaded) inStorage(() => sessionStorage.setItem(TYPED, JSON.stringify({ ...typed, owner: state.id, kept: true })), undefined) // no room, or blocked: it is lost
 }
 
 function enter(id: string | null, problem?: string, same?: boolean) {
