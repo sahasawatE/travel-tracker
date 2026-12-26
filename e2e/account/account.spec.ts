@@ -790,6 +790,7 @@ for (const [status, code, message] of [
   [400, '23514', 'บันทึกไม่ได้'],
   [401, 'PGRST303', 'ต้องเข้าสู่ระบบอีกครั้ง'],
   [540, '', 'ยังไม่รู้ว่าบันทึกแล้วหรือไม่'],
+  [402, '', 'ยังไม่รู้ว่าบันทึกแล้วหรือไม่'],
 ] as const) {
   test(`a refused save keeps the form and says why: ${status} ${code}`, async ({ browser }) => {
     const page = await device(browser, min)
@@ -928,7 +929,7 @@ test('a failed save is told in the form when it was left and opened again', asyn
   await page.context().close()
 })
 
-for (const status of [540, 429]) {
+for (const status of [540, 429, 402, 418]) { // 402: the quota is used up. 418: nothing the app knows
   test(`a session outlives a renewal answered with ${status}`, async ({ browser }) => {
     const page = await device(browser, min)
     await page.clock.install()
@@ -1017,6 +1018,34 @@ test('unreachable: the last copy shows with a notice, trips of the device are un
   await button(page, 'ลองใหม่').click()
   await expect(page.getByText('ใหม่').first()).toBeVisible()
   await expect(page.getByText('เชื่อมต่อไม่ได้')).toHaveCount(0)
+  await page.context().close()
+})
+
+for (const [status, body] of [[402, '{"message":"exceed_storage_size_quota"}'], [403, '<html>a proxy</html>'], [404, '{"code":"PGRST202","message":"x"}'], [418, 'x']] as const) {
+  test(`an answer that says nothing about rights keeps the last copy: ${status}`, async ({ browser }) => {
+    await put(min, 'เคยโหลดแล้ว')
+    const page = await device(browser, min)
+    await open(page)
+    await expect(page.getByText('เคยโหลดแล้ว').first()).toBeVisible()
+    await page.route(`${API}/**`, route => route.fulfill({ status, body, headers: { 'access-control-allow-origin': '*' } }))
+    await front(page)
+    await expect(page.locator('.notices')).toContainText('เชื่อมต่อไม่ได้ กำลังแสดงข้อมูลล่าสุดที่โหลดไว้')
+    await expect(page.getByText('เคยโหลดแล้ว').first()).toBeVisible()
+    expect(await keys(page)).toEqual(expect.arrayContaining(['account.book', 'account.session']))
+    await page.context().close()
+  })
+}
+
+test('what was typed is refused, and then the connection goes: the last copy stays', async ({ browser }) => {
+  await put(min, 'เคยโหลดแล้ว')
+  const page = await device(browser, min)
+  await add(page, 'ยาวไป')
+  await page.route(TRIPS, route => (route.request().method() === 'POST' ? route.fulfill({ status: 400, json: { code: '23514', message: 'x' }, headers: { 'access-control-allow-origin': '*' } }) : route.abort()))
+  await saveNew(page).click()
+  await expect(failure(page)).toContainText('หรือข้อมูลยาวเกินไป')
+  await front(page)
+  await page.waitForTimeout(300)
+  expect(await keys(page)).toContain('account.book')
   await page.context().close()
 })
 

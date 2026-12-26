@@ -229,6 +229,32 @@ test('the clock of the device is wrong: the session is renewed and the photo sti
   await page.context().close()
 })
 
+for (const [status, json, text] of [
+  [402, { message: 'exceed_storage_size_quota' }, 'พื้นที่ของแอปอาจเต็ม'], // https://supabase.com/docs/guides/platform/billing-faq
+  [400, { statusCode: '413', error: 'Payload too large', message: 'x', code: 'EntityTooLarge' }, 'พื้นที่ของแอปอาจเต็ม'],
+  [400, { statusCode: '423', error: 'Resource Locked', message: 'x', code: 'ResourceLocked' }, 'พื้นที่ของแอปอาจเต็ม'],
+  [400, { statusCode: '403', error: 'Unauthorized', message: 'new row violates row-level security policy', code: 'AccessDenied' }, 'ไม่มีสิทธิ์'],
+] as const) {
+  test(`an upload that the server refuses says why, and only a missing right says so: ${status} ${'code' in json ? json.code : ''}`, async ({ browser }) => {
+    const page = await device(browser, min), { id } = await put(min, 'เต็ม')
+    await open(page, `/t/${id}`)
+    await page.route(FILES, only('POST', route => route.fulfill({ status, json, headers: { 'access-control-allow-origin': '*' } })))
+    await choose(page, await draw(page, 40, 30))
+    await expect(alert(page)).toContainText(text)
+    if (text !== 'ไม่มีสิทธิ์') await expect(alert(page)).not.toContainText('ไม่มีสิทธิ์')
+    await page.context().close()
+  })
+}
+
+test('300 photos: it is said that those in groups the person has left count too', async ({ browser }) => {
+  const page = await device(browser, min), { id } = await put(min, 'ครบ')
+  await open(page, `/t/${id}`)
+  await page.route(ROWS, only('POST', route => route.fulfill({ status: 409, json: { code: 'too_many_photos', message: 'x' }, headers: { 'access-control-allow-origin': '*' } })))
+  await choose(page, await draw(page, 40, 30))
+  await expect(alert(page)).toContainText('นับรูปในกลุ่มที่ออกไปแล้วด้วย')
+  await page.context().close()
+})
+
 test('signed out, the form offers no photos and says why', async ({ page }) => {
   await open(page, '/add/TH-50')
   await expect(page.getByText('เพิ่มรูปได้เมื่อเข้าสู่ระบบ')).toBeVisible()
@@ -269,7 +295,7 @@ test('the page is closed while a photo goes up: the trip is there, what did not 
   const next = await device(browser, min)
   await open(next, `/t/${id}`)
   await expect(tiles(next)).toHaveCount(2)
-  await expect(tiles(next).getByText('ยังมาไม่ครบ')).toHaveCount(2)
+  await expect(tiles(next).getByText('ไฟล์ไม่ครบ')).toHaveCount(2)
   for (const left of [1, 0]) {
     await button(next, 'เอารูปที่ 1 ออก').click()
     await pause(next)
@@ -355,6 +381,28 @@ test('the viewer is used by keyboard, by swiping and by the back button', async 
   await expect(viewer(page)).toHaveCount(0)
   await page.goBack() // the way back is not longer than before
   await expect(page).toHaveURL('/')
+  await page.context().close()
+})
+
+test('the focus is never lost when the viewer closes: with its question open, and after a reload', async ({ browser }) => {
+  const page = await device(browser, min), { id } = await put(min, 'แหลม')
+  await give(min, id)
+  await open(page, `/t/${id}`)
+  await tile(page, 1).click()
+  await pause(page)
+  await button(page, 'ลบรูปนี้').click()
+  await expect(question(page)).toBeVisible()
+  await page.goBack()
+  await expect(viewer(page)).toHaveCount(0)
+  await expect(page.locator('.trip :focus')).toHaveCount(1)
+  await pause(page)
+  await tile(page, 1).click()
+  await expect(viewer(page)).toBeVisible()
+  await page.reload()
+  await expect(viewer(page).getByRole('img')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(viewer(page)).toHaveCount(0)
+  await expect(page.locator('.trip :focus')).toHaveCount(1)
   await page.context().close()
 })
 
@@ -484,18 +532,18 @@ test('a group that changes in the very moment its files go: it stays, and it is 
 })
 
 for (const count of [1, 2]) {
-  test(`a trip is to be deleted while ${count} of its photos go up: when it stays, no photo is lost`, async ({ browser }) => {
-    const page = await device(browser, min), { id } = await put(min, 'ลาน')
+  test(`a trip is to be deleted while ${count} of its photos go up: when it stays, no photo is lost, and then it goes at once`, async ({ browser }) => {
+    const page = await device(browser, min), { id } = await put(min, 'ลาน'), looks = `${API}/rest/v1/trips?select=updated_at**`
     await open(page, `/t/${id}`)
     await expect(button(page, 'เพิ่มรูป')).toBeVisible()
     const files = await hold(page, FILES)
     await choose(page, ...Array<Picture>(count).fill(await draw(page, 40, 30)))
-    await expect(page.getByText(`อัปโหลดแล้ว 0 จาก ${count} รูป`)).toBeVisible()
     await expect(page.locator('.photos .waiting')).toHaveCount(count)
     await files.asked
+    await page.route(looks, route => route.abort())
     await askToDelete(page)
     await yes(page)
-    await expect(question(page).getByRole('alert')).toContainText('ดูฉบับล่าสุดก่อน')
+    await expect(question(page).getByRole('alert')).toContainText('ตรวจอินเทอร์เน็ต')
     await question(page).getByRole('button', { name: 'ยกเลิก' }).click()
     files.release()
     await expect(page.locator('.photos .picture img')).toHaveCount(1)
@@ -506,6 +554,92 @@ for (const count of [1, 2]) {
     }
     await expect.poll(async () => (await rows(min)).map(r => r.uploaded)).toEqual(Array(count).fill(true))
     await expect(alert(page)).toHaveCount(0)
+    await page.unroute(looks)
+    let release!: () => void
+    const free = new Promise<void>(done => { release = done }), asked = page.waitForRequest(r => r.method() === 'POST' && r.url().includes('/storage/'))
+    await page.route(FILES, only('POST', route => free.then(() => route.fallback())))
+    await choose(page, await draw(page, 40, 30))
+    await asked
+    await askToDelete(page)
+    await yes(page)
+    await expect(page).toHaveURL('/')
+    release()
+    expect(await titles(min)).toEqual([])
+    await page.context().close()
+  })
+}
+
+for (const offline of [false, true]) {
+  test(`a trip whose photo has failed to go up is deleted at the first try${offline ? ', also when the list could not be read again' : ', and the question counts that photo'}`, async ({ browser }) => {
+    const page = await device(browser, min), { id } = await put(min, 'บึง')
+    await open(page, `/t/${id}`)
+    await expect(button(page, 'เพิ่มรูป')).toBeVisible()
+    await page.route(FILES, only('POST', route => route.abort()))
+    if (offline) await page.route(ROWS, only('GET', route => route.abort()))
+    await choose(page, await draw(page, 40, 30))
+    await expect(alert(page)).toContainText('อัปโหลดไม่สำเร็จ 1 รูป')
+    await expect.poll(async () => (await rows(min)).length).toBe(1)
+    await expect(screen(page).locator('.photos')).not.toContainText('โหลดรูปไม่ได้') // one message is enough
+    await askToDelete(page)
+    if (!offline) await expect(question(page)).toContainText('รวมรูป 1 รูป')
+    await yes(page)
+    await expect(page).toHaveURL('/')
+    expect(await titles(min)).toEqual([])
+    await page.context().close()
+  })
+}
+
+const PARTLY = 'รูปอาจถูกลบไปแล้ว'
+for (const what of ['photo', 'trip', 'group'] as const) {
+  test(`the files are gone and then the connection: that is told, and a ${what} is deleted by the next try`, async ({ browser }) => {
+    const gang = await share(min, 'แก๊ง', 'friends', ton), page = await device(browser, min), { id } = await put(min, 'ถ้ำ', { group_id: gang })
+    await give(min, id)
+    const table = what === 'photo' ? ROWS : what === 'trip' ? `${API}/rest/v1/trips?**` : `${API}/rest/v1/rpc/delete_group`
+    await page.route(table, only(what === 'group' ? 'POST' : 'DELETE', route => route.abort()))
+    if (what === 'group') {
+      await open(page, `/g/${gang}`)
+      await page.locator('.danger-zone summary').click()
+      const remove = async () => {
+        await page.locator('.danger-zone input').fill('แก๊ง')
+        await button(page, 'ลบกลุ่ม').click()
+      }
+      await remove()
+      await expect(page.locator('.danger-zone').getByRole('alert')).toContainText(PARTLY)
+      await page.unroute(table)
+      await pause(page)
+      await remove()
+    } else {
+      await open(page, `/t/${id}`)
+      await expect(seen(page)).toHaveCount(1)
+      const ask = async () => {
+        if (what === 'trip') return askToDelete(page)
+        await tile(page, 1).click()
+        await pause(page)
+        await button(page, 'ลบรูปนี้').click()
+        await pause(page)
+      }
+      await ask()
+      await yes(page)
+      if (what === 'trip') {
+        await expect(question(page).getByRole('alert')).toContainText(PARTLY)
+        await question(page).getByRole('button', { name: 'ยกเลิก' }).click()
+      } else await expect(alert(page)).toContainText(PARTLY) // the viewer has closed: there is nothing to show
+      await expect(tiles(page)).toContainText('ไฟล์ไม่ครบ')
+      await pause(page)
+      await button(page, 'เอารูปที่ 1 ออก').click()
+      await expect(question(page)).toContainText('หรือลบค้างไว้')
+      await page.unroute(table)
+      await pause(page)
+      if (what === 'photo') await yes(page)
+      else {
+        await question(page).getByRole('button', { name: 'ยกเลิก' }).click()
+        await pause(page)
+        await askToDelete(page)
+        await yes(page)
+        await expect(page).toHaveURL('/')
+      }
+    }
+    await expect.poll(() => rows(min)).toEqual([])
     await page.context().close()
   })
 }

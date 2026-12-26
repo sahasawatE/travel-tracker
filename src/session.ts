@@ -6,7 +6,7 @@ import { forDevice } from './data/move.ts'
 import * as photos from './data/photos.ts'
 import { accountPath, movePath } from './nav.ts'
 import { arrived, BOOK, follow, forget, never, NO_ANSWER, REFUSED, type Saved, set, state, TOLD, USER } from './useTrips.ts'
-import { drop, load, pause, photosShown } from './uploads.ts'
+import { drop, load, pause, idsIn } from './uploads.ts'
 
 // What the page does with the account of the person signed in. Part of what only such a person needs; useTrips.ts keeps the state.
 
@@ -79,7 +79,7 @@ export async function reread() {
     if (late()) return
     for (const id of unsure.keys()) own.delete(id) // by the next look somebody else may have done it
     unsure.clear()
-    const trouble = wordOf(e), denied = trouble === 'denied'
+    const why = wordOf(e), denied = why === 'denied', trouble = denied || why === 'signed-out' ? why : 'offline'
     if (denied) forget(BOOK)
     set({ ...state, trouble, book: denied ? undefined : state.book })
   }
@@ -103,7 +103,7 @@ export async function ask<T, R>(job: (code: typeof account) => Promise<T>, what:
     if (why === 'earlier' || why === 'changed' || why === 'half' || why === 'gone' || why === 'denied') await reread()
     if (late()) return never
     if (why === 'denied' && state.trouble) set({ ...state, book: undefined })
-    return refusals[why] ?? NO_ANSWER
+    return refusals[why === 'unfit' ? 'denied' : why] ?? refusals.offline ?? NO_ANSWER
   }
 }
 
@@ -135,7 +135,7 @@ export const add = (trip: Parameters<typeof account.saveNew>[0], onUsed: () => v
 export const edit = (trip: Parameters<typeof account.saveEdit>[0], seen: AccountTrip) => ask(code => code.saveEdit(trip, seen), 'save', row => saved(row, trips => trips.map(t => (t.id === row.id ? row : t))))
 export async function removeTrip(seen: AccountTrip) {
   pause(seen.id)
-  const answer = await ask(() => photos.removeTrip(seen, photosShown(seen.id)), 'remove', () => saved(seen, trips => trips.filter(t => t.id !== seen.id)))
+  const answer = await ask(() => photos.removeTrip(seen, idsIn(seen.id)), 'remove', () => saved(seen, trips => trips.filter(t => t.id !== seen.id)))
   if (typeof answer === 'string') void load(seen.id) // some may be gone, or new
   else drop(seen.id)
   return answer

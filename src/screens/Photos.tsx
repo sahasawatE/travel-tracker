@@ -4,7 +4,7 @@ import { loadFile, type Photo } from '../data/photos.ts'
 import type { Trip } from '../data/trips.ts'
 import { current, go, tripPath } from '../nav.ts'
 import { ask } from '../session.ts'
-import { choose, FORM, giveUp, load, removeOne, roomIn, sendAgain, takeBack, useBatch, useBatches } from '../uploads.ts'
+import { choose, FORM, giveUp, isWhole, load, removeOne, roomIn, sendAgain, takeBack, useBatch, useBatches } from '../uploads.ts'
 import { Asking } from './GroupPage.tsx'
 import { Close, Notice } from './pieces.tsx'
 
@@ -97,7 +97,7 @@ export function Photos({ trip, mayChange }: { trip: Trip; mayChange: boolean }) 
   const n = (photo: Photo) => list.indexOf(photo) + 1
   async function remove(photo: Photo) {
     const why = await removeOne(photo)
-    if (!why) {
+    if (!isWhole(photo)) {
       if (opened()) history.back()
       setTimeout(toTitle, 100) // once the viewer has gone
     }
@@ -118,9 +118,9 @@ export function Photos({ trip, mayChange }: { trip: Trip; mayChange: boolean }) 
           <li key={p.id}>
             {p.uploaded ? <button type="button" className="picture" onClick={() => open(p.id)}><Picture photo={p} size="small" alt={nameOf(n(p), title)} /></button>
               : <div className="no-picture">
-                <span>ยังมาไม่ครบ</span>
+                <span>ไฟล์ไม่ครบ</span>
                 {mayChange && <Asking className="plain" label="เอาออก" name={`เอารูปที่ ${n(p)} ออก`} action="ลบ" onYes={() => remove(p)}
-                  title={`เอารูปที่ ${n(p)} ออกใช่ไหม`} text="รูปนี้อัปโหลดไม่ครบ หน้าเว็บอาจถูกปิดไปก่อน หรือคนที่เพิ่มยังอัปโหลดอยู่" />}
+                  title={`เอารูปที่ ${n(p)} ออกใช่ไหม`} text="ไฟล์ของรูปนี้มีไม่ครบ อาจกำลังอัปโหลดอยู่ อัปโหลดไม่จบ หรือลบค้างไว้" />}
               </div>}
           </li>
         ))}
@@ -147,7 +147,10 @@ function Viewer({ title, photos, photo, n, onDelete }: { title: string; photos: 
   useLayoutEffect(() => {
     const it = dialog.current!
     it.showModal()
-    return () => it.close() // gives the focus back
+    return () => {
+      it.close() // gives the focus back, unless what had it is gone
+      setTimeout(toTitle, 100)
+    }
   }, [])
   const at = photos.indexOf(photo), before = photos[at - 1], after = photos[at + 1]
   const move = (to?: Photo) => to && turnTo(to.id)

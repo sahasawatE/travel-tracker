@@ -187,6 +187,12 @@ test('the list follows the groups too', async ({ page }) => {
   await expect(page.locator('.list').getByText('ซ่อนอีก 1 กลุ่มไว้อยู่')).toBeVisible()
 })
 
+test('the demo cannot be loaded: the page says so', async ({ page }) => {
+  await page.route('**/assets/sample*.js', route => route.abort())
+  await page.goto('/?demo')
+  await expect(page.getByRole('alert')).toContainText('แสดงหน้านี้ไม่ได้')
+})
+
 test('the first open is an empty map that invites, and the demo is never saved', async ({ page, hasTouch }) => {
   await open(page, '/')
   await expect(page.getByText('แผนที่นี้รอสีจากคุณ')).toBeVisible()

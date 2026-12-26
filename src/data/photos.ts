@@ -45,13 +45,13 @@ export async function shrink(file: File): Promise<Shrunk> {
 const bucket = () => client.storage.from('photos')
 type Size = 'large' | 'small'
 const nameOf = ({ id, trip }: Pick<Photo, 'id' | 'trip'>, size: Size) => `${trip}/${id}${size === 'small' ? '-s' : ''}.jpg`
-type Stored<T> = { data: T | null; error: { message: string; status?: number; statusCode?: string } | null }
+type Stored<T> = { data: T | null; error: { message: string; status?: number; statusCode?: string; code?: string } | null }
 /** In the shape of the answers of the database. The storage server puts the real status into the body. */
 const stored = <T>(job: (signal: AbortSignal) => PromiseLike<Stored<T>>) => () => ({
   async abortSignal(signal: AbortSignal) {
     const { data, error } = await job(signal)
-    const status = Number(error?.statusCode) || error?.status || 0, expired = error?.message.startsWith('"exp" claim') // it calls that a 403, like a missing right
-    return { data, error: error && { code: error.statusCode ?? '', message: error.message }, status: !error ? 200 : expired ? 401 : status }
+    const status = Number(error?.statusCode) || error?.status || 0, denied = error?.code === 'AccessDenied', session = denied && /claim|signature|JWS/.test(error.message) // it calls a session that is over a missing right
+    return { data, error: error && { code: denied ? '42501' : '', message: error.message }, status: !error ? 200 : session ? 401 : status }
   },
 })
 
@@ -82,29 +82,33 @@ async function removeFiles(photos: Pick<Photo, 'id' | 'trip'>[]) {
     await step(() => within(ask => ask(stored(() => bucket().remove(names))), UPLOAD_LIMIT))
   }
 }
-/** Goes on where an earlier try has stopped. */
-export async function removePhoto(photo: Pick<Photo, 'id' | 'trip'>): Promise<void> {
-  await removeFiles([photo])
-  await within(async ask => {
-    const find = () => ask(() => client.from('photos').select('id').eq('id', photo.id))
-    if (!(await ask(() => client.from('photos').delete().eq('id', photo.id).select('id'))).length && (await find()).length) throw 'denied'
-  })
+/** Files first, then what they belong to. Once files may have gone, whatever fails must say so. */
+async function removeWith(photos: Pick<Photo, 'id' | 'trip'>[], rest: () => Promise<void>) {
+  const { step } = asOne()
+  try {
+    await step(() => removeFiles(photos))
+    await step(rest)
+  } catch (e) {
+    throw e === 'changed' ? 'half' : e === 'offline' || e === 'refused' ? 'partly' : e
+  }
 }
+/** Goes on where an earlier try has stopped. */
+export const removePhoto = (photo: Pick<Photo, 'id' | 'trip'>): Promise<void> => removeWith([photo], () => within(async ask => {
+  const find = () => ask(() => client.from('photos').select('id').eq('id', photo.id))
+  if (!(await ask(() => client.from('photos').delete().eq('id', photo.id).select('id'))).length && (await find()).length) throw 'denied'
+}))
 
 const sameIds = (a: string[], b: string[]) => [...a].sort().join() === [...b].sort().join()
-/** What is deleted has changed after its files were gone. */
-const half = (e: unknown) => { throw e === 'changed' ? 'half' : e }
 /**
- * Files cannot come back, so before they go it looks once more whether the trip is still as the person has seen it, with these photos.
+ * Files cannot come back, so before they go it looks once more whether the trip is still as the person has seen it, with no photo they do not know of.
  * What is left is a change between this look and the deletion: then the trip stays without its photos, and that is said.
  */
-export async function removeTrip(trip: AccountTrip, shown: Photo[]): Promise<void> {
+export async function removeTrip(trip: AccountTrip, known: string[]): Promise<void> {
   const { step } = asOne()
   const [there] = await step(() => within(ask => ask(() => client.from('trips').select('updated_at, photos(id)').eq('id', trip.id))))
   if (!there?.photos.length) return step(() => remove(trip, trip))
-  if (there.updated_at !== trip.updatedAt || !sameIds(there.photos.map(p => p.id), shown.map(p => p.id))) throw 'changed'
-  await step(() => removeFiles(shown))
-  await step(() => remove(trip, trip)).catch(half)
+  if (there.updated_at !== trip.updatedAt || there.photos.some(p => !known.includes(p.id))) throw 'changed'
+  await step(() => removeWith(there.photos.map(p => ({ id: p.id, trip: trip.id })), () => remove(trip, trip)))
 }
 /** Likewise. trips, people: the ids the owner has been shown. */
 export async function removeGroup(id: string, trips: string[], people: string[]): Promise<void> {
@@ -114,6 +118,5 @@ export async function removeGroup(id: string, trips: string[], people: string[])
   if (!photos.length) return step(() => deleteGroup(id, trips, people))
   if (there.owner !== me) throw 'denied'
   if (!sameIds(there.trips.map(t => t.id), trips) || !sameIds(there.members.map(m => m.user_id), people)) throw 'changed'
-  await step(() => removeFiles(photos))
-  await step(() => deleteGroup(id, trips, people)).catch(half)
+  await step(() => removeWith(photos, () => deleteGroup(id, trips, people)))
 }

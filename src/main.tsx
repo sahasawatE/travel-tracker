@@ -25,6 +25,6 @@ if (new URLSearchParams(location.search).has('perf')) {
       show(test.testGroups)
     } else show()
   }
-  if (DEMO) void loadSample().then(start)
+  if (DEMO) void loadSample().then(start, start) // without the sample trips App fails, and ErrorScreen says so
   else start()
 }

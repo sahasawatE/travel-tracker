@@ -14,7 +14,7 @@ export type Batch = {
   preparing: number // chosen, not shrunk yet
   done: number // there since these were sent
   failure?: string // why no more are sent
-  left?: string // what was not taken, and why
+  left?: string // what was not taken or not removed, and why
 }
 const EMPTY: Batch = { items: [], preparing: 0, done: 0 }
 let all: Record<string, Batch> = {}
@@ -32,7 +32,9 @@ function put(key: string, part: Partial<Batch>) {
 }
 export const useBatches = () => useSyncExternalStore(subscribe, () => all)
 export const useBatch = (key: string) => useBatches()[key] ?? EMPTY
-export const photosShown = (trip: string) => batch(trip).there ?? []
+const photosShown = (trip: string) => batch(trip).there ?? []
+/** Of the photos this page shows, those on their way included: their rows may have arrived. */
+export const idsIn = (trip: string) => [...photosShown(trip), ...batch(trip).items].map(p => p.id)
 
 let person = 0 // goes up when somebody else, or nobody, is signed in
 const choosing = new Set<{ key: string }>(), sending = new Set<string>()
@@ -87,8 +89,11 @@ async function start(trip: string) {
     const [item] = batch(trip).items
     const failure = await ask(() => addPhoto({ id: item.id, trip }, item), 'photo', () => undefined)
     if (mine !== person) return
-    if (failure) put(trip, { failure })
-    else {
+    if (failure) {
+      put(trip, { failure })
+      await load(trip, true) // its row may have arrived
+      if (mine !== person) return
+    } else {
       await load(trip)
       if (mine !== person) return
       const { items, done } = batch(trip)
@@ -111,17 +116,21 @@ export async function giveUp(trip: string) {
   for (const photo of photosShown(trip).filter(p => items.some(i => i.id === p.id))) await removeOne(photo)
 }
 
-export async function load(trip: string) {
+export async function load(trip: string, quietly = false) {
   const there = await ask(() => loadPhotos(trip), 'look', photos => ({ photos }))
-  put(trip, typeof there === 'string' ? { trouble: true } : { there: there.photos, trouble: false })
+  if (typeof there !== 'string') put(trip, { there: there.photos, trouble: false })
+  else if (!quietly) put(trip, { trouble: true })
 }
 /** In words: why it is not known to be done. */
 export async function removeOne(photo: Photo): Promise<string | null> {
-  const why = await ask(() => removePhoto(photo), 'photo', () => null)
-  if (why) await load(photo.trip)
-  else put(photo.trip, { there: photosShown(photo.trip).filter(p => p.id !== photo.id) })
+  const { id, trip, uploaded } = photo, why = await ask(() => removePhoto(photo), 'photo', () => null)
+  if (why) {
+    await load(trip)
+    if (uploaded && !isWhole(photo)) put(trip, { left: why }) // the viewer that asked has closed, as there is no picture any more
+  } else put(trip, { there: photosShown(trip).filter(p => p.id !== id), left: undefined })
   return why
 }
+export const isWhole = ({ id, trip }: Photo) => photosShown(trip).some(p => p.id === id && p.uploaded)
 /** The trip is to be deleted: nothing more goes there, unless it stays. */
 export const pause = (trip: string) => batch(trip).items.length && put(trip, { failure: 'หยุดไว้ตอนที่จะลบทริป' })
 export const drop = (trip: string) => put(trip, { items: [], done: 0, failure: undefined })

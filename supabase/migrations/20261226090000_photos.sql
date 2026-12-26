@@ -41,7 +41,7 @@ create policy "who may change the trip removes" on public.photos for delete to a
   using (private.may_change(trip_id));
 grant select, delete, insert (id, trip_id, uploaded_by, width, height) on public.photos to authenticated;
 
--- Loading, and what a deletion has to read. No lists, and no signed links: they would outlive the membership.
+-- Loading, and what a deletion has to read. No lists, and no signed links for loading: they would outlive the membership. One for an upload can only bring a file that a row of one's own still lacks.
 create policy "photos: who reads the trip" on storage.objects for select to authenticated
   using (bucket_id = 'photos' and storage.allow_any_operation(array['object.get_authenticated', 'object.delete_many']) and private.photo_of(name) is not null);
 create policy "photos: who has added the row" on storage.objects for insert to authenticated
