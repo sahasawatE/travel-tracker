@@ -339,7 +339,9 @@ test('the link ends between looking and pressing', async ({ browser }) => {
 test('the code cannot be loaded: it says so, the link is not lost, and trying again works', async ({ page }) => {
   await page.route('**/assets/account*.js', route => route.abort())
   await open(page, path(token))
-  await expect(page.locator('.screen:not([inert])')).toContainText('ตรวจอินเทอร์เน็ต')
+  await expect(page.locator('.screen:not([inert])')).toContainText('หรือโหลดหน้านี้ใหม่')
+  await page.reload() // as the text says: the invitation is still there
+  await expect(page.locator('.screen:not([inert])')).toContainText('หรือโหลดหน้านี้ใหม่')
   await page.unroute('**/assets/account*.js')
   await pause(page)
   await button(page, 'ลองใหม่').click()
@@ -361,7 +363,7 @@ for (const [how, stall] of [['does not come', false], ['takes too long', true]] 
       })
     })
     await button(page, JOIN).click()
-    await expect(page.locator('.screen:not([inert])')).toContainText('โหลดหน้านี้ไม่ได้ ตรวจอินเทอร์เน็ต')
+    await expect(page.locator('.screen:not([inert])')).toContainText('หรือโหลดหน้านี้ใหม่')
     await expect(page).toHaveURL('/i')
     free()
     await page.unroute('**/assets/account*.js')
@@ -406,6 +408,23 @@ test('left while joining: joined and told, and the person stays where they are; 
   await expect(other).toHaveURL(`/g/${gang}`)
 })
 
+test('left while joining, and it fails: the map shows it until it is closed', async ({ browser }) => {
+  const page = await device(browser, ton)
+  await show(page)
+  await page.route(`${API}/rest/v1/rpc/join_group`, async route => {
+    await new Promise(done => setTimeout(done, 1000))
+    await route.abort()
+  })
+  await button(page, JOIN).click()
+  await to(page, '/')
+  const notice = page.locator('.notice', { hasText: 'แก๊งดำน้ำ' })
+  await expect(notice).toContainText('ยังไม่รู้ว่าเข้ากลุ่มแล้วหรือไม่')
+  await pause(page)
+  await notice.getByRole('button', { name: 'ปิด' }).click()
+  await expect(notice).toHaveCount(0)
+  await page.context().close()
+})
+
 test('left while joining by a link that has ended meanwhile: that is told', async ({ browser }) => {
   const page = await device(browser, ton)
   await show(page)
@@ -417,6 +436,8 @@ test('left while joining by a link that has ended meanwhile: that is told', asyn
   answer.release()
   await expect(page.locator('main > [role=status]')).toHaveText('เข้ากลุ่มไม่ได้ ลิงก์นี้ใช้ไม่ได้แล้ว')
   await expect(page).toHaveURL('/add/TH-10')
+  await to(page, '/')
+  await expect(page.locator('.notice', { hasText: 'ลิงก์นี้ใช้ไม่ได้แล้ว' })).toBeVisible()
   await page.context().close()
 })
 

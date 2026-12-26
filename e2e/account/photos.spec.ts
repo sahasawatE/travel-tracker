@@ -307,6 +307,46 @@ test('the page is closed while a photo goes up: the trip is there, what did not 
   await next.context().close()
 })
 
+test('signing out while photos wait says that they will not be sent, until they are up', async ({ browser }) => {
+  const page = await device(browser, min), found = complaints(page)
+  await open(page)
+  await to(page, '/account')
+  const out = button(page, 'ออกจากระบบ'), line = page.locator('#unsent')
+  await expect(out).toBeVisible()
+  await expect(line).toHaveCount(0)
+  await form(page, 'รอส่ง')
+  await choose(page, await draw(page, 40, 30), await draw(page, 30, 40))
+  await expect(seen(page)).toHaveCount(2)
+  const files = await hold(page, FILES)
+  await save(page)
+  await files.asked
+  await to(page, '/account')
+  const words = 'ยังมีรูปที่ยังไม่ได้อัปโหลด 2 รูป ถ้าออกจากระบบตอนนี้ รูปเหล่านี้จะไม่ถูกส่ง'
+  await expect(line).toHaveText(words)
+  await expect(out).toHaveAccessibleDescription(words)
+  files.release()
+  await expect(line).toHaveCount(0, { timeout: 15_000 })
+  await expect(out).not.toHaveAttribute('aria-describedby')
+  expect(found).toEqual([])
+  await page.context().close()
+})
+
+test('the session ends while photos go up: they are to be chosen again, and the way to sign in is there', async ({ browser }) => {
+  const page = await device(browser, min), { id } = await put(min, 'หมดเวลา')
+  await open(page, `/t/${id}`)
+  await expect(button(page, 'เพิ่มรูป')).toBeVisible()
+  await page.evaluate(`{ const s = JSON.parse(localStorage['account.session']); localStorage['account.session'] = JSON.stringify({ ...s, expires_at: 1, refresh_token: 'gone' }) }`)
+  await choose(page, await draw(page, 40, 30))
+  await expect(alert(page)).toContainText('ต้องเข้าสู่ระบบอีกครั้งก่อน รูปที่ยังไม่ได้อัปโหลดต้องเลือกใหม่หลังเข้าสู่ระบบ')
+  await expect(button(page, 'ลองอีกครั้ง')).toHaveCount(0)
+  const again = button(page, 'เข้าสู่ระบบอีกครั้ง')
+  expect((await again.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await pause(page)
+  await again.click()
+  await expect(page.locator('.sign-in')).toContainText('หมดเวลาเข้าสู่ระบบแล้ว')
+  await page.context().close()
+})
+
 test('the answer to the save is lost: once the trip is known to be there, its photos follow', async ({ browser }) => {
   const page = await device(browser, min), trips = `${API}/rest/v1/trips?**`
   await open(page)

@@ -158,6 +158,8 @@ function useDevice(groups: Group[]): Trips {
 export const PROJECT = !DEMO && !!import.meta.env.VITE_SUPABASE_URL && !!import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 
 export const NO_ANSWER = 'เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง'
+/** The code could not be loaded. A release takes the old file away, and only a reload finds the new one. */
+export const NO_CODE = `${NO_ANSWER} หรือโหลดหน้านี้ใหม่`
 export const REFUSED = 'เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง'
 const WAITING: Partial<Record<Failure, string>> = {
   offline: 'โหลดทริปในบัญชีไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่',
@@ -223,7 +225,7 @@ const subscribe = (listener: () => void) => {
 const soon = <T>(job: Promise<T>, ms = 15_000) => Promise.race([job, new Promise<never>((_, refuse) => setTimeout(() => refuse('offline'), ms))])
 
 type Code = typeof import('./account.ts')
-let account: Promise<Code> | undefined, loaded: Code | undefined
+let account: Promise<Code> | undefined, loaded: Code | undefined, missed = false // missed: the code did not come
 const loadCode = () => account ??= soon(import('./account.ts')).then(code => {
   loaded = code
   code.actAs(state.id ?? '')
@@ -231,8 +233,13 @@ const loadCode = () => account ??= soon(import('./account.ts')).then(code => {
   return code
 }).catch(e => {
   account = undefined
+  missed = true
   throw e
 })
+/** The page is going away. Where the person was told to reload it, what was typed comes back, as after the way to Google. */
+export function keepTyped(typed: Omit<Typed, 'owner'>) {
+  if (missed && !loaded) inStorage(() => sessionStorage.setItem(TYPED, JSON.stringify({ ...typed, owner: state.id })), undefined) // no room, or blocked: it is lost
+}
 
 function enter(id: string | null, problem?: string, same?: boolean) {
   const next = entered(state.n + 1, id)
@@ -275,7 +282,7 @@ export const never = new Promise<never>(() => {})
 /** Never answers once another person, or nobody, is signed in. */
 function withCode<R>(job: (code: Code) => Promise<R>): Promise<R | string> {
   const { n } = state
-  return loadCode().then(code => (late(n) ? never : job(code)), () => (late(n) ? never : NO_ANSWER))
+  return loadCode().then(code => (late(n) ? never : job(code)), () => (late(n) ? never : NO_CODE))
 }
 
 let tries = 0
@@ -290,7 +297,7 @@ export async function signIn(returnTo: string, typed: Omit<Typed, 'owner'>): Pro
     return null
   } catch {
     takeTyped()
-    return NO_ANSWER
+    return loaded ? NO_ANSWER : NO_CODE
   }
 }
 /** The person went on without. */
@@ -331,7 +338,7 @@ function start() {
   if (!id) forget(SESSION, BOOK, TOLD)
   if (answered && started.length) {
     state = { n: 0, arriving: true }
-    void loadCode().then(account => account.arriveAs(id, code, error, said('error_description')), () => arrived(id, NO_ANSWER))
+    void loadCode().then(account => account.arriveAs(id, code, error, said('error_description')), () => arrived(id, NO_CODE))
   } else {
     state = entered(0, id)
     if (answered && !id) { // not the answer to anything that was asked here
@@ -363,7 +370,7 @@ export function useTrips(groups: Group[]): Trips {
   if (!id && !now.arriving) return { ...now, ...device, code: loaded }
   return {
     ...now, source: 'account', trips: book?.trips ?? NONE, groups: book?.groups ?? NONE, me: book?.me, code: loaded, onDevice: device,
-    waiting: book ? undefined : now.trouble ? WAITING[now.trouble] ?? 'โหลดทริปในบัญชีไม่ได้' : 'กำลังโหลดทริปในบัญชี',
+    waiting: book ? undefined : now.trouble ? (loaded ? WAITING[now.trouble] ?? 'โหลดทริปในบัญชีไม่ได้' : NO_CODE) : 'กำลังโหลดทริปในบัญชี',
     forgets: false,
     refresh: () => state.book?.trips ?? [],
     add: (trip, onUsed) => withCode(code => code.add(trip, onUsed)),

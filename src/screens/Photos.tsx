@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type TouchEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
+import { REFUSALS } from '../data/account.ts'
 import { loadFile, type Photo } from '../data/photos.ts'
 import type { Trip } from '../data/trips.ts'
 import { current, go, tripPath } from '../nav.ts'
@@ -89,7 +90,7 @@ const toTitle = () => {
 }
 
 /** On the screen of a trip. */
-export function Photos({ trip, mayChange }: { trip: Trip; mayChange: boolean }) {
+export function Photos({ trip, mayChange, onSignIn }: { trip: Trip; mayChange: boolean; onSignIn?: () => void }) { // onSignIn: the session has ended
   const { id, title } = trip, { there, trouble, items, preparing, done, failure } = useBatch(id)
   const shown = useSyncExternalStore(subscribe, opened), under = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
@@ -139,10 +140,11 @@ export function Photos({ trip, mayChange }: { trip: Trip; mayChange: boolean }) 
       <p role="status">{!failure && items.length > 0 && `อัปโหลดแล้ว ${done} จาก ${done + items.length + preparing} รูป`}</p>
       {!failure && items.length > 0 && <progress value={done} max={done + items.length + preparing} aria-hidden="true" />}
       {failure && <>
-        <p className="error" role="alert">อัปโหลดไม่สำเร็จ {items.length} รูป ทริปบันทึกไว้แล้ว {failure}</p>
+        <p className="error" role="alert">อัปโหลดไม่สำเร็จ {items.length} รูป ทริปบันทึกไว้แล้ว {onSignIn ? REFUSALS.photo['signed-out'] : failure}</p>
         <div className="actions">
           <button type="button" className="second" onClick={() => answer(giveUp)}>ไม่ใส่รูปที่เหลือ</button>
-          <button type="button" className="primary" onClick={() => answer(sendAgain)}>ลองอีกครั้ง</button>
+          {onSignIn ? <button type="button" id="sign-in" className="primary" onClick={onSignIn}>เข้าสู่ระบบอีกครั้ง</button>
+            : <button type="button" className="primary" onClick={() => answer(sendAgain)}>ลองอีกครั้ง</button>}
         </div>
       </>}
       {mayChange && !failure && there && <Choose of={id} label="เพิ่มรูป" />}

@@ -18,7 +18,7 @@ import { ProvinceSheet } from './screens/ProvinceSheet.tsx'
 import { SignIn } from './screens/SignIn.tsx'
 import { TripList } from './screens/TripList.tsx'
 import { TripView } from './screens/TripView.tsx'
-import { type Editing, type Join, PROJECT, retry, type Sent, signIn, signOut, then, usePerson, useTrips } from './useTrips.ts'
+import { type Editing, type Join, keepTyped, NO_CODE, PROJECT, retry, type Sent, signIn, signOut, then, usePerson, useTrips } from './useTrips.ts'
 
 const HIDDEN = 'ทริปนี้ซ่อนอยู่'
 const NO_GROUP = 'เปิดทริปนี้ไม่ได้' // the trip is stored, but its group does not exist
@@ -72,13 +72,25 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   const [saving, setSaving] = useState(false) // a new trip
   const refused = useRef({ why: '', until: 0 }) // since another trip is stored under its id
   const [late, setLate] = useState<{ title: string; text: string; path?: string }>() // the answer came after its screen was left. path: where to go on when nothing came of it
+  const [failed, setFailed] = useState<{ group?: string; text: string }>() // on a group, after its page was left
   const [drop, setDrop] = useState<Drop>()
   const [said, setSaid] = useState({ text: '', n: 0 })
   const say = (text: string) => setSaid(({ n }) => ({ text, n: n + 1 }))
+  /** Without a text: it has been done after all. */
+  function fail(group?: string, text?: string) {
+    if (!text) return setFailed(f => (f?.group === group ? undefined : f))
+    setFailed({ group, text })
+    say(text)
+  }
   const [hidden, setHidden] = useState<string[]>([]) // not the ones shown: a group that comes new is on
   const visible = useMemo(() => new Set([...all].filter(id => !hidden.includes(id))), [all, hidden])
   const unhide = (id: string) => setHidden(ids => ids.filter(x => x !== id))
   const path = usePath()
+  useEffect(() => {
+    const keep = () => keepTyped({ draft, edits, sent })
+    addEventListener('pagehide', keep)
+    return () => removeEventListener('pagehide', keep)
+  }, [draft, edits, sent])
   const root = useRef<HTMLElement>(null), { isSecond, handlers } = useSingleTaps(path)
   const shown = useMemo(() => newestFirst(trips, visible), [trips, visible])
 
@@ -318,13 +330,13 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   if (onAccount && (source !== 'account' || expired)) {
     screen = <SignIn expired={expired} problem={data.problem} onSkip={back} onSignOut={onSignOut} onSignIn={onSignIn} />
   } else if (unready || waiting && (lost || isList(path) || (data.arriving && path !== '/'))) screen = (
-    <SmallSheet title={invited ? name : 'ทริปในบัญชี'} text={!invited && waiting || (trouble ? 'โหลดหน้านี้ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่' : 'กำลังโหลด')}>
+    <SmallSheet title={invited ? name : 'ทริปในบัญชี'} text={trouble && !code ? NO_CODE : !invited && waiting || (trouble ? 'โหลดหน้านี้ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่' : 'กำลังโหลด')}>
       {again}
       {onAccount && !data.arriving && <button type="button" className="second" onClick={onSignOut}>ออกจากระบบ</button>}
     </SmallSheet>
   )
-  else if (onAccount && code) screen = <code.InAccount {...{ path, data, local, backup, say, onSignOut }} />
-  else if (invited && code) screen = <code.Invite signedIn={source === 'account' && !expired} say={say} name={me?.name} problem={data.problem} join={data.join} onSignIn={onSignIn} />
+  else if (onAccount && code) screen = <code.InAccount {...{ path, data, local, backup, say, fail, onSignOut }} />
+  else if (invited && code) screen = <code.Invite signedIn={source === 'account' && !expired} say={say} fail={fail} name={me?.name} problem={data.problem} join={data.join} onSignIn={onSignIn} />
   else if (choosing) screen = <ChoosePlace {...{ trips, seen, waiting, onClose, onUse }} tileId={tile} state={tile ? tiles[tile] : undefined} onChoose={choose} />
   else if (formTile) {
     const onPlace = () => {
@@ -339,7 +351,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   else if (trip && visible.has(trip.group)) {
     const mayChange = isMine(trip) || groupOf(trip, groups).owner === me!.id
     screen = <TripView key={trip.id} trip={trip} group={groupOf(trip, groups)} mayChange={mayChange} onEdit={() => onEdit(trip.id)} onDelete={() => onDelete(trip)}
-      {...(me && code && { photos: <code.Photos trip={trip} mayChange={mayChange} />, along: <code.PhotoCount trip={trip.id} /> })} />
+      {...(me && code && { photos: <code.Photos trip={trip} mayChange={mayChange} onSignIn={toSignIn} />, along: <code.PhotoCount trip={trip.id} /> })} />
   }
   else if (trip) {
     screen = (
@@ -362,7 +374,8 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
             <Notice text="Safari อาจลบทริปในเครื่องนี้ ถ้าไม่ได้ใช้เว็บนี้เกิน 7 วัน" action="สำรองข้อมูล" id="open-backup" onAction={toBackup} onClose={() => toTitle(() => setReminded(true))} />
           )}
           {late && <Notice text={lateText} {...(late.path ? { action: 'เปิดดู', onAction: onLate } : { onClose: () => toTitle(() => setLate(undefined)) })} />}
-          {trouble && source === 'account' ? !expired && <Notice text={waiting ?? 'เชื่อมต่อไม่ได้ กำลังแสดงข้อมูลล่าสุดที่โหลดไว้'} action="ลองใหม่" onAction={() => toTitle(retry)} />
+          {failed && <Notice text={<>{failed.group && <>กลุ่ม <bdi>{failed.group}</bdi> </>}{failed.text}</>} onClose={() => toTitle(() => setFailed(undefined))} />}
+          {trouble && source === 'account' ? !expired && <Notice text={waiting ?? `${code ? 'เชื่อมต่อไม่ได้' : NO_CODE} กำลังแสดงข้อมูลล่าสุดที่โหลดไว้`} action="ลองใหม่" onAction={() => toTitle(retry)} />
             : waiting && <p className="notice" role="status">{waiting}</p>}
           {source === 'account' && code && <code.Notices {...{ data, toSignIn, toTitle }} />}
           {PROJECT && source === 'device' && !!data.moved && !knows && <Notice text={`${data.moved} ทริปจากเครื่องนี้ย้ายขึ้นบัญชีแล้ว เข้าสู่ระบบเพื่อดู`} action="เข้าสู่ระบบ" onAction={toAccount} onClose={() => toTitle(() => setKnows(true))} />}

@@ -3,6 +3,7 @@ import type { Me } from '../data/account.ts'
 import type { Group } from '../data/groups.ts'
 import { groupPath } from '../nav.ts'
 import { ask } from '../session.ts'
+import { useBatches } from '../uploads.ts'
 import { retry } from '../useTrips.ts'
 import { Backup, type BackupProps } from './Backup.tsx'
 import { Back, Chevron, Link, Meeple } from './pieces.tsx'
@@ -19,6 +20,7 @@ type Props = {
 export function Account({ me, groups, onDevice, onMove, backup, onSignOut }: Props) {
   const [name, setName] = useState(me.name), [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<{ failure: string | null }>()
+  const unsent = Object.values(useBatches()).reduce((n, b) => n + b.items.length + b.preparing, 0) // only in memory
   async function save(e: FormEvent) {
     e.preventDefault()
     if (busy) return
@@ -61,7 +63,8 @@ export function Account({ me, groups, onDevice, onMove, backup, onSignOut }: Pro
         </section>
         <Backup {...backup} />
         <p className="muted">ถ้าจะนำไฟล์เข้าบัญชี ให้ออกจากระบบ นำเข้าไฟล์ แล้วเข้าสู่ระบบและย้ายขึ้นบัญชี</p>
-        <button type="button" className="second" onClick={onSignOut}>ออกจากระบบ</button>
+        {unsent > 0 && <p id="unsent" className="muted">ยังมีรูปที่ยังไม่ได้อัปโหลด {unsent} รูป ถ้าออกจากระบบตอนนี้ รูปเหล่านี้จะไม่ถูกส่ง</p>}
+        <button type="button" className="second" aria-describedby={unsent ? 'unsent' : undefined} onClick={onSignOut}>ออกจากระบบ</button>
       </div>
     </div>
   )

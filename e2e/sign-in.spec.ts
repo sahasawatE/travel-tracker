@@ -215,8 +215,25 @@ test('when the sign-in code cannot be loaded the screen says so', async ({ page 
   await open(page, '/account')
   await page.route('**/assets/account*.js', route => route.abort())
   await google(page).click()
-  await expect(problem(page)).toHaveText('เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง')
+  await expect(problem(page)).toHaveText('เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง หรือโหลดหน้านี้ใหม่')
   await expect(google(page)).toBeEnabled()
+})
+
+test('a tab whose code file is gone is told that reloading may help, and the reload keeps what was typed', async ({ page }) => {
+  await open(page, '/add/TH-10')
+  await page.getByLabel('ชื่อทริป').fill('พิมพ์ค้างไว้')
+  await page.evaluate(`history.pushState({ depth: 1, from: '/add/TH-10' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await page.route('**/assets/account*.js', route => route.fulfill({ status: 404 })) // a release has taken its place
+  await google(page).click()
+  await expect(problem(page)).toContainText('โหลดหน้านี้ใหม่')
+  await page.unroute('**/assets/account*.js')
+  await page.reload()
+  await expect(google(page)).toBeVisible()
+  await pause(page)
+  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
+  await expect(page).toHaveURL(`${SITE}/add/TH-10`)
+  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('พิมพ์ค้างไว้')
+  expect(await page.evaluate('sessionStorage.length')).toBe(0)
 })
 
 const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)'
@@ -293,7 +310,7 @@ test('the copy of what was typed goes when signing in does not start, and when t
   await toAccount()
   await page.route('**/assets/account*.js', route => route.abort())
   await google(page).click()
-  await expect(problem(page)).toHaveText('เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง')
+  await expect(problem(page)).toHaveText('เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง หรือโหลดหน้านี้ใหม่')
   expect(await page.evaluate('sessionStorage.length')).toBe(0)
 
   await page.unroute('**/assets/account*.js')

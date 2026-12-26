@@ -225,6 +225,65 @@ test('left, and it fails: that is told as well', async ({ browser }) => {
   answer.release()
   await expect(page.locator('main > [role=status]')).toContainText(OFFLINE)
   await expect(page).toHaveURL('/add/TH-10')
+  await readNotice(page, 'แก๊ง')
+  await page.context().close()
+})
+
+/** On the map the failure is there to read, until it is closed. */
+async function readNotice(page: Page, group: string) {
+  await to(page, '/')
+  const notice = page.locator('.notice', { hasText: OFFLINE })
+  await expect(notice).toContainText(`กลุ่ม ${group} ยังไม่รู้ว่า`)
+  await pause(page)
+  await notice.getByRole('button', { name: 'ปิด' }).click()
+  await expect(notice).toHaveCount(0)
+  await expect(heading(page)).toBeFocused()
+}
+
+for (const [what, rpcName, start] of [
+  ['made', 'create_group', async (page: Page) => {
+    await to(page, '/g/new')
+    await page.getByLabel('ชื่อกลุ่ม').fill('ใหม่')
+    await button(page, 'สร้างกลุ่ม').click()
+  }],
+  ['deleted', 'delete_group', async (page: Page) => {
+    await page.getByText('ลบกลุ่มนี้').click()
+    await page.getByLabel(/^พิมพ์ชื่อกลุ่ม/).fill('แก๊ง')
+    await button(page, 'ลบกลุ่ม').click()
+  }],
+  ['rid of a member', 'remove_member', async (page: Page) => {
+    await button(page, 'เอา ต้น ออกจากกลุ่ม').click()
+    await pause(page)
+    await question(page).getByRole('button', { name: 'เอาออก' }).click()
+  }],
+] as const) {
+  test(`left while a group is ${what}, and it fails: the map shows it`, async ({ browser }) => {
+    const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, min, gang)
+    await lose(page, RPC(rpcName), 'POST', false)
+    const answer = await hold(page, RPC(rpcName))
+    await start(page)
+    await answer.asked
+    await elsewhere(page)
+    answer.release()
+    await expect(page.locator('main > [role=status]')).toContainText(OFFLINE)
+    await readNotice(page, what === 'made' ? 'ใหม่' : 'แก๊ง')
+    await page.context().close()
+  })
+}
+
+test('left while leaving, the answer is lost but it is done: no failure stays on the map', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await show(browser, ton, gang)
+  await button(page, 'ออกจากกลุ่ม').click()
+  await lose(page, RPC('remove_member'), 'POST', true)
+  const answer = await hold(page, RPC('remove_member'))
+  await question(page).getByRole('button', { name: 'ออกจากกลุ่ม' }).click()
+  await answer.asked
+  await elsewhere(page)
+  answer.release()
+  await expect(page.locator('main > [role=status]')).toHaveText('ออกจากกลุ่ม แก๊ง แล้ว')
+  await to(page, '/')
+  await expect(heading(page)).toHaveText('Trip Tracker')
+  await expect(page.locator('.notice', { hasText: OFFLINE })).toHaveCount(0)
   await page.context().close()
 })
 

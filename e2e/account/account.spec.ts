@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { expect, type Page, type Route, test } from '@playwright/test'
 import { map } from '../helpers.ts'
-import { API, button, call, device, front, google, heading, kept, keys, open, pause, type Person, put, row, share, signUp, titles } from './people.ts'
+import { API, button, call, device, front, google, heading, kept, keys, open, pause, type Person, put, row, share, signUp, titles, to } from './people.ts'
 
 const TRIPS = `${API}/rest/v1/trips?**`
 const title = (page: Page) => page.getByLabel('ชื่อทริป')
@@ -1054,11 +1054,34 @@ test('a tab opened without a connection gets the sign-in code once the connectio
   const page = await device(browser, min)
   await page.route('**/assets/account*.js', route => route.abort())
   await open(page)
-  await expect(page.locator('.notices')).toContainText('โหลดทริปในบัญชีไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่')
+  await expect(page.locator('.notices')).toContainText('เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง หรือโหลดหน้านี้ใหม่')
   await page.unroute('**/assets/account*.js')
   await pause(page)
   await button(page, 'ลองใหม่').click()
   await expect(page.getByText('กลับมาแล้ว').first()).toBeVisible()
+  await page.context().close()
+})
+
+test('signed in without the code file: a save says that reloading may help, and the reload keeps the trip typed', async ({ browser }) => {
+  const page = await device(browser, min)
+  await open(page)
+  await expect(button(page, 'บัญชีของ มิน')).toBeVisible() // the copy is kept
+  await page.route('**/assets/account*.js', route => route.fulfill({ status: 404 }))
+  await open(page)
+  await expect(page.locator('.notices')).toContainText('หรือโหลดหน้านี้ใหม่ กำลังแสดงข้อมูลล่าสุดที่โหลดไว้')
+  await to(page, '/account/move')
+  await expect(page.locator('.small')).toContainText('หรือโหลดหน้านี้ใหม่')
+  await open(page, '/add/TH-55')
+  await fill(page, 'ก่อนโหลดใหม่')
+  await saveNew(page).click()
+  await expect(failure(page)).toContainText('หรือโหลดหน้านี้ใหม่')
+  await page.unroute('**/assets/account*.js')
+  await page.reload()
+  await expect(title(page)).toHaveValue('ก่อนโหลดใหม่')
+  await pause(page)
+  await saveNew(page).click()
+  await expect(said(page)).toHaveText('วางทริป ก่อนโหลดใหม่ ที่น่านแล้ว')
+  expect(await titles(min)).toEqual(['ก่อนโหลดใหม่'])
   await page.context().close()
 })
 

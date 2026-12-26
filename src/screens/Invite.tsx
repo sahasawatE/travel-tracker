@@ -18,10 +18,11 @@ type Props = {
   join?: Join // pressed before that, by this person
   onSignIn: (join: Join) => Promise<string | null> // why the browser does not leave for Google
   say: (text: string) => void
+  fail: (group?: string, text?: string) => void // told on the map too
 }
 
 /** signedIn: false as well for a session that has ended, which begins anew like a sign-in. */
-export function Invite({ signedIn, name, problem, join, onSignIn, say }: Props) {
+export function Invite({ signedIn, name, problem, join, onSignIn, say, fail }: Props) {
   const here = useHere()
   const [token] = useState(invitation)
   const [isPressed] = useState(() => !!join && join !== finished && signedIn && join.token === token && Math.abs(Date.now() - join.at) < FRESH_MS)
@@ -37,14 +38,15 @@ export function Invite({ signedIn, name, problem, join, onSignIn, say }: Props) 
     dropInvitation()
     setFound(null)
   }
+  const groupName = found && typeof found === 'object' ? found.group_name : undefined // not known when the join goes on by itself
   const joinNow = () => ask(code => code.join(token!), 'join', group => ({ group }))
   async function onAnswer(answer: Awaited<ReturnType<typeof joinNow>>) {
     if (typeof answer === 'string') {
       setFailure(answer)
-      if (!here.current) say(answer)
+      if (!here.current) fail(groupName, answer)
     } else if (!answer.group) {
       dead()
-      if (!here.current) say('เข้ากลุ่มไม่ได้ ลิงก์นี้ใช้ไม่ได้แล้ว')
+      if (!here.current) fail(undefined, 'เข้ากลุ่มไม่ได้ ลิงก์นี้ใช้ไม่ได้แล้ว')
     } else {
       own.delete(answer.group)
       await reload()

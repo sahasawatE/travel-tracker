@@ -19,18 +19,19 @@ type Props = {
   local: Group[]
   backup: BackupProps
   say: (text: string) => void
+  fail: (group?: string, text?: string) => void // told on the map too
   onSignOut: () => void
 }
 /** The screens that only a person who is signed in can open. */
-export function InAccount({ path, data, local, backup: file, say, onSignOut }: Props) {
+export function InAccount({ path, data, local, backup: file, say, fail, onSignOut }: Props) {
   const backup = { ...file, about: 'ไฟล์มีทุกทริปที่เห็นในบัญชีนี้ แต่ไม่มีรูป นำเข้าได้ในเครื่องที่ไม่ได้เข้าสู่ระบบ' }
   const me = data.me!, book = data.book!, still = stillOnDevice(data)
   if (path === movePath) return <MoveTrips me={me} local={local} trips={data.onDevice!.trips} recount={data.onDevice!.refresh} />
   if (path === accountPath) return <Account me={me} groups={book.groups} onDevice={still} onMove={toMove} backup={backup} onSignOut={onSignOut} />
-  if (path === '/g/new') return <NewGroup say={say} />
+  if (path === '/g/new') return <NewGroup say={say} fail={fail} />
   const group = book.groups.find(g => groupPath(g.id) === path)
   if (!group) return <NoGroup key={path} trouble={!!data.trouble} />
-  return <GroupPage key={path} {...{ me, group, book, backup, say }} joined={hasArrived(group.id) && (
+  return <GroupPage key={path} {...{ me, group, book, backup, say, fail }} joined={hasArrived(group.id) && (
     <div className="still">
       <p role="status">เข้ากลุ่มแล้ว ทริปของกลุ่มอยู่บนแผนที่ของคุณด้วย</p>
       {still && <>
