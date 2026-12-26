@@ -3,8 +3,10 @@ import * as account from './data/account.ts'
 import type { AccountTrip, Book, Failure } from './data/account.ts'
 import type { Group } from './data/groups.ts'
 import { forDevice } from './data/move.ts'
+import * as photos from './data/photos.ts'
 import { accountPath, movePath } from './nav.ts'
 import { arrived, BOOK, follow, forget, never, NO_ANSWER, REFUSED, type Saved, set, state, TOLD, USER } from './useTrips.ts'
+import { drop, load, pause, photosShown } from './uploads.ts'
 
 // What the page does with the account of the person signed in. Part of what only such a person needs; useTrips.ts keeps the state.
 
@@ -98,7 +100,7 @@ export async function ask<T, R>(job: (code: typeof account) => Promise<T>, what:
     const why = wordOf(e), refusals: Partial<Record<Failure, string>> = account.REFUSALS[what]
     if (why === 'signed-out') set({ ...state, trouble: why })
     if (why === 'denied') forget(BOOK) // it may hold what this person may not see any more
-    if (why === 'earlier' || why === 'changed' || why === 'gone' || why === 'denied') await reread()
+    if (why === 'earlier' || why === 'changed' || why === 'half' || why === 'gone' || why === 'denied') await reread()
     if (late()) return never
     if (why === 'denied' && state.trouble) set({ ...state, book: undefined })
     return refusals[why] ?? NO_ANSWER
@@ -131,7 +133,13 @@ export const add = (trip: Parameters<typeof account.saveNew>[0], onUsed: () => v
   throw e
 }), 'save', row => saved(row, trips => [...trips.filter(t => t.id !== row.id), row]))
 export const edit = (trip: Parameters<typeof account.saveEdit>[0], seen: AccountTrip) => ask(code => code.saveEdit(trip, seen), 'save', row => saved(row, trips => trips.map(t => (t.id === row.id ? row : t))))
-export const removeTrip = (seen: AccountTrip) => ask(code => code.remove(seen, seen), 'remove', () => saved(seen, trips => trips.filter(t => t.id !== seen.id)))
+export async function removeTrip(seen: AccountTrip) {
+  pause(seen.id)
+  const answer = await ask(() => photos.removeTrip(seen, photosShown(seen.id)), 'remove', () => saved(seen, trips => trips.filter(t => t.id !== seen.id)))
+  if (typeof answer === 'string') void load(seen.id) // some may be gone, or new
+  else drop(seen.id)
+  return answer
+}
 
 /** For a backup file. */
 export const contentsOf = (book: Book) => ({ trips: forDevice(book.trips, book.groups), unreadable: book.unreadable })

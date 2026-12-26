@@ -1,5 +1,5 @@
 #:schema https://supabase.com/schemas/config/v1.json
-# The local stack only: database, auth and rest. https://supabase.com/docs/guides/local-development/cli/config
+# The local stack only: database, auth, rest and storage. https://supabase.com/docs/guides/local-development/cli/config
 project_id = "trip-tracker"
 
 [api]
@@ -40,7 +40,7 @@ enabled = false
 enabled = false
 
 [storage]
-enabled = false
+enabled = true
 
 [edge_runtime]
 enabled = false

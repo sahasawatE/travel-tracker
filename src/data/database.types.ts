@@ -71,6 +71,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"photos": {
+                  Row: {
+                    "created_at": string,"height": number,"id": string,"trip_id": string,"uploaded_by": string | null,"width": number,"uploaded": boolean | null
+                  }
+                  ComputedFields: "uploaded"
+                  Insert: {
+                    "created_at"?: string,"height": number,"id": string,"trip_id": string,"uploaded_by"?: string | null,"width": number
+                  }
+                  Update: {
+                    "created_at"?: string,"height"?: number,"id"?: string,"trip_id"?: string,"uploaded_by"?: string | null,"width"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "photos_trip_id_fkey"
+      columns: ["trip_id"]
+isOneToOne: false
+      referencedRelation: "trips"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "photos_uploaded_by_fkey"
+      columns: ["uploaded_by"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"profiles": {
                   Row: {
                     "id": string,"name": string
@@ -160,6 +186,9 @@ isOneToOne: false
                            },
 "revoke_invites":
 { Args: { "group_id": string }; Returns: undefined
+                           },
+"uploaded":
+{ Args: { "photo": Omit<Database["public"]['Tables']["photos"]['Row'], Database["public"]['Tables']["photos"]['ComputedFields']> }; Returns: boolean
                            }
           }
           Enums: {

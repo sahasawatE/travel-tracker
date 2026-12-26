@@ -120,7 +120,7 @@ from unnest(array['owner', 'member', 'outsider', 'removed', 'anon']) who, (value
   ('groups', $$insert into public.groups (name, color, private, owner) values ('x', 'sky', false, %s)$$)
 ) v(tab, sql);
 select is(pg_temp.try(who, 'truncate public.' || tab || ' cascade'), '42501 permission denied for table ' || tab, format('%s: no truncate for %s', tab, who))
-  from unnest(array['owner', 'anon']) who, unnest(array['profiles', 'groups', 'members', 'invites', 'trips']) tab;
+  from unnest(array['owner', 'anon']) who, unnest(array['profiles', 'groups', 'members', 'invites', 'trips', 'photos']) tab;
 select is(pg_temp.try('anon', sql), '42501 permission denied for table ' || tab, 'signed out: ' || sql) from (values
   ('profiles', $$update public.profiles set name = 'x'$$), ('groups', $$update public.groups set name = 'x'$$), ('groups', 'delete from public.groups'),
   ('trips', $$update public.trips set title = 'x'$$), ('trips', 'delete from public.trips')) v(tab, sql);
@@ -311,7 +311,7 @@ select matches(pg_temp.try('anon', sql), '^42501 permission denied for (function
   'select public.count_invites({fam})', $$select public.invited_to('live')$$, 'select public.delete_group({fam}, null, null)',
   'select private.is_member({fam})', 'select private.is_owner({fam})', 'select private.delete_account({member})']) sql;
 select is(pg_temp.try(who, format('select private.%s', f)), '42501 permission denied for function ' || split_part(f, '(', 1), format('%s cannot call %s', who, f))
-  from unnest(array['owner', 'member', 'outsider']) who, unnest(array['delete_account({member})', 'make_account({member})', 'new_account()', 'trip_changed()', 'check_trip_limit()', 'clean_names()', $$clean_name('x')$$, $$given_name('{}')$$]) f;
+  from unnest(array['owner', 'member', 'outsider']) who, unnest(array['delete_account({member})', 'make_account({member})', 'new_account()', 'trip_changed()', 'check_trip_limit()', 'check_photo_limit()', 'file_added()', 'photo_deleted()', 'clean_names()', $$clean_name('x')$$, $$given_name('{}')$$]) f;
 -- tables of the caller's own must not stand in for the real ones
 select is(pg_temp.ask('outsider', $$create temp table members as select {fam} as group_id, {outsider} as user_id; create temp table groups as select {fam} as id, {outsider} as owner, false as private;
   set local search_path = pg_temp, public; select private.is_member({fam}) or private.is_owner({fam}) or exists (select 1 from public.trips where group_id = {fam})$$), 'false', 'search_path: no way in');
@@ -399,6 +399,62 @@ select is(pg_temp.try(who, sql), '42501 permission denied for ' || what, format(
   ('owner', 'update private.allowed_emails set email = ''x@example.test''', 'table allowed_emails'), ('owner', 'delete from private.allowed_emails', 'table allowed_emails'), ('owner', 'select private.allow_listed(''{}'')', 'function allow_listed'),
   ('anon', 'select 1 from private.allowed_emails', 'schema private'), ('anon', 'select private.allow_listed(''{}'')', 'schema private')) v(who, sql, what);
 
+-- ---------- photos: whoever reads the trip sees them, whoever may change it adds and removes them
+insert into ids select k, gen_random_uuid() from unnest(array['p_owner', 'p_member', 'p_removed', 'p_other', 'p_private', 'p_new']) k;
+create function pg_temp.photo(trip text, by_whom text, extra text default '', id text default 'p_new') returns text language sql as $$
+  select format('insert into public.photos (id, trip_id, uploaded_by, width, height) values ({%s}, {%s}, {%s}, 1600, 1200) %s', id, trip, by_whom, extra)
+$$;
+do $$ begin execute pg_temp.fill((select string_agg(pg_temp.photo(t, u, '', p), ';') from (values ('p_owner', 'owner_trip', 'owner'), ('p_member', 'member_trip', 'member'), ('p_removed', 'removed_trip', 'removed'), ('p_other', 'other_trip', 'outsider'), ('p_private', 'private_trip', 'owner')) v(p, t, u))); end $$;
+select is(pg_temp.ask(who, 'select count(*) from public.photos'), n, 'photos: those of the trips that they see, for ' || who) from (values ('owner', '4'), ('member', '3'), ('second', '3'), ('outsider', '1'), ('removed', '0')) v(who, n);
+select is(pg_temp.try('anon', sql), '42501 permission denied for table photos', 'photos: signed out: ' || sql) from unnest(array['select 1 from public.photos', 'delete from public.photos', 'insert into public.photos (id) values ({p_new})']) sql;
+-- who may change a trip under the policies of trips, one by one: a photo follows exactly that
+create temp table rights as select who, trip, pg_temp.try(who, format('update public.trips set title = title where id = {%s}', trip)) as may
+  from unnest(array['owner', 'member', 'second', 'outsider', 'removed']) who, unnest(array['owner_trip', 'member_trip', 'removed_trip', 'other_trip', 'private_trip']) trip;
+select is((select string_agg(who || ' ' || trip, ', ' order by who, trip) from rights where may = '1'), 'member member_trip, outsider other_trip, owner member_trip, owner owner_trip, owner private_trip, owner removed_trip', 'photos: who may change which trip');
+select is(pg_temp.try(who, pg_temp.photo(trip, who)), case may when '1' then '1' else '42501 new row violates row-level security policy for table "photos"' end, format('photos: %s adds to %s: %s', who, trip, may)) from rights;
+select is(pg_temp.try(who, format('delete from public.photos where trip_id = {%s}', trip)), may, format('photos: %s removes from %s: %s', who, trip, may)) from rights;
+select is(pg_temp.try('owner', pg_temp.photo('owner_trip', 'member')), '42501 new row violates row-level security policy for table "photos"', 'photos: nobody adds one in the name of another');
+select is(pg_temp.try('owner', 'update public.photos set trip_id = {member_trip}'), '42501 permission denied for table photos', 'photos: none is moved to another trip');
+select is(pg_temp.try('owner', pg_temp.photo('owner_trip', 'owner', 'on conflict (id) do nothing', 'p_owner')), '0', 'photos: a repeated one adds nothing');
+select matches(pg_temp.try('owner', replace(pg_temp.photo('owner_trip', 'owner'), '1200)', n || ')')), '^23514', 'photos: no side of ' || n) from unnest(array['0', '-1', '1601']) n;
+
+-- the files, as the storage server asks for its clients
+create function pg_temp.file(photo text, over text default '') returns text language sql as $$ select trip_id || '/' || id || over || '.jpg' from public.photos where id = pg_temp.id(photo) $$;
+create function pg_temp.upload(name text) returns text language sql as $$ select format('insert into storage.objects (bucket_id, name, owner, owner_id) values (''photos'', %L, auth.uid(), auth.uid())', name) $$;
+create function pg_temp.as_server(what text, sql text) returns text language sql as $$ select format('set local storage.operation = %L; set local storage.allow_delete_query = true; ', 'storage.object.' || what) || sql $$;
+select is(pg_temp.try('member', pg_temp.upload(pg_temp.file('p_member', over))), '1', 'files: the two of a photo') from unnest(array['', '-s']) over;
+select matches(pg_temp.try(who, pg_temp.upload(name)), '^42501', format('files: %s may not upload %s', who, name)) from (
+  select who, pg_temp.file(p) from (values ('owner', 'p_member'), ('second', 'p_member'), ('outsider', 'p_member'), ('removed', 'p_removed'), ('anon', 'p_member'), ('member', 'p_owner'), ('member', 'p_other'), ('member', 'p_private')) v(who, p)
+  union all select 'member', n from unnest(array['x.jpg', '', pg_temp.file('p_member', '-m'), pg_temp.file('p_member') || '.jpg', upper(pg_temp.file('p_member')), '/' || pg_temp.file('p_member'), 'a/' || pg_temp.file('p_member'), pg_temp.file('p_member') || E'\n',
+    pg_temp.id('owner_trip') || '/' || pg_temp.id('p_member') || '.jpg', pg_temp.id('member_trip') || '/' || pg_temp.id('p_new') || '.jpg', repeat('-', 36) || '/' || repeat('-', 36) || '.jpg']) n) v(who, name);
+insert into storage.objects (bucket_id, name, owner, owner_id) select 'photos', pg_temp.file(p, over), pg_temp.id('member'), pg_temp.id('member')::text from unnest(array['p_owner', 'p_member', 'p_removed', 'p_other', 'p_private']) p, unnest(array['', '-s']) over;
+create temp view files as select o.* from storage.objects o where o.bucket_id = 'photos' and o.name in (select pg_temp.file(key, over) from ids, unnest(array['', '-s']) over where key like 'p\_%');
+select is((select format('%s %s', count(*), count(owner) + count(owner_id)) from files), '10 0', 'files: do not keep who brought them');
+select matches(pg_temp.try('member', pg_temp.upload(pg_temp.file('p_member')) || $$ on conflict (bucket_id, name) do update set metadata = '{}'$$), '^42', 'files: none is written over');
+select is(pg_temp.try('member', 'update storage.objects set name = name'), '0', 'files: none is renamed');
+select is(pg_temp.ask(who, pg_temp.as_server('get_authenticated', 'select count(*) from storage.objects')), n, 'files: loaded by who sees the trip: ' || who) from (values ('owner', '8'), ('member', '6'), ('second', '6'), ('outsider', '2'), ('removed', '0'), ('anon', '0')) v(who, n);
+select is(pg_temp.ask('owner', pg_temp.as_server(what, 'select count(*) from storage.objects')), '0', 'files: no ' || what) from unnest(array['list', 'list_v2', 'sign', 'sign_many', 'copy', 'move', 'info_authenticated', 'delete']) what;
+select is(pg_temp.ask('owner', 'select count(*) from storage.objects'), '0', 'files: and nothing outside of the storage server');
+select is(pg_temp.try(who, pg_temp.as_server('delete_many', format('delete from storage.objects where name like %L', pg_temp.id(trip) || '/%'))), case may when '1' then '2' else '0' end, format('files: %s removes from %s: %s', who, trip, may)) from rights;
+
+select matches(pg_temp.try('owner', sql), '^23503 the files of this photo are still in the bucket', 'files: stay with their rows: ' || sql) from unnest(array['delete from public.photos where id = {p_owner}', 'delete from public.trips where id = {owner_trip}', 'delete from public.groups where id = {fam}', pg_temp.delete_fam('{owner_trip}, {member_trip}, {removed_trip}', '{owner}, {member}, {second}')]) sql;
+select is(pg_temp.ask('member', 'select string_agg(public.uploaded(p)::text, '','') from public.photos p'), 'true,true,true', 'uploaded: both files are there');
+set local storage.allow_delete_query = true;
+delete from storage.objects where bucket_id = 'photos' and name = pg_temp.file('p_member', '-s');
+select is(pg_temp.ask('second', 'select public.uploaded(p) from public.photos p where id = {p_member}'), 'false', 'uploaded: one of the files is missing');
+select matches(pg_temp.try('owner', 'delete from public.photos where id = {p_member}'), '^23503', 'files: one of two is enough to stay');
+delete from storage.objects where bucket_id = 'photos' and name in (select name from files);
+select is(pg_temp.try('owner', sql), '1', 'photos: without files they go along: ' || sql) from unnest(array['delete from public.photos where id = {p_removed}', 'delete from public.trips where id = {member_trip}', 'delete from public.groups where id = {fam}']) sql;
+
+create function pg_temp.many(trip text, n int) returns text language sql as $$ select format('insert into public.photos (id, trip_id, uploaded_by, width, height) select gen_random_uuid(), {%s}, {owner}, 1, 1 from generate_series(1, %s)', trip, n) $$;
+select is(pg_temp.try('owner', pg_temp.many('owner_trip', n)), answer, 'photos: ' || n || ' more on a trip that has one')
+  from (values (9, '9'), (10, 'PGRST {"code":"trip_photos_full","message":"trip has 10 photos"}')) v(n, answer);
+insert into public.photos (id, trip_id, uploaded_by, width, height) select gen_random_uuid(), t.id, pg_temp.id('owner'), 1, 1 from (select id from public.trips where group_id = pg_temp.id('lone') limit 29) t, generate_series(1, 10);
+select is(pg_temp.try('owner', pg_temp.many('member_trip', n)), answer, 'photos: ' || n || ' more for a person who has 292')
+  from (values (8, '8'), (9, 'PGRST {"code":"too_many_photos","message":"person has 300 photos"}')) v(n, answer);
+delete from public.photos where trip_id in (select id from public.trips where group_id = pg_temp.id('lone')) or id in (select id from ids);
+select is((select format('%s %s %s', public, file_size_limit, allowed_mime_types) from storage.buckets where id = 'photos'), 'f 1048576 {image/jpeg}', 'files: a private bucket with its limits');
+
 -- ---------- guards
 select is_empty($$select c.oid::regclass from pg_class c where c.relnamespace in ('public'::regnamespace, 'private'::regnamespace) and c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relrowsecurity$$, 'guard: every table has RLS, in private too');
 select is_empty($$select p.oid::regprocedure from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false)$$, 'guard: every security definer function has an empty search_path');
@@ -406,7 +462,7 @@ select is_empty($$select p.oid::regprocedure from pg_proc p, aclexplode(coalesce
 select is_empty($$select c.conrelid::regclass, c.conname from pg_constraint c where c.contype = 'f' and c.connamespace = 'public'::regnamespace
   and not exists (select 1 from pg_index i where i.indrelid = c.conrelid and i.indkey[0] = c.conkey[1])$$, 'guard: every foreign key has an index');
 -- The rest API gives the planner's estimate to whoever asks (Prefer: count=planned), and statistics put titles and group ids of others into it.
-analyze public.profiles, public.groups, public.members, public.invites, public.trips;
+analyze public.profiles, public.groups, public.members, public.invites, public.trips, public.photos;
 select is_empty($$select tablename, attname from pg_stats where schemaname = 'public'$$, 'guard: no statistics are kept of what people wrote');
 select is_empty($$select a.attrelid::regclass, a.attname from pg_attribute a join pg_class c on c.oid = a.attrelid where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'm') and a.attnum > 0 and not a.attisdropped and a.attstattarget is distinct from 0$$, 'guard: nor will be of a column added later');
 -- All that anyone but the owner may do, PUBLIC as well; whoever changes this list has to mean it. Of other schemas what a migration made there: the platform's own is owned by its roles.
@@ -427,12 +483,20 @@ select results_eq($$select v collate "C" from (
     'authenticated UPDATE profiles.name', 'authenticated UPDATE groups.name', 'authenticated UPDATE groups.color',
     'authenticated INSERT trips.source_id', 'authenticated INSERT trips.group_id', 'authenticated INSERT trips.created_by', 'authenticated INSERT trips.title', 'authenticated INSERT trips.tile_id', 'authenticated INSERT trips.start_on', 'authenticated INSERT trips.end_on', 'authenticated INSERT trips.people', 'authenticated INSERT trips.stops', 'authenticated INSERT trips.note',
     'authenticated UPDATE trips.group_id', 'authenticated UPDATE trips.title', 'authenticated UPDATE trips.tile_id', 'authenticated UPDATE trips.start_on', 'authenticated UPDATE trips.end_on', 'authenticated UPDATE trips.people', 'authenticated UPDATE trips.stops', 'authenticated UPDATE trips.note',
+    'authenticated SELECT photos', 'authenticated DELETE photos', 'authenticated INSERT photos.id', 'authenticated INSERT photos.trip_id', 'authenticated INSERT photos.uploaded_by', 'authenticated INSERT photos.width', 'authenticated INSERT photos.height',
+    'authenticated EXECUTE uploaded(photos)', 'authenticated EXECUTE private.may_change(uuid)', 'authenticated EXECUTE private.photo_of(text)',
     'supabase_auth_admin EXECUTE private.allow_listed(jsonb)']) v order by 1$$, 'guard: the grants are exactly these');
 select results_eq($$select v collate "C" from (select concat_ws(' | ', schemaname || '.' || tablename, policyname, permissive, cmd, roles::text, 'using ' || regexp_replace(qual, '\s+', ' ', 'g'), 'check ' || regexp_replace(with_check, '\s+', ' ', 'g')) from pg_policies) p(v) order by 1$$, $$select v collate "C" from unnest(array[
     'public.groups | members read | PERMISSIVE | SELECT | {authenticated} | using (id = ANY (ARRAY( SELECT m.group_id FROM members m WHERE (m.user_id = ( SELECT auth.uid() AS uid)))))',
     'public.groups | owner changes | PERMISSIVE | UPDATE | {authenticated} | using ((NOT private) AND private.is_owner(id)) | check ((NOT private) AND private.is_owner(id))',
     'public.groups | owner deletes | PERMISSIVE | DELETE | {authenticated} | using ((NOT private) AND private.is_owner(id))',
     'public.members | members read | PERMISSIVE | SELECT | {authenticated} | using private.is_member(group_id)',
+    'public.photos | who may change the trip adds | PERMISSIVE | INSERT | {authenticated} | check ((uploaded_by = ( SELECT auth.uid() AS uid)) AND private.may_change(trip_id))',
+    'public.photos | who may change the trip removes | PERMISSIVE | DELETE | {authenticated} | using private.may_change(trip_id)',
+    'public.photos | who reads the trip | PERMISSIVE | SELECT | {authenticated} | using (EXISTS ( SELECT 1 FROM trips t WHERE (t.id = photos.trip_id)))',
+    'storage.objects | photos: who has added the row | PERMISSIVE | INSERT | {authenticated} | check ((bucket_id = ''photos''::text) AND (EXISTS ( SELECT 1 FROM photos p WHERE ((p.id = private.photo_of(objects.name)) AND (p.uploaded_by = ( SELECT auth.uid() AS uid)) AND private.may_change(p.trip_id)))))',
+    'storage.objects | photos: who may change the trip | PERMISSIVE | DELETE | {authenticated} | using ((bucket_id = ''photos''::text) AND (EXISTS ( SELECT 1 FROM photos p WHERE ((p.id = private.photo_of(objects.name)) AND private.may_change(p.trip_id)))))',
+    'storage.objects | photos: who reads the trip | PERMISSIVE | SELECT | {authenticated} | using ((bucket_id = ''photos''::text) AND storage.allow_any_operation(ARRAY[''object.get_authenticated''::text, ''object.delete_many''::text]) AND (private.photo_of(name) IS NOT NULL))',
     'public.profiles | own and those of shared groups | PERMISSIVE | SELECT | {authenticated} | using ((id = ( SELECT auth.uid() AS uid)) OR (EXISTS ( SELECT 1 FROM members m WHERE (m.user_id = profiles.id))))',
     'public.profiles | own name | PERMISSIVE | UPDATE | {authenticated} | using (id = ( SELECT auth.uid() AS uid)) | check (id = ( SELECT auth.uid() AS uid))',
     'public.trips | creator or owner changes | PERMISSIVE | UPDATE | {authenticated} | using (((created_by = ( SELECT auth.uid() AS uid)) AND private.is_member(group_id)) OR private.is_owner(group_id)) | check (((created_by = ( SELECT auth.uid() AS uid)) AND private.is_member(group_id)) OR private.is_owner(group_id))',

@@ -22,6 +22,14 @@ async function call(who: Person | null, method: string, path: string, body?: unk
   const text = await res.text()
   return { status: res.status, body: text ? JSON.parse(text) : null }
 }
+const file = async (who: Person | null, method: string, path: string, body?: Blob | object, headers: Record<string, string> = {}) => { // of the storage server
+  const res = await fetch(`${API_URL}/storage/v1${path}`, {
+    method, body: body instanceof Blob || !body ? body as Blob | undefined : JSON.stringify(body),
+    headers: { apikey: PUBLISHABLE_KEY, 'Content-Type': body instanceof Blob ? body.type : 'application/json', ...(who && { Authorization: `Bearer ${who.token}` }), ...headers },
+  })
+  const text = await res.text()
+  return { status: res.status, text, ok: res.ok, cached: res.headers.get('cache-control') }
+}
 const rpc = (who: Person | null, name: string, args: object = {}) => call(who, 'POST', `/rest/v1/rpc/${name}`, args)
 
 async function signUp(name: string): Promise<Person> {
@@ -38,6 +46,20 @@ async function signUp(name: string): Promise<Person> {
 }
 const trip = (who: Person, group: string, source: string) =>
   ({ source_id: source, group_id: group, created_by: who.id, title: 'ทริป', tile_id: 'TH-10', start_on: '2026-01-01', end_on: '2026-01-02', people: [], stops: [], note: '' })
+const JPEG = new Blob([new Uint8Array(100)], { type: 'image/jpeg' }) // the server looks at the type only
+const reserve = (who: Person, tripId: string, id: string) => call(who, 'POST', '/rest/v1/photos', { id, trip_id: tripId, uploaded_by: who.id, width: 4, height: 3 })
+const both = (tripId: string, id: string) => [`${tripId}/${id}.jpg`, `${tripId}/${id}-s.jpg`]
+const upload = (who: Person | null, name: string, body = JPEG) => file(who, 'POST', `/object/photos/${name}`, body)
+const removeFiles = (who: Person | null, prefixes: string[]) => file(who, 'DELETE', '/object/photos', { prefixes })
+const newTrip = async (who: Person, g: string): Promise<string> => (await call(who, 'POST', '/rest/v1/trips', trip(who, g, crypto.randomUUID()))).body[0].id
+/** Row and files. */
+async function photo(who: Person, tripId: string): Promise<string> {
+  const id = crypto.randomUUID()
+  assert.equal((await reserve(who, tripId, id)).status, 201)
+  for (const name of both(tripId, id)) assert.equal((await upload(who, name)).status, 200)
+  return id
+}
+const filesOf = async (tripId: string) => Number(JSON.parse(await supabase('db', 'query', `select count(*) as n from storage.objects where bucket_id = 'photos' and name like '${tripId}/%'`, '-o', 'json')).rows?.[0].n)
 const refused = { status: 403, code: '42501' }
 const outcome = ({ status, body }: Answer) => ({ status, code: body?.code })
 
@@ -54,7 +76,7 @@ test('a member reads the group with its people and trips, an outsider nothing', 
   const path = `/rest/v1/groups?id=eq.${group}&select=name,members(profiles(name)),trips(title)&members.order=joined_at`
   assert.deepEqual((await call(member, 'GET', path)).body, [{ name: 'แก๊ง', members: [{ profiles: { name: 'owner' } }, { profiles: { name: 'member' } }], trips: [{ title: 'ทริป' }] }])
   assert.deepEqual((await call(outsider, 'GET', path)).body, [])
-  for (const table of ['groups', 'members', 'trips', 'profiles']) {
+  for (const table of ['groups', 'members', 'trips', 'profiles', 'photos']) {
     const seen = (await call(outsider, 'GET', `/rest/v1/${table}?select=*`)).body
     assert.ok(!JSON.stringify(seen).includes(group) && !JSON.stringify(seen).includes(owner.id), table)
     assert.deepEqual(outcome(await call(null, 'GET', `/rest/v1/${table}?select=*`)), { status: 401, code: '42501' })
@@ -159,7 +181,7 @@ test('the sign-in server asks the list before it makes an account, but not for o
 })
 
 test('what is not for clients cannot be called', async () => {
-  for (const name of ['new_account', 'trip_changed', 'check_trip_limit', 'clean_name', 'is_member', 'delete_account'])
+  for (const name of ['new_account', 'trip_changed', 'check_trip_limit', 'check_photo_limit', 'file_added', 'photo_deleted', 'may_change', 'photo_of', 'clean_name', 'is_member', 'delete_account'])
     assert.equal((await rpc(member, name, name === 'delete_account' ? { uid: owner.id } : {})).status, 404, name)
   assert.equal((await call(member, 'POST', '/rest/v1/rpc/delete_account', { uid: owner.id }, { 'Content-Profile': 'private' })).status, 406)
 })
@@ -192,6 +214,137 @@ for (const missing of ['private group', 'profile and private group']) {
     assert.deepEqual((await call(unlucky, 'GET', '/rest/v1/groups?select=name,private,members(profiles(name))')).body, [{ name: 'ส่วนตัว', private: true, members: [{ profiles: { name: 'unlucky' } }] }])
   })
 }
+
+// ---------- photos
+test('a photo is loaded by the group only, in no other way, and by a removed member no more', async () => {
+  const gone = await signUp('gone'), shared = (await rpc(owner, 'create_group', { name: 'x', color: 'sky' })).body.id
+  await rpc(gone, 'join_group', { token: (await rpc(owner, 'create_invite', { group_id: shared })).body })
+  const at = await newTrip(owner, shared), id = await photo(owner, at), [large, small] = both(at, id), load = (who: Person | null, name = large) => file(who, 'GET', `/object/authenticated/photos/${name}`)
+  for (const name of [large, small]) for (const who of [owner, gone]) assert.equal((await load(who, name)).status, 200)
+  assert.equal((await call(gone, 'GET', `/rest/v1/photos?select=id,uploaded&trip_id=eq.${at}`)).body[0].uploaded, true)
+  assert.equal((await rpc(owner, 'remove_member', { group_id: shared, user_id: gone.id })).status, 204)
+  for (const who of [gone, outsider, null]) {
+    assert.ok(!(await load(who)).ok)
+    assert.ok(!(await file(who, 'GET', `/object/public/photos/${large}`)).ok)
+    assert.ok(!(await upload(who, `${at}/${crypto.randomUUID()}.jpg`)).ok)
+    assert.deepEqual((await removeFiles(who, [large, small])).text, '[]')
+  }
+  for (const [path, body] of [['/object/sign/photos/' + large, { expiresIn: 60 }], ['/object/sign/photos', { expiresIn: 60, paths: [large] }], ['/object/list/photos', { prefix: at }], ['/object/list-v2/photos', { prefix: at }], ['/object/copy', { bucketId: 'photos', sourceKey: large, destinationKey: `${at}/x.jpg` }], ['/object/move', { bucketId: 'photos', sourceKey: large, destinationKey: `${at}/x.jpg` }]] as const) {
+    const { ok, text } = await file(owner, 'POST', path, body)
+    assert.ok(!ok || !text.includes(id) || text.includes('"signedURL":null'), `${path}: ${text}`)
+  }
+  assert.equal(await filesOf(at), 2)
+})
+
+test('nothing is written over, nothing but a JPEG of 1 MB arrives, and nothing without its row', async () => {
+  const at = await newTrip(owner, group), id = await photo(owner, at), [large] = both(at, id)
+  const again = await upload(owner, large)
+  assert.ok(!again.ok && again.text.includes('Duplicate'), again.text)
+  assert.ok(!(await file(owner, 'PUT', `/object/photos/${large}`, JPEG)).ok)
+  assert.ok(!(await file(owner, 'POST', `/object/photos/${large}`, JPEG, { 'x-upsert': 'true' })).ok)
+  const next = crypto.randomUUID(), [free] = both(at, next)
+  assert.ok(!(await upload(owner, free)).ok)
+  await reserve(owner, at, next)
+  assert.ok(!(await upload(member, free)).ok)
+  assert.ok(!(await upload(owner, free, new Blob(['x'], { type: 'image/png' }))).ok)
+  assert.ok(!(await upload(owner, free, new Blob([new Uint8Array(1048577)], { type: 'image/jpeg' }))).ok)
+  assert.ok((await upload(owner, free, new Blob([new Uint8Array(1048576)], { type: 'image/jpeg' }))).ok)
+  assert.equal(await filesOf(at), 3)
+})
+
+test('the limits of photos hold when uploads arrive at once', async () => {
+  const busy = await signUp('busy'), at = await newTrip(busy, busy.home)
+  const rows = await Promise.all(Array.from({ length: 25 }, () => reserve(busy, at, crypto.randomUUID())))
+  assert.equal(rows.filter(a => a.status === 201).length, 10)
+  assert.ok(rows.every(a => a.status === 201 || (a.status === 409 && a.body.code === 'trip_photos_full')), JSON.stringify(rows))
+  const trips = await Promise.all(Array.from({ length: 31 }, () => newTrip(busy, busy.home)))
+  for (const t of trips.slice(0, 28)) assert.equal((await call(busy, 'POST', '/rest/v1/photos', Array.from({ length: 10 }, () => ({ id: crypto.randomUUID(), trip_id: t, uploaded_by: busy.id, width: 1, height: 1 })))).status, 201)
+  const last = await Promise.all(trips.slice(28).flatMap(t => Array.from({ length: 9 }, () => reserve(busy, t, crypto.randomUUID()))))
+  assert.equal(last.filter(a => a.status === 201).length, 10)
+  assert.ok(last.every(a => a.status === 201 || (a.status === 409 && a.body.code === 'too_many_photos')), JSON.stringify(last))
+})
+
+test('a trip that moves to another group while a photo is on its way takes it along, and the rights are those of its new group', async () => {
+  const other = (await rpc(member, 'create_group', { name: 'x', color: 'sky' })).body.id, at = await newTrip(member, group), mine = crypto.randomUUID(), theirs = crypto.randomUUID()
+  await reserve(member, at, mine)
+  await reserve(owner, at, theirs) // of a group mate, who may change every trip there
+  assert.ok((await upload(member, both(at, mine)[0])).ok)
+  assert.equal((await call(member, 'PATCH', `/rest/v1/trips?id=eq.${at}`, { group_id: other })).body.length, 1)
+  assert.ok((await upload(member, both(at, mine)[1])).ok)
+  assert.ok(!(await upload(owner, both(at, theirs)[0])).ok)
+  assert.ok(!(await file(owner, 'GET', `/object/authenticated/photos/${both(at, mine)[0]}`)).ok)
+  assert.deepEqual((await call(member, 'GET', `/rest/v1/photos?select=id,uploaded&trip_id=eq.${at}&order=created_at`)).body, [{ id: mine, uploaded: true }, { id: theirs, uploaded: false }])
+  assert.equal((await call(member, 'DELETE', `/rest/v1/photos?id=eq.${theirs}`)).body.length, 1) // what never came
+})
+
+test('photo, trip and group are deleted files first, also what came half and what came from people who are gone, and a repeat goes on where the last one stopped', async () => {
+  const [boss, left, deleted] = await Promise.all(['boss', 'left', 'deleted'].map(signUp)), shared = (await rpc(boss, 'create_group', { name: 'x', color: 'sky' })).body.id
+  for (const who of [left, deleted]) await rpc(who, 'join_group', { token: (await rpc(boss, 'create_invite', { group_id: shared })).body })
+  const trips = await Promise.all([left, deleted, boss, boss].map(who => newTrip(who, shared))), photos = await Promise.all([left, deleted, boss, boss].map((who, n) => photo(who, trips[n])))
+  const half = crypto.randomUUID(), none = crypto.randomUUID()
+  for (const id of [half, none]) await reserve(left, trips[0], id)
+  await upload(left, both(trips[0], half)[1])
+  await rpc(left, 'remove_member', { group_id: shared, user_id: left.id })
+  await sql(`select private.delete_account('${deleted.id}')`) // photos in a group of others stay with their trips
+  assert.deepEqual((await call(boss, 'GET', `/rest/v1/photos?select=uploaded_by,uploaded&trip_id=eq.${trips[1]}`)).body, [{ uploaded_by: null, uploaded: true }])
+
+  const drop = (id: string) => call(boss, 'DELETE', `/rest/v1/photos?id=eq.${id}`)
+  assert.equal((await drop(none)).body.length, 1)
+  assert.deepEqual(outcome(await drop(half)), { status: 409, code: '23503' })
+  for (const [n, id] of [[0, half], [1, photos[1]]] as const) {
+    assert.ok((await removeFiles(boss, both(trips[n], id))).ok)
+    assert.ok((await removeFiles(boss, both(trips[n], id))).ok) // again, with nothing there
+    assert.equal((await drop(id)).body.length, 1)
+  }
+
+  const dropTrip = () => call(boss, 'DELETE', `/rest/v1/trips?id=eq.${trips[2]}`)
+  assert.deepEqual(outcome(await dropTrip()), { status: 409, code: '23503' })
+  await removeFiles(boss, both(trips[2], photos[2]).slice(0, 1)) // and then the connection was lost
+  assert.deepEqual(outcome(await dropTrip()), { status: 409, code: '23503' })
+  await removeFiles(boss, both(trips[2], photos[2]))
+  assert.equal((await dropTrip()).body.length, 1)
+
+  const rest = [trips[0], trips[1], trips[3]], dropGroup = () => rpc(boss, 'delete_group', { group_id: shared, trips: rest, people: [boss.id] })
+  assert.deepEqual(outcome(await dropGroup()), { status: 409, code: '23503' })
+  await removeFiles(boss, [...both(trips[0], photos[0]), ...both(trips[3], photos[3])])
+  assert.equal((await dropGroup()).body, true)
+  for (const t of trips) assert.equal(await filesOf(t), 0)
+})
+
+test('whoever uploads while the trip is being deleted: either the photo or the deletion, and never a file without its trip', async () => {
+  let deletions = 0, start = 30 // ms that the upload is ahead: kept where either may win
+  for (let round = 0; round < 24; round++) {
+    const at = await newTrip(owner, group), id = crypto.randomUUID()
+    await reserve(owner, at, id)
+    const [came, went] = await Promise.all([Promise.all(both(at, id).map(name => upload(owner, name))), new Promise(resolve => setTimeout(resolve, start)).then(() => call(owner, 'DELETE', `/rest/v1/trips?id=eq.${at}`))])
+    assert.ok(went.status === 200 || went.body.code === '23503', JSON.stringify(went))
+    assert.ok(came.every(a => a.status < 500), JSON.stringify(came))
+    assert.equal(await filesOf(at), went.status === 200 ? 0 : came.filter(a => a.ok).length)
+    if (went.status === 200) {
+      deletions++
+      start += 4
+    } else { // it can be repeated to its end
+      start = Math.max(start - 4, 0)
+      await removeFiles(owner, both(at, id))
+      assert.equal((await call(owner, 'DELETE', `/rest/v1/trips?id=eq.${at}`)).body.length, 1)
+    }
+  }
+  assert.ok(deletions > 0 && deletions < 24, `${deletions}`) // both have been seen
+})
+
+test('an account with photos in its own trips is deleted once their folders are, also when a photo comes in between', async () => {
+  const leaving = await signUp('leaving'), at = await newTrip(leaving, leaving.home), id = await photo(leaving, at), deletion = () => sql(`select private.delete_account('${leaving.id}')`).catch(e => { throw e.stdout + e.stderr })
+  await assert.rejects(deletion(), (e: string) => e.includes('the files of this photo are still in the bucket photos'))
+  assert.equal((await call(leaving, 'GET', '/rest/v1/trips?select=id')).body.length, 1) // nothing was done
+  const asDashboard = (prefixes: string[]) => file({ token: SECRET_KEY } as Person, 'DELETE', '/object/photos', { prefixes }, { apikey: SECRET_KEY })
+  assert.ok((await asDashboard(both(at, id))).ok)
+  const late = await photo(leaving, at)
+  await assert.rejects(deletion(), (e: string) => e.includes('the files of this photo are still in the bucket photos'))
+  assert.ok((await asDashboard(both(at, late))).ok)
+  await deletion()
+  assert.ok(!(await upload(leaving, both(at, late)[0])).ok)
+  assert.equal(await filesOf(at), 0)
+})
 
 test('an account is deleted while its person and the others keep saving', async () => {
   const [leaving, staying] = await Promise.all(['leaving', 'staying'].map(signUp))

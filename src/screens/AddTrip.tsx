@@ -86,12 +86,13 @@ type FormProps = Common & {
   onSignIn?: () => void // nothing can be saved before
   saving?: boolean // it was pressed before the form was left and opened again
   note?: ReactNode // what became of it
+  photos?: ReactNode
   me?: Me // not to be offered as company
   onRestart?: () => void // the draft was left here earlier; back to the trip as it is stored
 }
 
 /** Step 2: everything else. */
-export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, onChange, onPlace, onSave, onSignIn, saving = false, note, me, onRestart, onClose }: FormProps) {
+export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, onChange, onPlace, onSave, onSignIn, saving = false, note, photos, me, onRestart, onClose }: FormProps) {
   const [tried, setTried] = useState(false) // from then on errors come and go while typing
   const [failure, setFailure] = useState<string | null>(null)
   const [waits, setWaits] = useState(false), busy = waits || saving
@@ -207,6 +208,7 @@ export function TripForm({ tileId, trips, seen, waiting, draft, groups, group, o
             <label htmlFor={`${id}note`}>บันทึก</label>
             <textarea id={`${id}note`} rows={2} maxLength={MAX.note} value={draft.note} onChange={e => set({ note: e.target.value })} />
           </div>
+          {photos}
         </div>
         <div className="save">
           {failure && <p className="error" role="alert">{failure}</p>}

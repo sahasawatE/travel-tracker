@@ -7,6 +7,7 @@ import { Account } from './Account.tsx'
 import type { BackupProps } from './Backup.tsx'
 import { GroupPage, NewGroup, NoGroup } from './GroupPage.tsx'
 import { MoveTrips } from './MoveTrips.tsx'
+import { UploadNotices } from './Photos.tsx'
 import { Close, Notice } from './pieces.tsx'
 
 const toMove = () => go(movePath, '#move')
@@ -22,7 +23,7 @@ type Props = {
 }
 /** The screens that only a person who is signed in can open. */
 export function InAccount({ path, data, local, backup: file, say, onSignOut }: Props) {
-  const backup = { ...file, about: 'ไฟล์มีทุกทริปที่เห็นในบัญชีนี้ นำเข้าได้ในเครื่องที่ไม่ได้เข้าสู่ระบบ' }
+  const backup = { ...file, about: 'ไฟล์มีทุกทริปที่เห็นในบัญชีนี้ แต่ไม่มีรูป นำเข้าได้ในเครื่องที่ไม่ได้เข้าสู่ระบบ' }
   const me = data.me!, book = data.book!, still = stillOnDevice(data)
   if (path === movePath) return <MoveTrips me={me} local={local} trips={data.onDevice!.trips} recount={data.onDevice!.refresh} />
   if (path === accountPath) return <Account me={me} groups={book.groups} onDevice={still} onMove={toMove} backup={backup} onSignOut={onSignOut} />
@@ -44,6 +45,7 @@ export function InAccount({ path, data, local, backup: file, say, onSignOut }: P
 export function Notices({ data, toSignIn, toTitle }: { data: Trips; toSignIn?: () => void; toTitle: (change: () => void) => void }) {
   const still = stillOnDevice(data)
   return <>
+    <UploadNotices trips={data.trips} />
     {toSignIn && <Notice text={data.waiting ?? 'หมดเวลาเข้าสู่ระบบแล้ว ข้อมูลที่เห็นอาจไม่ใช่ล่าสุด'} action="เข้าสู่ระบบอีกครั้ง" id="sign-in" onAction={toSignIn} />}
     {!!data.book?.unreadable.length && <p className="notice">อ่าน {data.book.unreadable.length} รายการในบัญชีไม่ได้ ข้อมูลยังเก็บอยู่ในบัญชี</p>}
     {still && !data.told && <Notice text={still} action="ย้ายขึ้นบัญชี" id="move" onAction={toMove} onClose={() => toTitle(onTold)} />}

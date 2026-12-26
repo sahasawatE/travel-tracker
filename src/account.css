@@ -209,6 +209,193 @@
   white-space: nowrap;
 }
 
+/* ---------- photos */
+.photos [hidden] { /* .field shows every input */
+  display: none;
+}
+
+.photos ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.photos ul:empty,
+.photos [role='status']:empty {
+  display: none;
+}
+
+.photos li {
+  position: relative;
+  aspect-ratio: 1;
+}
+
+.photos li img,
+.picture,
+.photos .no-picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+}
+
+.photos li img {
+  object-fit: cover;
+}
+
+.picture {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.photos .no-picture {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 4px;
+  background: var(--tint);
+  color: var(--mute);
+  font-size: 13px;
+  text-align: center;
+}
+
+.photos .plain {
+  padding: 0 8px;
+}
+
+.photos .waiting img {
+  opacity: 0.5;
+}
+
+.take-back {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.take-back span {
+  display: block;
+  width: 28px;
+  margin: 0 4px 12px auto;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.photos progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--sea);
+}
+
+.photos .second,
+.photos .error {
+  margin-top: 8px;
+}
+
+.photos .actions {
+  margin-top: 8px;
+}
+
+.photos .actions > * {
+  flex: 1;
+  margin: 0;
+}
+
+.choose-photos {
+  width: 100%;
+}
+
+.screen .viewer {
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  border-radius: 0;
+  background: var(--ink);
+  color: #fff;
+}
+
+.viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.viewer::backdrop {
+  background: var(--ink);
+}
+
+.viewer :is(header, footer) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 60px;
+  padding: 8px 12px;
+}
+
+.viewer header p {
+  font-weight: 600;
+}
+
+.viewer header .close {
+  position: static;
+  display: grid;
+}
+
+.viewer > img,
+.viewer > .no-picture {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.viewer > .no-picture {
+  display: grid;
+  height: auto;
+  place-content: center;
+  background: none;
+  color: #fff;
+  font-size: 16px;
+}
+
+.viewer footer > button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1.5px solid #fff;
+  border-radius: 10px;
+  background: none;
+  color: #fff;
+  font-weight: 600;
+}
+
+.viewer footer > button > span {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.viewer footer > button[aria-disabled='true'] {
+  border-color: #8a93c4;
+  color: #8a93c4;
+}
+
+.viewer button:focus-visible {
+  outline-color: #fff;
+}
+
 /* ---------- above every screen */
 .shut {
   position: fixed;

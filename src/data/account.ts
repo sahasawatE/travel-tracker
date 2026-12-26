@@ -11,8 +11,8 @@ import { isTrip, type Trip } from './trips.ts'
 export type Me = { id: string; name: string }
 export type AccountTrip = Trip & { createdBy: string | null; updatedAt: string; sourceId: string } // sourceId: the id the device gave it before it was saved
 export type Book = { me: Me; groups: Group[]; trips: AccountTrip[]; unreadable: string[] } // unreadable: rows this version cannot show, as they came
-/** Why nothing came of it. offline: no answer, so a write may have arrived all the same. earlier: a trip is stored under this id, and this is another. */
-export type Failure = 'offline' | 'earlier' | 'changed' | 'gone' | 'denied' | 'signed-out' | 'full'
+/** Why nothing came of it. offline: no answer, so a write may have arrived all the same. earlier: a trip is stored under this id, and this is another. half: the photos are gone, and then it had changed. many: the person has as many photos as they may. */
+export type Failure = 'offline' | 'earlier' | 'changed' | 'half' | 'gone' | 'denied' | 'signed-out' | 'full' | 'many'
 
 const LATER = 'ถ้าเน็ตหลุดไปนาน อาจต้องรอถึงหนึ่งนาที' // auth-js renews no session for a minute after its tries have failed
 /** What the person reads. Here, because nobody who is not signed in needs it. */
@@ -29,8 +29,17 @@ export const REFUSALS = {
   remove: {
     offline: `ยังไม่รู้ว่าลบแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วลองลบอีกครั้ง ${LATER}`,
     changed: 'ยังไม่ได้ลบ ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว ดูฉบับล่าสุดก่อน',
+    half: 'ลบรูปแล้ว แต่ยังไม่ได้ลบทริป เพราะทริปเพิ่งถูกแก้ไขจากที่อื่น ดูฉบับล่าสุด แล้วลบอีกครั้งถ้ายังต้องการ',
     denied: 'ลบไม่ได้ บัญชีนี้ไม่มีสิทธิ์ลบทริปนี้แล้ว',
     'signed-out': 'ยังไม่ได้ลบ ต้องเข้าสู่ระบบอีกครั้งก่อน',
+  },
+  photo: {
+    offline: `เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง ${LATER}`,
+    changed: 'ยังไม่ได้ลบ รูปนี้เพิ่งอัปโหลดเสร็จ ลองอีกครั้ง',
+    denied: 'ทำไม่ได้ ทริปถูกลบแล้ว หรือบัญชีนี้ไม่มีสิทธิ์เปลี่ยนรูปของทริปนี้แล้ว',
+    'signed-out': 'ต้องเข้าสู่ระบบอีกครั้งก่อน',
+    full: 'ทริปนี้มีครบ 10 รูปแล้ว',
+    many: 'คุณใส่รูปครบ 300 รูปแล้ว ลบรูปเก่าก่อน',
   },
   rename: {
     offline: `เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง ${LATER}`,
@@ -47,6 +56,7 @@ export const REFUSALS = {
   group: {
     offline: `ยังไม่รู้ว่าเปลี่ยนแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ${LATER}`,
     changed: 'ยังไม่ได้ลบ ทริปหรือสมาชิกเพิ่งเปลี่ยนไป ดูจำนวนใหม่ แล้วพิมพ์ชื่อกลุ่มอีกครั้ง',
+    half: 'ลบรูปแล้ว แต่ยังไม่ได้ลบกลุ่ม เพราะทริปหรือสมาชิกเพิ่งเปลี่ยนไป ดูจำนวนใหม่ แล้วพิมพ์ชื่อกลุ่มอีกครั้ง',
     denied: 'ทำไม่ได้ กลุ่มนี้ไม่เปิดให้คุณทำรายการนี้ หรือใช้ชื่อนี้ไม่ได้',
     'signed-out': 'ยังไม่ได้เปลี่ยน ต้องเข้าสู่ระบบอีกครั้งก่อน',
   },
@@ -80,7 +90,7 @@ const patient: typeof fetch = async (input, init) => {
   const answer = await fetch(input, { ...init, signal: stop.signal })
   return answer.status === 540 || answer.status === 429 ? new Response(null, { status: 503 }) : answer
 }
-const client = createClient<Database>(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY, {
+export const client = createClient<Database>(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY, {
   auth: { storageKey: 'account.session', flowType: 'pkce', detectSessionInUrl: false },
   db: { retry: false },
   global: { fetch: patient },
@@ -100,12 +110,12 @@ export const onSignedOut = (listener: () => void) => void client.auth.onAuthStat
 
 // ---------- asking
 type Row = Omit<Database['public']['Tables']['trips']['Row'], 'created_at'>
-type Answer<T> = { data: T | null; error: { code: string } | null; status: number }
+type Answer<T> = { data: T | null; error: { code: string; message: string } | null; status: number }
 type Ask = <T>(request: () => { abortSignal: (signal: AbortSignal) => PromiseLike<Answer<T>> }) => Promise<T>
-const WORDS: unknown[] = ['offline', 'earlier', 'changed', 'gone', 'denied', 'signed-out', 'full'] satisfies Failure[]
+const WORDS: unknown[] = ['offline', 'earlier', 'changed', 'half', 'gone', 'denied', 'signed-out', 'full', 'many'] satisfies Failure[]
 
-/** Does job in 15 seconds or not at all, all of it as one person, and fails in one of the words. */
-async function within<T>(job: (ask: Ask, me: string) => Promise<T>): Promise<T> {
+/** Does job in time or not at all, all of it as one person, and fails in one of the words. */
+export async function within<T>(job: (ask: Ask, me: string) => Promise<T>, limit = LIMIT): Promise<T> {
   const stop = new AbortController(), me = who
   let timer
   try {
@@ -113,7 +123,7 @@ async function within<T>(job: (ask: Ask, me: string) => Promise<T>): Promise<T> 
       timer = setTimeout(() => {
         refuse('offline')
         stop.abort()
-      }, LIMIT)
+      }, limit)
     })])
   } catch (e) {
     throw WORDS.includes(e) ? e : 'offline'
@@ -141,7 +151,9 @@ async function send<T>(request: () => { abortSignal: (signal: AbortSignal) => Pr
     return data as T
   }
   if (status === 401) throw 'signed-out'
-  if (['group_full', 'too_many_groups', 'too_many_links'].includes(error.code)) throw 'full'
+  if (error.code === '23503' && error.message.startsWith('the files')) throw 'changed' // a photo has come since, see photo_deleted in supabase/migrations
+  if (error.code === 'too_many_photos') throw 'many'
+  if (['group_full', 'too_many_groups', 'too_many_links', 'trip_photos_full'].includes(error.code)) throw 'full'
   if (error.code === 'invite_not_found') throw 'gone'
   throw !status || status >= 500 || status === 408 || status === 429 ? 'offline' : 'denied' // a paused project answers 540
 }
@@ -263,7 +275,7 @@ export const rename = (name: string): Promise<string> => within(async (ask, me) 
 })
 
 /** For work of many requests: each goes out only while the page still shows the person it began with. */
-function asOne() {
+export function asOne() {
   const me = who, check = () => {
     if (who !== me) throw 'signed-out'
   }

@@ -1,4 +1,4 @@
-import { type MouseEvent, useRef, useState } from 'react'
+import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Group } from '../data/groups.ts'
 import { placeAndDates, type Trip } from '../data/trips.ts'
@@ -7,9 +7,9 @@ import { then } from '../useTrips.ts'
 import { chipColors } from './colors.ts'
 import { Back, Close, Face, Link, Meeple, Stack, WholeMap } from './pieces.tsx'
 
-type Props = { trip: Trip; group: Group; mayChange: boolean; onEdit: () => void; onDelete: () => string | null | Promise<string | null> } // why it was not deleted
+type Props = { trip: Trip; group: Group; mayChange: boolean; onEdit: () => void; onDelete: () => string | null | Promise<string | null>; photos?: ReactNode; along?: ReactNode } // onDelete: why it was not deleted. along: what is deleted with it
 
-export function TripView({ trip, group, mayChange, onEdit, onDelete }: Props) {
+export function TripView({ trip, group, mayChange, onEdit, onDelete, photos, along }: Props) {
   const { title, note, stops, people } = trip
   return (
     <div className="screen trip">
@@ -17,7 +17,7 @@ export function TripView({ trip, group, mayChange, onEdit, onDelete }: Props) {
       <WholeMap />
       <div className="free" />
       <article className="sheet">
-        {mayChange && <Menu title={title} onEdit={onEdit} onDelete={onDelete} />}
+        {mayChange && <Menu {...{ title, onEdit, onDelete, along }} />}
         <Close onClick={back} />
         <h1 tabIndex={-1}>{title}</h1>
         <p className="muted">{placeAndDates(trip)}</p>
@@ -42,13 +42,14 @@ export function TripView({ trip, group, mayChange, onEdit, onDelete }: Props) {
             <ul className="people">{people.map((name, i) => <li key={i}><Face name={name} /><span>{name}</span></li>)}</ul>
           </section>
         )}
+        {photos}
       </article>
     </div>
   )
 }
 
 /** What can be done with a trip. Modal dialogs, so that a tap beside one closes it and does not reach the map. */
-function Menu({ title, onEdit, onDelete }: Pick<Props, 'onEdit' | 'onDelete'> & { title: string }) {
+function Menu({ title, onEdit, onDelete, along }: Pick<Props, 'onEdit' | 'onDelete' | 'along'> & { title: string }) {
   const menu = useRef<HTMLDialogElement>(null), question = useRef<HTMLDialogElement>(null), cancel = useRef<HTMLButtonElement>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -83,7 +84,7 @@ function Menu({ title, onEdit, onDelete }: Pick<Props, 'onEdit' | 'onDelete'> & 
         <button type="button" onClick={() => menu.current!.close()}>ปิด</button>
       </dialog>
       <dialog ref={question} className="question" role="alertdialog" aria-labelledby="question" onCancel={e => busy && e.preventDefault()}>
-        <p id="question"><strong>ลบทริป "<bdi>{title}</bdi>" ใช่ไหม</strong> ลบแล้วเรียกคืนไม่ได้</p>
+        <p id="question"><strong>ลบทริป "<bdi>{title}</bdi>" ใช่ไหม</strong> {along}ลบแล้วเรียกคืนไม่ได้</p>
         {failure && <p className="error" role="alert">{failure}</p>}
         <div className="actions">
           <button ref={cancel} type="button" className="second" aria-disabled={busy} onClick={() => !busy && question.current!.close()}>ยกเลิก</button>

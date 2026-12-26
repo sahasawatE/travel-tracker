@@ -5,6 +5,7 @@ import { linkOf } from '../data/account.ts'
 import { cleanName } from '../data/clean.ts'
 import { dayOf } from '../data/draft.ts'
 import type { Group, Member } from '../data/groups.ts'
+import { removeGroup } from '../data/photos.ts'
 import { formatDates, visitedCount } from '../data/trips.ts'
 import type { ColorId } from '../map/render.ts'
 import { backTo, current, go, groupPath, leaveForMap } from '../nav.ts'
@@ -108,7 +109,7 @@ export function NoGroup({ trouble }: { trouble: boolean }) {
 }
 
 /** A button that asks before it acts. */
-function Asking({ label, name, className = 'second', title, text, action, onYes }: { label: string; name?: string; className?: string; title: ReactNode; text: ReactNode; action: string; onYes: () => Promise<string | null> }) {
+export function Asking({ label, name, className = 'second', title, text, action, onYes }: { label: string; name?: string; className?: string; title: ReactNode; text: ReactNode; action: string; onYes: () => Promise<string | null> }) {
   const dialog = useRef<HTMLDialogElement>(null), id = useId()
   const [failure, setFailure] = useState<string | null>(null), { busy, run } = useJob()
   function open() {
@@ -282,7 +283,7 @@ function Deletion({ group, trips, members, onDelete }: { group: Group; trips: st
     <details className="danger-zone">
       <summary>ลบกลุ่มนี้</summary>
       <form onSubmit={remove}>
-        <p>ลบกลุ่ม <bdi>{group.name}</bdi> พร้อม {trips.length} ทริปในกลุ่ม {people.length > 1 ? `สมาชิกทั้ง ${people.length} คนจะไม่เห็นทริปเหล่านี้อีก` : 'กลุ่มนี้มีคุณ 1 คน'} ลบแล้วเรียกคืนไม่ได้</p>
+        <p>ลบกลุ่ม <bdi>{group.name}</bdi> พร้อม {trips.length} ทริปในกลุ่มและรูปทั้งหมด {people.length > 1 ? `สมาชิกทั้ง ${people.length} คนจะไม่เห็นทริปเหล่านี้อีก` : 'กลุ่มนี้มีคุณ 1 คน'} ลบแล้วเรียกคืนไม่ได้</p>
         <div className="field">
           <label htmlFor={id}>พิมพ์ชื่อกลุ่ม <bdi>{group.name}</bdi> เพื่อยืนยัน</label>
           <input id={id} type="text" autoComplete="off" autoCapitalize="off" spellCheck={false} readOnly={busy} value={text} onChange={e => {
@@ -371,7 +372,7 @@ export function GroupPage({ me, group, book, joined, backup, say }: Props) {
         {mine && !group.private && <>
           <Links group={id} members={members?.length} />
           <Looks group={group} />
-          {members && <Deletion group={group} trips={all} members={members} onDelete={people => end(code => code.deleteGroup(id, all, people), `ลบกลุ่ม ${group.name} แล้ว`)} />}
+          {members && <Deletion group={group} trips={all} members={members} onDelete={people => end(() => removeGroup(id, all, people), `ลบกลุ่ม ${group.name} แล้ว`)} />}
         </>}
         {!mine && (
           <section className="leave">

@@ -33,7 +33,7 @@ function useSingleTaps(path: string) {
   useLayoutEffect(() => {
     shown.current = path
   }, [path])
-  const now = () => `${shown.current} ${document.querySelector('dialog[open]')?.className}`
+  const now = () => `${shown.current} ${[...document.querySelectorAll('dialog[open]')].at(-1)?.className}` // the last: one may lie on another
   const isSecond = useCallback((clicks = 1) => { // clicks: as the browser counts them
     const [first, second] = presses.current
     if (!second || first.on === now()) return false
@@ -182,6 +182,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
     setSent(undefined)
     setLate({ title: stands.title, text: 'บันทึกแล้ว' })
     setDraft(emptied)
+    code?.sendChosen(stands.id!)
   }
   const left = useRef(false) // the form, since saving was pressed
   useLayoutEffect(() => {
@@ -214,12 +215,13 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
         next.apply()
         unhide(trip.group)
         setSent(undefined)
+        code?.sendChosen(next.trip.id)
         setLate(here ? undefined : { title: trip.title, text: 'บันทึกแล้ว' })
         setDraft(here ? EMPTY : emptied)
         say(`วางทริป ${trip.title} ที่${placeName(trip.tileId)}แล้ว`)
         if (here) setDrop({ id: trip.tileId, color: group!.color, from: buildScene(next.trips.filter(t => t.id !== next.trip.id), on, groups)[trip.tileId] })
       }
-      if (here) leaveForMap(land)
+      if (here) leaveForMap(land, code?.hasChosen() ? tripPath(next.trip.id) : undefined) // there they show their progress
       else land()
       return null
     })
@@ -332,9 +334,13 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
     screen = editing
       ? <TripForm key={`${restarts} ${editedId}`} {...{ trips, seen, group, waiting, me, onClose, onPlace }} groups={isMine(editing.seen) ? groups : groups.filter(g => g.id === editing.seen.group)} onSignIn={toSignIn} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
           onRestart={editing.left ? onRestart : undefined} onChange={change => changeEdit(e => ({ ...e, draft: change(e.draft) }))} />
-      : <TripForm {...{ trips, draft, groups, group, waiting, saving, onSave, me, onClose, onPlace }} note={note} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
+      : <TripForm {...{ trips, draft, groups, group, waiting, saving, onSave, me, onClose, onPlace }} note={note} photos={me && code ? <code.PhotoField expired={expired} /> : PROJECT && source === 'device' && <p className="muted">เพิ่มรูปได้เมื่อเข้าสู่ระบบ ทริปในเครื่องนี้เก็บรูปไม่ได้</p>} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
   } else if (isList(path)) screen = <TripList {...filter} {...{ shown, backup }} />
-  else if (trip && visible.has(trip.group)) screen = <TripView key={trip.id} trip={trip} group={groupOf(trip, groups)} mayChange={isMine(trip) || groupOf(trip, groups).owner === me!.id} onEdit={() => onEdit(trip.id)} onDelete={() => onDelete(trip)} />
+  else if (trip && visible.has(trip.group)) {
+    const mayChange = isMine(trip) || groupOf(trip, groups).owner === me!.id
+    screen = <TripView key={trip.id} trip={trip} group={groupOf(trip, groups)} mayChange={mayChange} onEdit={() => onEdit(trip.id)} onDelete={() => onDelete(trip)}
+      {...(me && code && { photos: <code.Photos trip={trip} mayChange={mayChange} />, along: <code.PhotoCount trip={trip.id} /> })} />
+  }
   else if (trip) {
     screen = (
       <SmallSheet title={HIDDEN} text={<>อยู่ในกลุ่ม<bdi>{groupOf(trip, groups).name}</bdi>ที่ปิดไว้</>}>
