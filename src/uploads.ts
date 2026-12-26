@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { addPhoto, loadPhotos, MAX_PHOTOS, type Photo, removePhoto, shrink, type Shrunk } from './data/photos.ts'
 import { ask } from './session.ts'
+import { state } from './useTrips.ts'
 
 // The photos of each trip that this page knows, and those on their way. Only in memory: a page that is closed takes along what has not been sent, the trip is saved by then.
 
@@ -9,6 +10,7 @@ export const FORM = ''
 export type Item = Shrunk & { id: string; url: string } // url: of the small one, for this page
 export type Batch = {
   there?: Photo[] // in the account; none: not read yet
+  at?: number // which reading or change they are of
   trouble?: boolean // the last reading failed
   items: Item[] // not there yet
   preparing: number // chosen, not shrunk yet
@@ -87,7 +89,10 @@ async function start(trip: string) {
   const mine = person
   while (batch(trip).items.length && !batch(trip).failure) {
     const [item] = batch(trip).items
-    const failure = await ask(() => addPhoto({ id: item.id, trip }, item), 'photo', () => undefined)
+    const dropped = () => !!batch(trip).failure || !batch(trip).items.includes(item) || !state.book?.trips.some(t => t.id === trip) // or being deleted: see pause
+    const failure = await ask(() => addPhoto({ id: item.id, trip }, item).catch(e => {
+      throw e === 'denied' && dropped() ? 'gone' : e // the page did that itself: no reason to erase the copy of the other trips
+    }), 'photo', () => undefined)
     if (mine !== person) return
     if (failure) {
       put(trip, { failure })
@@ -116,9 +121,11 @@ export async function giveUp(trip: string) {
   for (const photo of photosShown(trip).filter(p => items.some(i => i.id === p.id))) await removeOne(photo)
 }
 
-export async function load(trip: string, quietly = false) {
-  const there = await ask(() => loadPhotos(trip), 'look', photos => ({ photos }))
-  if (typeof there !== 'string') put(trip, { there: there.photos, trouble: false })
+let turn = 0
+export async function load(trip: string, quietly = false): Promise<void> {
+  const at = ++turn, there = await ask(() => loadPhotos(trip), 'look', photos => ({ photos }))
+  if (at < (batch(trip).at ?? 0)) return load(trip, quietly) // from before what shows by now
+  if (typeof there !== 'string') put(trip, { there: there.photos, trouble: false, at })
   else if (!quietly) put(trip, { trouble: true })
 }
 /** In words: why it is not known to be done. */
@@ -127,7 +134,7 @@ export async function removeOne(photo: Photo): Promise<string | null> {
   if (why) {
     await load(trip)
     if (uploaded && !isWhole(photo)) put(trip, { left: why }) // the viewer that asked has closed, as there is no picture any more
-  } else put(trip, { there: photosShown(trip).filter(p => p.id !== id), left: undefined })
+  } else put(trip, { there: photosShown(trip).filter(p => p.id !== id), left: undefined, at: ++turn })
   return why
 }
 export const isWhole = ({ id, trip }: Photo) => photosShown(trip).some(p => p.id === id && p.uploaded)

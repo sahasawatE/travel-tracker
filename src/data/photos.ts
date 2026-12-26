@@ -51,7 +51,7 @@ const stored = <T>(job: (signal: AbortSignal) => PromiseLike<Stored<T>>) => () =
   async abortSignal(signal: AbortSignal) {
     const { data, error } = await job(signal)
     const status = Number(error?.statusCode) || error?.status || 0, denied = error?.code === 'AccessDenied', session = denied && /claim|signature|JWS/.test(error.message) // it calls a session that is over a missing right
-    return { data, error: error && { code: denied ? '42501' : '', message: error.message }, status: !error ? 200 : session ? 401 : status }
+    return { data, error: error && { code: denied ? '42501' : error.code === 'NoSuchKey' ? error.code : '', message: error.message }, status: !error ? 200 : session ? 401 : status }
   },
 })
 
@@ -94,8 +94,9 @@ async function removeWith(photos: Pick<Photo, 'id' | 'trip'>[], rest: () => Prom
 }
 /** Goes on where an earlier try has stopped. */
 export const removePhoto = (photo: Pick<Photo, 'id' | 'trip'>): Promise<void> => removeWith([photo], () => within(async ask => {
-  const find = () => ask(() => client.from('photos').select('id').eq('id', photo.id))
-  if (!(await ask(() => client.from('photos').delete().eq('id', photo.id).select('id'))).length && (await find()).length) throw 'denied'
+  if ((await ask(() => client.from('photos').delete().eq('id', photo.id).select('id'))).length) return
+  const there = await ask(() => client.from('photos').select('id').eq('id', photo.id)), trips = await ask(() => client.from('trips').select('id').eq('id', photo.trip))
+  if (there.length || !trips.length) throw 'denied' // whoever may not see the trip any more would not see the photo either
 }))
 
 const sameIds = (a: string[], b: string[]) => [...a].sort().join() === [...b].sort().join()

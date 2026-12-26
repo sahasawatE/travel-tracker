@@ -92,7 +92,17 @@ const toTitle = () => {
 export function Photos({ trip, mayChange }: { trip: Trip; mayChange: boolean }) {
   const { id, title } = trip, { there, trouble, items, preparing, done, failure } = useBatch(id)
   const shown = useSyncExternalStore(subscribe, opened), under = useRef<HTMLHeadingElement>(null)
-  useEffect(() => void load(id), [id])
+  useEffect(() => {
+    void load(id)
+    const onFront = () => { if (document.visibilityState === 'visible') void load(id, true) } // photos of others may have arrived
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) onFront() }
+    document.addEventListener('visibilitychange', onFront)
+    addEventListener('pageshow', onShow)
+    return () => {
+      document.removeEventListener('visibilitychange', onFront)
+      removeEventListener('pageshow', onShow)
+    }
+  }, [id])
   const known = there?.filter(p => !items.some(i => i.id === p.id)) ?? [], whole = known.filter(p => p.uploaded), list = [...whole, ...known.filter(p => !p.uploaded)]
   const n = (photo: Photo) => list.indexOf(photo) + 1
   async function remove(photo: Photo) {

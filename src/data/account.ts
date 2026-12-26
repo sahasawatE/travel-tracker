@@ -30,7 +30,7 @@ export const REFUSALS = {
   remove: {
     offline: `ยังไม่รู้ว่าลบแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วลองลบอีกครั้ง ${LATER}`,
     changed: 'ยังไม่ได้ลบ ทริปนี้ถูกแก้ไขจากที่อื่นแล้ว ดูฉบับล่าสุดก่อน',
-    half: 'ลบรูปแล้ว แต่ยังไม่ได้ลบทริป เพราะทริปเพิ่งถูกแก้ไขจากที่อื่น ดูฉบับล่าสุด แล้วลบอีกครั้งถ้ายังต้องการ',
+    half: 'ลบรูปแล้ว แต่ยังไม่ได้ลบทริป เพราะทริปหรือรูปเพิ่งเปลี่ยนไป ดูฉบับล่าสุด แล้วลบอีกครั้งถ้ายังต้องการ',
     partly: `ยังไม่รู้ว่าลบทริปแล้วหรือไม่ รูปอาจถูกลบไปแล้ว ตรวจอินเทอร์เน็ตแล้วลองลบอีกครั้ง ${LATER}`,
     denied: 'ลบไม่ได้ บัญชีนี้ไม่มีสิทธิ์ลบทริปนี้แล้ว',
     'signed-out': 'ยังไม่ได้ลบ ต้องเข้าสู่ระบบอีกครั้งก่อน',
@@ -60,7 +60,7 @@ export const REFUSALS = {
   group: {
     offline: `ยังไม่รู้ว่าเปลี่ยนแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ${LATER}`,
     changed: 'ยังไม่ได้ลบ ทริปหรือสมาชิกเพิ่งเปลี่ยนไป ดูจำนวนใหม่ แล้วพิมพ์ชื่อกลุ่มอีกครั้ง',
-    half: 'ลบรูปแล้ว แต่ยังไม่ได้ลบกลุ่ม เพราะทริปหรือสมาชิกเพิ่งเปลี่ยนไป ดูจำนวนใหม่ แล้วพิมพ์ชื่อกลุ่มอีกครั้ง',
+    half: 'ลบรูปแล้ว แต่ยังไม่ได้ลบกลุ่ม เพราะทริป รูป หรือสมาชิกเพิ่งเปลี่ยนไป ดูจำนวนใหม่ แล้วพิมพ์ชื่อกลุ่มอีกครั้ง',
     partly: `ยังไม่รู้ว่าลบกลุ่มแล้วหรือไม่ รูปอาจถูกลบไปแล้ว ตรวจอินเทอร์เน็ตแล้วลองลบอีกครั้ง ${LATER}`,
     denied: 'ทำไม่ได้ กลุ่มนี้ไม่เปิดให้คุณทำรายการนี้ หรือใช้ชื่อนี้ไม่ได้',
     'signed-out': 'ยังไม่ได้เปลี่ยน ต้องเข้าสู่ระบบอีกครั้งก่อน',
@@ -160,7 +160,7 @@ async function send<T>(request: () => { abortSignal: (signal: AbortSignal) => Pr
   if (error.code === '23503' && error.message.startsWith('the files')) throw 'changed' // a photo has come since, see photo_deleted in supabase/migrations
   if (error.code === 'too_many_photos') throw 'many'
   if (['group_full', 'too_many_groups', 'too_many_links', 'trip_photos_full'].includes(error.code)) throw 'full'
-  if (error.code === 'invite_not_found') throw 'gone'
+  if (error.code === 'invite_not_found' || error.code === 'NoSuchKey') throw 'gone' // the second: a file that is not there, or not for this person any more
   if (error.code === '42501') throw 'denied' // only the database knows about rights: any other 403 comes from something on the way
   if (/^2[23]\w{3}$/.test(error.code)) throw 'unfit'
   throw !status || status >= 500 || status === 408 || status === 429 ? 'offline' : 'refused' // a paused project answers 540
@@ -273,6 +273,7 @@ export const remove = (trip: AccountTrip, seen: AccountTrip): Promise<void> => w
   if (rows.length) return
   const [there] = await find(trip.id, ask)
   if (there) throw there.updated_at === seen.updatedAt ? 'denied' : 'changed'
+  if (!(await ask(() => client.from('groups').select('id').eq('id', seen.group))).length) throw 'denied' // it may be there still, for others
 })
 
 /** The name as it is stored. */

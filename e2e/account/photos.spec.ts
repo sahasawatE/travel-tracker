@@ -332,7 +332,7 @@ test('photos are added on a trip that is there, by its creator or the owner of t
   const [page, other] = await Promise.all([device(browser, min), device(browser, ton)])
   await open(page, `/t/${id}`)
   await choose(page, await draw(page, 40, 30))
-  await expect(seen(page)).toHaveCount(1)
+  await expect.poll(async () => (await rows(min, id)).map(r => r.uploaded)).toEqual([true]) // what shows here before may be the one still on its way
   await open(other, `/t/${id}`)
   await expect(seen(other)).toHaveCount(1)
   await expect(other.locator('.photos').getByRole('button')).toHaveText([''])
@@ -487,7 +487,7 @@ test('a trip that changes in the very moment its files go: it stays, and it is s
   }))
   await askToDelete(page)
   await yes(page)
-  await expect(question(page).getByRole('alert')).toContainText('ลบรูปแล้ว แต่ยังไม่ได้ลบทริป')
+  await expect(question(page).getByRole('alert')).toContainText('ลบรูปแล้ว แต่ยังไม่ได้ลบทริป เพราะทริปหรือรูปเพิ่งเปลี่ยนไป')
   expect(await titles(min)).toEqual(['ทุ่ง'])
   await page.context().close()
 })
@@ -683,6 +683,178 @@ test('put out of the group: its photos go from the screen, and no more can be lo
   await front(page)
   await expect(page.locator('.photos, dialog.viewer')).toHaveCount(0)
   await expect(page.locator('img')).toHaveCount(0)
+  await page.context().close()
+})
+
+test('put out of the group and nothing has told the page: a tap on a photo does', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await device(browser, ton), { id } = await put(min, 'ถ้ำ', { group_id: gang })
+  await give(min, id)
+  await open(page, `/t/${id}`)
+  await expect(seen(page)).toHaveCount(1)
+  await rpc(min, 'remove_member', { group_id: gang, user_id: ton.id })
+  await tile(page, 1).click()
+  await expect(page.locator('.photos, dialog.viewer')).toHaveCount(0)
+  await expect(page.locator('.shut')).toContainText('แก๊ง')
+  expect(await kept(page)).not.toContain('ถ้ำ')
+  await page.context().close()
+})
+
+for (const what of ['photo', 'trip'] as const) {
+  test(`put out of the group: deleting a ${what} there is not said to be done`, async ({ browser }) => {
+    const gang = await share(min, 'แก๊ง', 'friends', ton), page = await device(browser, ton), { id } = await put(ton, 'ถ้ำ', { group_id: gang })
+    if (what === 'photo') await give(ton, id)
+    await open(page, `/t/${id}`)
+    if (what === 'photo') {
+      await tile(page, 1).click()
+      await expect(viewer(page).getByRole('img')).toBeVisible()
+      await pause(page)
+      await button(page, 'ลบรูปนี้').click()
+      await pause(page)
+    } else await askToDelete(page)
+    await rpc(min, 'remove_member', { group_id: gang, user_id: ton.id })
+    await yes(page)
+    await expect(page.locator('.photos, dialog.viewer')).toHaveCount(0)
+    await expect(page.locator('.shut')).toContainText('แก๊ง')
+    await expect(page.getByText('ลบทริป ถ้ำ แล้ว')).toHaveCount(0)
+    expect(await kept(page)).not.toContain('ถ้ำ')
+    expect(await titles(min)).toEqual(['ถ้ำ'])
+    if (what === 'photo') expect(await rows(min, id)).toHaveLength(1)
+    await page.context().close()
+  })
+}
+
+for (const what of ['photo', 'trip'] as const) {
+  test(`a ${what} that somebody else has deleted already counts as deleted`, async ({ browser }) => {
+    const gang = await share(min, 'แก๊ง', 'friends', ton), page = await device(browser, ton), { id } = await put(ton, 'ถ้ำ', { group_id: gang })
+    if (what === 'photo') {
+      const photo = await give(ton, id)
+      await open(page, `/t/${id}`)
+      await tile(page, 1).click()
+      await expect(viewer(page).getByRole('img')).toBeVisible()
+      await pause(page)
+      await button(page, 'ลบรูปนี้').click()
+      await pause(page)
+      await call(min, 'DELETE', '/storage/v1/object/photos', { prefixes: names(photo) })
+      await call(min, 'DELETE', `/rest/v1/photos?id=eq.${photo.id}`)
+      await yes(page)
+      await expect(viewer(page)).toHaveCount(0)
+      await expect(tiles(page)).toHaveCount(0)
+      await expect(alert(page)).toHaveCount(0)
+    } else {
+      await open(page, `/t/${id}`)
+      await askToDelete(page)
+      await call(min, 'DELETE', `/rest/v1/trips?id=eq.${id}`)
+      await yes(page)
+      await expect(page).toHaveURL('/')
+      await expect(page.getByText('ลบทริป ถ้ำ แล้ว')).toHaveCount(1)
+    }
+    await page.context().close()
+  })
+}
+
+test('an answer from before a deletion does not bring the photo back', async ({ browser }) => {
+  const page = await device(browser, min), { id } = await put(min, 'หาด')
+  await give(min, id)
+  const second = await give(min, id)
+  await open(page, `/t/${id}`)
+  await expect(seen(page)).toHaveCount(2)
+  await to(page, '/')
+  let release!: () => void, read!: () => void
+  const free = new Promise<void>(done => { release = done }), asked = new Promise<void>(done => { read = done })
+  await page.route(ROWS, only('GET', async route => {
+    const response = await route.fetch()
+    read()
+    await free
+    await route.fulfill({ response })
+  }), { times: 1 })
+  await to(page, `/t/${id}`)
+  await asked
+  await tile(page, 1).click()
+  await pause(page)
+  await button(page, 'ลบรูปนี้').click()
+  await pause(page)
+  await yes(page)
+  await expect(tiles(page)).toHaveCount(1)
+  release()
+  await page.waitForTimeout(500)
+  await expect(tiles(page)).toHaveCount(1)
+  expect((await rows(min)).map(r => r.id)).toEqual([second.id])
+  await page.context().close()
+})
+
+for (const when of ['before', 'after'] as const) {
+  test(`a trip is deleted during its upload, and ${when} that is known the upload is refused and the connection goes: the copy of the others stays`, async ({ browser }) => {
+    const page = await device(browser, min), { id } = await put(min, 'ลาน'), trips = `${API}/rest/v1/trips?**`
+    await put(min, 'อีกทริป')
+    await open(page, `/t/${id}`)
+    await expect(button(page, 'เพิ่มรูป')).toBeVisible()
+    let release!: () => void, tell!: () => void, gone!: () => void
+    const free = new Promise<void>(done => { release = done }), told = new Promise<void>(done => { tell = done }), deleted = new Promise<void>(done => { gone = done })
+    const asked = page.waitForRequest(r => r.method() === 'POST' && r.url().includes('/storage/')), refused = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/storage/'))
+    await page.route(FILES, only('POST', route => free.then(() => route.fallback())))
+    await page.route(trips, only('DELETE', async route => {
+      const response = await route.fetch()
+      gone()
+      await told
+      await route.fulfill({ response })
+    }))
+    await choose(page, await draw(page, 40, 30))
+    await asked
+    await askToDelete(page)
+    await yes(page)
+    await deleted
+    if (when === 'after') {
+      tell()
+      await expect(page).toHaveURL(/\/p\//)
+      await page.waitForTimeout(500) // for the reading that follows
+    }
+    await page.route(`${API}/rest/**`, only('GET', route => route.abort()))
+    release()
+    expect((await refused).ok()).toBe(false)
+    await page.waitForTimeout(500)
+    tell()
+    await expect(page).toHaveURL(/\/p\//)
+    await expect(page.getByText('อีกทริป').first()).toBeVisible()
+    expect(await kept(page)).toContain('อีกทริป')
+    await page.context().close()
+  })
+}
+
+test('a group is deleted during an upload to it, which is refused then, and the connection goes: the copy of the others stays', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await device(browser, min), { id } = await put(min, 'ลาน', { group_id: gang })
+  await put(min, 'อีกทริป')
+  await open(page, `/t/${id}`)
+  await expect(button(page, 'เพิ่มรูป')).toBeVisible()
+  let release!: () => void
+  const free = new Promise<void>(done => { release = done })
+  const asked = page.waitForRequest(r => r.method() === 'POST' && r.url().includes('/storage/')), refused = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/storage/'))
+  await page.route(FILES, only('POST', route => free.then(() => route.fallback())))
+  await choose(page, await draw(page, 40, 30))
+  await asked
+  await to(page, `/g/${gang}`)
+  await page.locator('.danger-zone summary').click()
+  await page.locator('.danger-zone input').fill('แก๊ง')
+  await button(page, 'ลบกลุ่ม').click()
+  await expect(page).toHaveURL('/')
+  await page.waitForTimeout(500) // for the reading that follows
+  await page.route(`${API}/rest/**`, only('GET', route => route.abort()))
+  release()
+  expect((await refused).ok()).toBe(false)
+  await page.waitForTimeout(500)
+  expect(await kept(page)).toContain('อีกทริป')
+  await page.context().close()
+})
+
+test('somebody who opens a trip during an upload sees the photo once the page comes back to the front', async ({ browser }) => {
+  const gang = await share(min, 'แก๊ง', 'friends', ton), page = await device(browser, ton), { id } = await put(min, 'ถ้ำ', { group_id: gang })
+  const photo = await give(min, id, true)
+  await open(page, `/t/${id}`)
+  await expect(tiles(page)).toContainText('ไฟล์ไม่ครบ')
+  const res = await fetch(`${API}/storage/v1/object/photos/${names(photo)[0]}`, { method: 'POST', body: JPEG, headers: { Authorization: `Bearer ${min.session.access_token}` } })
+  expect(res.ok).toBe(true)
+  await front(page)
+  await expect(tile(page, 1).locator('img')).toBeVisible()
+  await expect(tiles(page).getByText('ไฟล์ไม่ครบ')).toHaveCount(0)
   await page.context().close()
 })
 
