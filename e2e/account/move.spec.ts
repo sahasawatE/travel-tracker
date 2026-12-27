@@ -47,7 +47,7 @@ test.beforeEach(async () => {
 })
 
 // ---------- the offer
-test('offered once on the map and always in the account, never by itself; moved, and told after signing out', async ({ browser }) => {
+test('offered once on the map and always in the account, never by itself; moved, and nothing of it to be seen after signing out', async ({ browser }) => {
   const raw = JSON.stringify(THREE), page = await device(browser, min, { trips: raw })
   const writes: string[] = [], complaints: string[] = []
   page.on('request', r => r.url().startsWith(API) && ['POST', 'PATCH', 'DELETE'].includes(r.method()) && writes.push(r.url()))
@@ -102,14 +102,27 @@ test('offered once on the map and always in the account, never by itself; moved,
   await expect(move).toHaveCount(0)
   await pause(page)
   await button(page, 'ออกจากระบบ').click()
-  const notice = page.locator('.notices')
-  await expect(notice).toContainText('3 ทริปจากเครื่องนี้ย้ายขึ้นบัญชีแล้ว เข้าสู่ระบบเพื่อดู')
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
   expect(await page.locator('main').innerText()).not.toMatch(/มิน|ทริป a/)
   await expect.poll(() => keys(page)).toEqual(['trips', 'trips.moved'])
-  await notice.getByRole('button', { name: 'เข้าสู่ระบบ' }).click()
-  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
   expect(complaints).toEqual([])
   await page.context().close()
+})
+
+test('trips from before one had to sign in: nothing of them shows until then, and after it they move', async ({ page }) => {
+  await page.addInitScript(`localStorage.trips ??= ${JSON.stringify(JSON.stringify(THREE))}`)
+  await google(page, min)
+  for (const path of ['/', '/t/a', '/t/a/edit', '/p/TH-55']) {
+    await open(page, path)
+    await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
+    expect(await page.content()).not.toMatch(/ทริป a|นิด/)
+  }
+  await open(page)
+  await button(page, 'เข้าสู่ระบบด้วย Google').click()
+  await button(page, 'ย้ายขึ้นบัญชี').click()
+  await go(page).click()
+  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 3 ทริป')
+  await complete(page, min)
 })
 
 test('nothing to move: no offer, and the address of the screen says so', async ({ browser }) => {
@@ -640,11 +653,12 @@ test('put out of the group in the middle: another group can be chosen, and takes
   await page.context().close()
 })
 
-test('what the database refuses can be put right on the device as told, and what cannot is said to be safe', async ({ browser }) => {
+test('what the database refuses is said to be safe, and stays over a sign-out', async ({ browser }) => {
   const long = 'x'.repeat(101), page = await start(browser, min, [trip('a', 'solo', { note: 'เสีย\0' }), trip(long, 'solo', { title: 'รหัสยาว' })])
   await go(page).click()
   await expect(result(page).getByRole('listitem')).toHaveText([/ทริป a.*บันทึกมีตัวอักษรที่เสียอยู่/, /รหัสยาว.*รหัสของทริปใช้กับบัญชีไม่ได้/])
-  await expect(result(page)).toContainText('ออกจากระบบ แก้ทริปในเครื่องนี้')
+  await expect(result(page)).toContainText('ให้เพิ่มเป็นทริปใหม่')
+  await expect(result(page)).not.toContainText('ออกจากระบบ')
   await expect(result(page)).toContainText('ยังอยู่ในเครื่องนี้ครบ')
   await pause(page)
   await button(page, 'ดูแผนที่').click()
@@ -652,17 +666,12 @@ test('what the database refuses can be put right on the device as told, and what
   await button(page, 'บัญชีของ มิน').click()
   await pause(page)
   await button(page, 'ออกจากระบบ').click()
-  await expect(button(page, 'เข้าสู่ระบบ').first()).toBeVisible()
-  await open(page, '/t/a/edit')
-  await page.getByLabel('บันทึก', { exact: true }).fill('ดีแล้ว')
-  await save(page).click()
-  await expect(heading(page)).toHaveText('ทริป a')
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
   await google(page, min)
   await open(page, '/account/move')
   await button(page, 'เข้าสู่ระบบด้วย Google').click()
-  await go(page).click()
-  await expect(result(page)).toContainText('ย้ายขึ้นบัญชีแล้ว 1 ทริป')
-  expect(await ids(page)).toEqual([long])
+  await expect(go(page)).toHaveText('ย้าย 2 ทริป')
+  expect(await ids(page)).toEqual(['a', long])
   await page.context().close()
 })
 
@@ -822,7 +831,8 @@ test('the next person on the same phone is offered only what is still there', as
   await expect(page.getByText('มี 1 ทริปอยู่ในเครื่องนี้')).toBeVisible()
   await pause(page)
   await button(page, 'ออกจากระบบ').click()
-  await expect(page.locator('.groups b')).toHaveText([/^0 /, /^0 /, /^1 /]) // the one that could not go is on the map of the device
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
+  expect(await ids(page)).toEqual(['bad'])
   const context = page.context()
   await page.evaluate(`localStorage['account.session'] = ${JSON.stringify(JSON.stringify(other.session))}; localStorage['account.user'] = '${other.id}'`)
   await open(page)

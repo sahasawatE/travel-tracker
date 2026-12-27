@@ -3,7 +3,7 @@ import { digest, importTrips, lastDownloaded, noteDownload, readAll } from './da
 import type { AccountTrip, Book, Failure, Me } from './data/account.ts'
 import type { Draft } from './data/draft.ts'
 import type { Group } from './data/groups.ts'
-import { addCopies, addTrip, isTrip, loadTrips, MOVED_KEY, removeTrip, type Trip, updateTrip } from './data/trips.ts'
+import { addCopies, addTrip, isTrip, loadTrips, removeTrip, type Trip, updateTrip } from './data/trips.ts'
 import { accountPath, go, invitePath } from './nav.ts'
 import type { BackupProps } from './screens/Backup.tsx'
 
@@ -33,17 +33,18 @@ export type Trips = {
   remove: (seen: Trip) => Answer | Promise<Answer>
   refresh: () => Trips['trips'] // the trips as they are now
   backup: BackupProps
-  moved?: number // trips of this device that are in an account
   // of an account only
   trouble?: Failure // the last reading failed: what shows may be old
   arriving?: boolean // Google has sent the browser back, and who came is not known yet
+  followed?: boolean // this person signed in in another tab, which also signs them out when they have no account: they may be joining there
+  joining?: boolean // a group, by an invitation: it may bring the account
   problem?: string // why nobody was signed in
   typed?: Typed
   join?: Join // pressed by this person before Google asked who they are
   shut?: string[] // names of groups that this person has been taken out of
   book?: Book
   code?: Code // once it is loaded; it has the screens too
-  onDevice?: { trips: Trip[]; refresh: () => Trip[] } // what is still kept there
+  onDevice?: { trips: Trip[]; refresh: () => Trip[]; backup: BackupProps } // what is still kept there
   told?: boolean // and the person knows
 }
 /** Goes on at once where there is nothing to wait for. */
@@ -102,7 +103,6 @@ function useDevice(groups: Group[]): Trips {
   const notice = DEMO ? 'นี่คือทริปตัวอย่าง ทริปที่เพิ่มจะไม่ถูกเก็บไว้'
     : blocked ? 'เปิดที่เก็บข้อมูลในเครื่องนี้ไม่ได้ ทริปที่เพิ่มจะบันทึกไม่ได้'
       : damaged ? 'อ่านทริปบางรายการไม่ได้ ข้อมูลเดิมยังเก็บไว้ในเครื่องนี้' : undefined
-  const [moved] = useState(() => inStorage<number>(s => JSON.parse(s.getItem(MOVED_KEY) ?? '[]').length, 0))
   const take = (next: ReturnType<typeof loadTrips>) => setStored({ trips: next.trips, damaged: damaged || next.damaged })
   /** Takes over what other tabs have stored since. */
   function refresh(): Trip[] {
@@ -112,7 +112,7 @@ function useDevice(groups: Group[]): Trips {
     return now.trips
   }
   return {
-    source: DEMO ? 'demo' : 'device', trips, groups, notice, refresh, moved,
+    source: DEMO ? 'demo' : 'device', trips, groups, notice, refresh,
     forgets: FORGETS && !notice && trips.length > 0 && !backedUp,
     add(trip) {
       const next = DEMO ? { trips: [...trips, trip], damaged: false } : inStorage(s => addTrip(s, trip), 'unreadable')
@@ -169,7 +169,7 @@ const WAITING: Partial<Record<Failure, string>> = {
 /** What was not saved before the way to Google. owner: the account it is of. */
 export type Typed = { owner?: string; draft: Draft; edits: Editing[]; sent?: Sent; join?: Join; kept?: boolean } // kept: by keepTyped, not on the way to Google
 export type Join = { at: number; token: string }
-type State = Pick<Trips, 'arriving' | 'trouble' | 'problem' | 'told' | 'typed' | 'join' | 'shut' | 'book'> & {
+type State = Pick<Trips, 'arriving' | 'followed' | 'joining' | 'trouble' | 'problem' | 'told' | 'typed' | 'join' | 'shut' | 'book'> & {
   n: number // goes up whenever another person, or nobody, is signed in: what was asked before is then dropped
   id?: string // of the person signed in
 }
@@ -196,13 +196,11 @@ const takeTyped = () => inStorage(() => {
   if (text && !(JSON.parse(text) as Typed).kept) forget(...underWay()) // a kept copy says nothing about a sign-in under way, which may be another tab's
   return text
 }, null)
-/** What was typed on the device goes along into the account, without its group. */
 function typedBy(id?: string): Typed | undefined {
   try {
     const text = takeTyped()
     const typed = text ? JSON.parse(text) as Typed : undefined
-    if (typed?.owner === id) return typed
-    if (typed && !typed.owner) return { draft: { ...typed.draft, group: undefined }, edits: [], join: typed.join }
+    if (typed && (!typed.owner || typed.owner === id)) return typed // no owner: pressed on an invitation, where nothing is typed
   } catch {
     // written by another version
   }
@@ -250,7 +248,9 @@ function enter(id: string | null, problem?: string, same?: boolean) {
 /** Other tabs sign in and out too. */
 export function follow() {
   const id = read(USER)
-  if (!state.arriving && id !== (state.id ?? null)) enter(id)
+  if (state.arriving || id === (state.id ?? null)) return
+  enter(id)
+  state.followed = true
 }
 
 const late = (n: number) => {
@@ -306,10 +306,11 @@ export function quitSignIn() {
   takeTyped()
   if (state.problem) set({ ...state, problem: undefined })
 }
-export async function signOut() {
+/** problem: why this person cannot stay. The invitation does: another person may take it. */
+export async function signOut(problem?: string) {
   forget(USER, BOOK, TOLD)
-  inStorage(() => sessionStorage.removeItem(INVITE), undefined)
-  enter(null)
+  if (!problem) inStorage(() => sessionStorage.removeItem(INVITE), undefined)
+  enter(null, problem)
   await soon(loadCode().then(code => code.signOut()), 5000).catch(() => {}) // without a connection the server is not told
   if (!read(USER)) forget(SESSION)
 }

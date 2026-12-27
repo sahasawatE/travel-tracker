@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useState } from 'react'
-import { type Invitation, linkOf, NOT_LISTED } from '../data/account.ts'
+import { type Invitation, linkOf, NOT_LISTED, REFUSALS } from '../data/account.ts'
 import { dropInvitation, invitation, setArrived } from '../data/invitation.ts'
 import { groupPath, leaveForMap } from '../nav.ts'
 import { ask, own, useHere } from '../session.ts'
-import { type Join, quitSignIn, reload, state } from '../useTrips.ts'
+import { type Join, quitSignIn, reload, set, state } from '../useTrips.ts'
 import { LinkBox } from './GroupPage.tsx'
 import { inApp } from './inApp.ts'
 import { Back, Logo } from './pieces.tsx'
@@ -27,7 +27,7 @@ export function Invite({ signedIn, name, problem, join, onSignIn, say, fail }: P
   const [token] = useState(invitation)
   const [isPressed] = useState(() => !!join && join !== finished && signedIn && join.token === token && Math.abs(Date.now() - join.at) < FRESH_MS)
   const [found, setFound] = useState<Invitation | string | null | undefined>(token ? undefined : null) // null: the link is not valid; string: why nothing is known
-  const [busy, setBusy] = useState(isPressed), [failure, setFailure] = useState(problem), [copied, setCopied] = useState<boolean>()
+  const [busy, setBusy] = useState(isPressed), [failure, setFailure] = useState(problem === NOT_LISTED ? REFUSALS.join.uninvited : problem), [copied, setCopied] = useState<boolean>()
 
   /** The map becomes the first entry, so that Back does not lead to an invitation that is done with. */
   function arriveIn(group: string) {
@@ -40,8 +40,12 @@ export function Invite({ signedIn, name, problem, join, onSignIn, say, fail }: P
     setFound(null)
   }
   const groupName = found && typeof found === 'object' ? found.group_name : undefined // not known when the join goes on by itself
-  const joinNow = () => ask(code => code.join(token!), 'join', group => ({ group }))
-  async function onAnswer(answer: Awaited<ReturnType<typeof joinNow>>) {
+  async function joinNow() {
+    set({ ...state, joining: true })
+    await onAnswer(await ask(code => code.join(token!), 'join', group => ({ group })))
+    set({ ...state, joining: undefined })
+  }
+  async function onAnswer(answer: string | { group: string | null }) {
     if (typeof answer === 'string') {
       setFailure(answer)
       if (!here.current) fail(token!, answer, groupName)
@@ -63,16 +67,16 @@ export function Invite({ signedIn, name, problem, join, onSignIn, say, fail }: P
     if (busy) return
     setBusy(true)
     setFailure(undefined)
-    if (signedIn) return onAnswer(await joinNow())
+    if (signedIn) return joinNow()
     setFailure(await onSignIn({ at: Date.now(), token: token! }) ?? undefined)
     setBusy(false)
   }
 
-  const finish = useEffectEvent(joinNow), finishedWith = useEffectEvent(onAnswer)
+  const finish = useEffectEvent(joinNow)
   useEffect(() => {
     if (!isPressed || finished === join) return
     finished = join
-    void finish().then(finishedWith)
+    void finish()
   }, [isPressed, join])
   const took = useEffectEvent(arriveIn), end = useEffectEvent(dead)
   useEffect(() => {
@@ -123,10 +127,9 @@ export function Invite({ signedIn, name, problem, join, onSignIn, say, fail }: P
           </>}
         </>}
         {failure && <p className="error" role="alert">{failure}</p>}
-        {failure === NOT_LISTED && <p>คำชวนนี้ยังอยู่ เมื่อเจ้าของแอปเพิ่มอีเมลแล้ว กดเข้าร่วมกลุ่มอีกครั้ง หรือเปิดลิงก์เดิมอีกครั้งก่อนลิงก์หมดอายุ</p>}
         {(known || found === undefined && failure) && (signedIn || !inApp) && <>
           <button type="button" className="primary" aria-disabled={busy} onClick={press}>{busy ? 'รอสักครู่…' : 'เข้าร่วมกลุ่ม'}</button>
-          <p className="muted">{signedIn ? name && <>เข้าร่วมในชื่อ <bdi>{name}</bdi></> : 'ต้องเข้าสู่ระบบด้วย Google ก่อน ถ้ายังไม่มีบัญชี ขอให้เจ้าของแอปเพิ่มอีเมลของคุณ'}</p>
+          <p className="muted">{signedIn ? name && <>เข้าร่วมในชื่อ <bdi>{name}</bdi></> : 'ต้องเข้าสู่ระบบด้วย Google ก่อน'}</p>
         </>}
         {found !== null && !(busy && signedIn) && <button type="button" className="plain" onClick={later}>ไว้ทีหลัง</button>}
       </div>

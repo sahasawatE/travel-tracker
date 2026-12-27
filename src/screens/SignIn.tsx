@@ -9,11 +9,10 @@ type Props = {
   expired: boolean // somebody is signed in, but has to say so again
   problem?: string // of the last try
   onSignIn: () => Promise<string | null> // why the browser does not leave for Google
-  onSkip: () => void
   onSignOut: () => void
 }
 
-export function SignIn({ expired, problem, onSignIn, onSkip, onSignOut }: Props) {
+export function SignIn({ expired, problem, onSignIn, onSignOut }: Props) {
   const [failure, setFailure] = useState(problem), [busy, setBusy] = useState(false), [copied, setCopied] = useState<boolean>()
   const url = location.origin + accountPath
   async function start() {
@@ -26,7 +25,7 @@ export function SignIn({ expired, problem, onSignIn, onSkip, onSignOut }: Props)
   useEffect(() => quitSignIn, [])
   return (
     <div className="screen small sign-in">
-      <Back />
+      {expired && <Back />}
       <div className="free" />
       <div className="sheet">
         <Logo />
@@ -49,7 +48,7 @@ export function SignIn({ expired, problem, onSignIn, onSkip, onSignOut }: Props)
           </button>
         )}
         {expired ? <button type="button" className="plain" onClick={onSignOut}>ออกจากระบบ</button>
-          : <button type="button" className="plain" onClick={onSkip}>ใช้ต่อโดยไม่ล็อกอิน</button>}
+          : <p className="muted">ยังไม่มีบัญชี เปิดลิงก์เชิญจากเจ้าของแอปก่อน</p>}
       </div>
     </div>
   )

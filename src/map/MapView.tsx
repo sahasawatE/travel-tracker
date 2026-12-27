@@ -16,6 +16,7 @@ type Props = {
   insets: Insets // screen edges covered by other UI
   focus?: string // id of the open tile: it fills the area insets leave free. Without it the camera goes back to where it was
   most?: number // px the radius of the open tile may have, to show it among its neighbours
+  inert?: boolean // out of reach: nobody is signed in
   drop?: Drop // a trip was added: a new object lets it land, on a map without focus
   ref?: Ref<MapHandle>
 }
@@ -328,7 +329,7 @@ export const MapView = memo(function MapView(props: Props) {
 
   const { top, right, bottom } = props.insets
   return (
-    <div className="map">
+    <div className="map" inert={props.inert}>
       <canvas ref={canvas} aria-hidden="true" />{/* the list says the same in words */}
       <div className="zoom" style={{ '--top': `${top}px`, '--right': `${right}px`, '--bottom': `${bottom}px` } as React.CSSProperties}>
         <button type="button" aria-label="ซูมเข้า" onClick={() => map.current!.zoomBy(BUTTON_ZOOM)}>

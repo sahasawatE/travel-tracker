@@ -1,9 +1,9 @@
 import { expect, type Page, test } from '@playwright/test'
-import { GROUPS_PORT, PROJECT } from '../playwright.config.ts'
-import { map } from './helpers.ts'
+import { PROJECT, SIGN_IN_PORT } from '../playwright.config.ts'
+import { map, tapTile } from './helpers.ts'
 
 // The app with a project that does not exist: everything a person who is not signed in can meet. The rest is in account/.
-const SITE = `http://localhost:${GROUPS_PORT}`
+const SITE = `http://localhost:${SIGN_IN_PORT}`
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const google = (page: Page) => button(page, 'เข้าสู่ระบบด้วย Google')
@@ -13,6 +13,12 @@ const keys = (page: Page) => page.evaluate<string[]>('Object.keys(localStorage).
 const TRIP = { id: 't1', title: 'เดินช้าๆ', tileId: 'TH-55', group: 'solo', start: '2025-01-01', end: '2025-01-02', people: [], stops: [], note: '' }
 const RAW = JSON.stringify([TRIP])
 const seed = (page: Page) => page.addInitScript(`localStorage.trips ??= ${JSON.stringify(RAW)}`)
+/** Somebody who has an account and the last copy of it, but whose session has ended. */
+const known = (page: Page, trips: object[] = [TRIP]) => page.addInitScript(([user, book]) => {
+  localStorage['account.user'] ??= user
+  localStorage['account.book'] ??= book
+}, ['me', JSON.stringify({ me: { id: 'me', name: 'มิน' }, groups: [{ id: 'g1', name: 'ส่วนตัว', color: 'solo', private: true, owner: 'me' }], trips: trips.map(t => ({ ...t, group: 'g1', createdBy: 'me', updatedAt: '', sourceId: 't' })), unreadable: [] })])
+const to = (page: Page, path: string, from = '/') => page.evaluate(`history.pushState({ depth: 1, from: ${JSON.stringify(from)} }, '', '${path}'); dispatchEvent(new PopStateEvent('popstate'))`)
 const raw = (page: Page) => page.evaluate('localStorage.trips')
 async function open(page: Page, path = '/', site = SITE) {
   await page.goto(site + path)
@@ -34,25 +40,29 @@ async function answerWith(page: Page, answer: string) {
   return asked
 }
 
-test('signed out, nothing is asked of another host and the sign-in code is not loaded', async ({ page }) => {
-  const urls = requests(page)
-  await seed(page)
-  await open(page)
-  await button(page, 'ดูเป็นรายการ').click()
-  await page.getByRole('link', { name: /เดินช้าๆ/ }).first().click()
-  await expect(heading(page)).toHaveText('เดินช้าๆ')
-  await open(page, '/add/TH-10')
-  await page.getByLabel('ชื่อทริป').fill('ทะเล')
-  await page.getByLabel('วันไป').fill('2025-01-23')
-  await button(page, 'วางหมุด').click()
-  await expect(heading(page)).toHaveText('Trip Tracker')
-  await pause(page)
-  await button(page, 'เข้าสู่ระบบ').click()
-  await expect(google(page)).toBeVisible()
-  expect(urls.filter(u => !u.startsWith(SITE) && !u.startsWith('data:'))).toEqual([])
-  expect(urls.filter(u => /\/assets\/account/.test(u))).toEqual([])
-  expect(await keys(page)).toEqual(['trips'])
-})
+for (const path of ['/', '/p/TH-55', '/t/t1', '/t/t1/edit', '/add', '/add/TH-10', '/account', '/account/move', '/nowhere']) {
+  test(`signed out there is only the way in, nothing is asked of another host and the sign-in code is not loaded: ${path}`, async ({ page, hasTouch }) => {
+    const urls = requests(page)
+    await seed(page)
+    await open(page, path)
+    await expect(google(page)).toBeVisible()
+    await expect(page).toHaveTitle('เข้าสู่ระบบ · Trip Tracker')
+    await expect(page.locator('.sign-in')).toContainText('ยังไม่มีบัญชี เปิดลิงก์เชิญจากเจ้าของแอปก่อน')
+    await expect(page.getByRole('button')).toHaveCount(1) // none to go back or on, and none of the map
+    expect(await page.content()).not.toContain('เดินช้าๆ')
+    await tapTile(page, 'TH-55', hasTouch)
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Tab')
+      expect(await page.evaluate(`document.activeElement === document.body || !!document.activeElement.closest('.sign-in')`)).toBe(true)
+    }
+    await expect(page).toHaveURL(SITE + path)
+    await expect(google(page)).toBeVisible()
+    expect(urls.filter(u => !u.startsWith(SITE) && !u.startsWith('data:'))).toEqual([])
+    expect(urls.filter(u => /\/assets\/account/.test(u))).toEqual([])
+    expect(await keys(page)).toEqual(['trips'])
+    expect(await raw(page)).toBe(RAW)
+  })
+}
 
 test('the address of a group asks to sign in and leads back to it; the sign-in code is not loaded before', async ({ page }) => {
   const urls = requests(page), group = '/g/0b6a3ed0-0000-4000-8000-000000000000'
@@ -66,7 +76,7 @@ test('the address of a group asks to sign in and leads back to it; the sign-in c
   expect(new URL(asked[0].searchParams.get('redirect_to')!).pathname).toBe(group)
 })
 
-test('an invitation whose server does not answer says so, keeps the link out of the address, and the map stays in reach', async ({ page }) => {
+test('an invitation whose server does not answer says so, keeps the link out of the address, and later leads to the way in', async ({ page }) => {
   await seed(page)
   const urls = requests(page), token = 'k'.repeat(43)
   await open(page, `/i?openExternalBrowser=1#${token}`)
@@ -74,8 +84,9 @@ test('an invitation whose server does not answer says so, keeps the link out of 
   await expect(page).toHaveURL(`${SITE}/i`)
   expect(urls.filter(u => u.includes(token) || !u.startsWith(SITE) && !u.startsWith(PROJECT) && !u.startsWith('data:'))).toEqual([])
   await button(page, 'ไว้ทีหลัง').click()
-  await expect(page.getByRole('link', { name: /เดินช้าๆ/ }).first()).toBeVisible()
-  await expect(page.locator('.notices')).toBeEmpty()
+  await expect(page).toHaveURL(`${SITE}/`)
+  await expect(google(page)).toBeVisible()
+  await expect(problem(page)).toHaveCount(0)
   expect(await keys(page)).toEqual(['trips'])
   expect(await raw(page)).toBe(RAW)
 })
@@ -93,41 +104,45 @@ test('without a project there is no button, and its address shows the map', asyn
 
 test('the sample trips have no account', async ({ page }) => {
   await open(page, '/?demo')
-  await expect(button(page, 'เข้าสู่ระบบ')).toHaveCount(0)
+  await expect(button(page, 'ดูเป็นรายการ')).toBeVisible()
+  await expect(page.locator('#account')).toHaveCount(0)
+  await open(page, '/account?demo')
+  await expect(google(page)).toHaveCount(0)
 })
 
-test('the button and the screen behind it fit, also on a small phone, and lead back', async ({ page }) => {
+test('the screen and the button of the account fit, also on a small phone', async ({ page, browser }) => {
   await seed(page)
+  const mine = await browser.newPage({ viewport: page.viewportSize() })
+  await known(mine)
   for (const width of [320, page.viewportSize()!.width]) {
-    await page.setViewportSize({ width, height: page.viewportSize()!.height })
-    await open(page)
-    const box = (await button(page, 'เข้าสู่ระบบ').boundingBox())!
+    for (const p of [page, mine]) {
+      await p.setViewportSize({ width, height: page.viewportSize()!.height })
+      await open(p)
+      expect(await p.evaluate('document.documentElement.scrollWidth')).toBe(width)
+    }
+    await expect(page.getByText('ทุกทริปที่เคยไป อยู่บนแผนที่เดียวกัน')).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveCount(0) // no e-mail
+    await expect(google(page)).toBeInViewport({ ratio: 1 })
+    expect((await google(page).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    const box = (await button(mine, 'บัญชีของ มิน').boundingBox())!
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
-    expect(await page.evaluate('document.documentElement.scrollWidth')).toBe(width)
-    await expect(page.getByText('1 จาก 77 จังหวัด')).toBeInViewport({ ratio: 1 })
+    await expect(mine.getByText('1 จาก 77 จังหวัด')).toBeInViewport({ ratio: 1 })
   }
-  await button(page, 'เข้าสู่ระบบ').click()
-  await expect(page).toHaveURL(`${SITE}/account`)
-  await expect(page).toHaveTitle('เข้าสู่ระบบ · Trip Tracker')
-  await expect(heading(page)).toBeFocused()
-  await expect(page.getByText('ทุกทริปที่เคยไป อยู่บนแผนที่เดียวกัน')).toBeVisible()
-  await expect(page.getByRole('textbox')).toHaveCount(0) // no e-mail
-  for (const b of [google(page), button(page, 'ใช้ต่อโดยไม่ล็อกอิน')]) {
-    await expect(b).toBeInViewport({ ratio: 1 })
-    expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-  }
-  await pause(page)
-  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
-  await expect(page).toHaveURL(`${SITE}/`)
-  await expect(button(page, 'เข้าสู่ระบบ')).toBeFocused()
-  expect(await raw(page)).toBe(RAW)
+  await button(mine, 'บัญชีของ มิน').click()
+  await expect(mine).toHaveURL(`${SITE}/account`)
+  await expect(heading(mine)).toBeFocused()
+  await pause(mine)
+  await button(mine, 'ย้อนกลับ').click()
+  await expect(button(mine, 'บัญชีของ มิน')).toBeFocused()
+  await mine.close()
 })
 
 test('Google is asked with PKCE and the page the person came from; a cancelled sign-in keeps what was typed', async ({ page }) => {
   await seed(page)
+  await known(page)
   await open(page, '/add/TH-10')
   await page.getByLabel('ชื่อทริป').fill('พิมพ์ค้างไว้')
-  await page.evaluate(`history.pushState({ depth: 1, from: '/add/TH-10' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await to(page, '/account', '/add/TH-10')
   const asked = await answerWith(page, '?error=access_denied&error_code=x&error_description=%3Cb%3EFOREIGN%3C%2Fb%3E#error=access_denied&error_description=FOREIGN')
   await google(page).click()
   await expect(problem(page)).toHaveText('ยังไม่ได้เข้าสู่ระบบ เพราะยกเลิกที่หน้าของ Google')
@@ -141,7 +156,7 @@ test('Google is asked with PKCE and the page the person came from; a cancelled s
   expect(q.get('prompt')).toBe('select_account') // else a shared phone goes on with the last person
   expect(q.get('scopes')).toBeNull()
   await pause(page)
-  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
+  await button(page, 'ย้อนกลับ').click()
   await expect(page).toHaveURL(`${SITE}/add/TH-10`)
   await expect(page.getByLabel('ชื่อทริป')).toHaveValue('พิมพ์ค้างไว้')
   expect(await raw(page)).toBe(RAW)
@@ -156,27 +171,22 @@ test('an error of the server is told from a cancelled sign-in', async ({ page })
 })
 
 // as the sign-in server sends it, see supabase/migrations: in both places, without a code
-const REFUSED = 'error=server_error&error_code=&error_description=email_not_allowed', NOT_LISTED = 'อีเมลนี้ยังไม่ได้รับอนุญาต ขอให้เจ้าของแอปเพิ่มอีเมลก่อน'
+const REFUSED = 'error=server_error&error_code=&error_description=email_not_allowed', NOT_LISTED = 'อีเมลนี้ยังไม่มีบัญชี ต้องสมัครผ่านลิงก์เชิญจากเจ้าของแอป'
 for (const answer of [`?${REFUSED}#${REFUSED}&sb=`, `?${REFUSED}`, `#${REFUSED}&sb=`]) {
-  test(`whose address is not allowed is told, may choose another account, or go on without: ${answer}`, async ({ page }) => {
+  test(`whose address is not allowed is told, and may choose another account: ${answer}`, async ({ page }) => {
     await seed(page)
     await open(page, '/add/TH-10')
-    await page.getByLabel('ชื่อทริป').fill('พิมพ์ค้างไว้')
-    await page.evaluate(`history.pushState({ depth: 1, from: '/add/TH-10' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
     const asked = await answerWith(page, answer)
     for (const times of [1, 2]) {
       await google(page).click()
       await expect.poll(() => asked.length).toBe(times)
       await expect(problem(page)).toHaveText(NOT_LISTED)
       expect(asked[times - 1].searchParams.get('prompt')).toBe('select_account')
+      expect(asked[times - 1].searchParams.get('redirect_to')).toBe(`${SITE}/add/TH-10`) // the page that was opened first
       await expect(page).toHaveURL(`${SITE}/account`)
       await expect(page.locator('body')).not.toContainText('email_not_allowed')
     }
     expect(await keys(page)).toEqual(['trips'])
-    await pause(page)
-    await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
-    await expect(page).toHaveURL(`${SITE}/add/TH-10`)
-    await expect(page.getByLabel('ชื่อทริป')).toHaveValue('พิมพ์ค้างไว้')
     expect(await raw(page)).toBe(RAW)
   })
 }
@@ -206,7 +216,7 @@ test('a code from elsewhere signs nobody in and is not sent on', async ({ page }
   expect(urls.filter(u => u.startsWith(PROJECT))).toEqual([])
   await page.goBack()
   await expect(page).toHaveURL(`${SITE}/t/t1`)
-  await expect(heading(page)).toHaveText('เดินช้าๆ')
+  await expect(google(page)).toBeVisible()
   expect(await raw(page)).toBe(RAW)
   expect((await keys(page)).filter(k => k !== 'trips')).toEqual([])
 })
@@ -219,53 +229,19 @@ test('when the sign-in code cannot be loaded the screen says so', async ({ page 
   await expect(google(page)).toBeEnabled()
 })
 
-test('a tab whose code file is gone is told that reloading may help, and the reload keeps what was typed', async ({ page }) => {
-  await open(page, '/add/TH-10')
-  await page.getByLabel('ชื่อทริป').fill('พิมพ์ค้างไว้')
-  await page.evaluate(`history.pushState({ depth: 1, from: '/add/TH-10' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
-  await page.route('**/assets/account*.js', route => route.fulfill({ status: 404 })) // a release has taken its place
-  await google(page).click()
-  await expect(problem(page)).toContainText('โหลดหน้านี้ใหม่')
-  await page.unroute('**/assets/account*.js')
-  await page.reload()
-  await expect(google(page)).toBeVisible()
-  await pause(page)
-  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
-  await expect(page).toHaveURL(`${SITE}/add/TH-10`)
-  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('พิมพ์ค้างไว้')
-  expect(await page.evaluate('sessionStorage.length')).toBe(0)
-})
-
-/** Presses the button while the code file is gone, then goes on without signing in. */
-async function miss(page: Page, from: string) {
-  await page.evaluate(`history.pushState({ depth: 1, from: '${from}' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
+/** The form of a new trip, in a tab whose code file is gone: a release has taken its place. */
+async function miss(page: Page) {
+  await known(page)
   await page.route('**/assets/account*.js', route => route.fulfill({ status: 404 }))
-  await google(page).click()
-  await expect(problem(page)).toContainText('โหลดหน้านี้ใหม่')
-  await pause(page)
-  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
-  await expect(page).toHaveURL(`${SITE}${from}`)
+  await open(page, '/add/TH-10')
+  await button(page, 'วางหมุด').waitFor()
 }
 /** What a reload at this moment would keep. */
 const wouldKeep = (page: Page) => page.evaluate<string | null>(`dispatchEvent(new PageTransitionEvent('pagehide')), sessionStorage.getItem('account.typed')`)
 
-test('what a reload kept outlasts the next reload, and a saved trip does not come back', async ({ page }) => {
-  await open(page, '/add/TH-10')
-  await page.getByLabel('ชื่อทริป').fill('พิมพ์ค้างไว้')
-  await page.getByLabel('วันไป').fill('2025-01-23')
-  await miss(page, '/add/TH-10')
-  await page.unroute('**/assets/account*.js')
-  await page.reload()
-  await page.reload()
-  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('พิมพ์ค้างไว้')
-  await pause(page)
-  await button(page, 'วางหมุด').click()
-  await expect(heading(page)).toHaveText('Trip Tracker')
-  await open(page, '/add/TH-10')
-  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('')
-})
-
-test('a signed-out reload where the code was never missed keeps nothing', async ({ page }) => {
+test('a reload where the code was never missed keeps nothing', async ({ page }) => {
+  await known(page)
+  await page.route('**/assets/account*.js', () => {}) // on its way
   await open(page, '/add/TH-10')
   await page.getByLabel('ชื่อทริป').fill('ทะเล')
   expect(await wouldKeep(page)).toBeNull()
@@ -275,11 +251,9 @@ test('a signed-out reload where the code was never missed keeps nothing', async 
 })
 
 test('a tab without the code keeps only what was typed or changed', async ({ page }) => {
-  await seed(page)
-  await open(page, '/add/TH-10')
-  await miss(page, '/add/TH-10')
+  await miss(page)
   expect(await wouldKeep(page)).toBeNull()
-  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/t/t1/edit'); dispatchEvent(new PopStateEvent('popstate'))`)
+  await to(page, '/t/t1/edit')
   await expect(page.getByLabel('ชื่อทริป')).toHaveValue('เดินช้าๆ')
   expect(await wouldKeep(page)).toBeNull() // opened, and nothing changed
   await page.getByLabel('ชื่อทริป').fill('แก้แล้ว')
@@ -287,9 +261,8 @@ test('a tab without the code keeps only what was typed or changed', async ({ pag
 })
 
 test('the reload of a tab without the code leaves the sign-in of another tab alone', async ({ page }) => {
-  await open(page, '/add/TH-10')
+  await miss(page)
   await page.getByLabel('ชื่อทริป').fill('พิมพ์ค้างไว้')
-  await miss(page, '/add/TH-10')
   await page.evaluate(`localStorage['account.session-code-verifier'] = '"x"'`) // the other tab is at Google
   await page.reload()
   await expect(page.getByLabel('ชื่อทริป')).toHaveValue('พิมพ์ค้างไว้')
@@ -301,7 +274,6 @@ test.describe('in the browser of LINE', () => {
   test.use({ userAgent: `${PHONE} Safari Line/15.2.1` })
   test('the page is offered in the browser of the phone', async ({ page }) => {
     await open(page)
-    await button(page, 'เข้าสู่ระบบ').click()
     await expect(page.getByText('LINE เปิดหน้าเข้าสู่ระบบของ Google ไม่ได้')).toBeVisible()
     await expect(google(page)).toHaveCount(0)
     const link = page.getByRole('link', { name: 'เปิดในเบราว์เซอร์' })
@@ -315,7 +287,6 @@ for (const [app, agent] of [['Facebook', `${PHONE} Mobile/22B83 [FBAN/FBIOS;FBAV
     test('the link can be copied', async ({ page }) => {
       await page.addInitScript(`navigator.clipboard.writeText = async t => { if (window.refuse) throw new Error('no'); window.copied = t }`)
       await open(page)
-      await button(page, 'เข้าสู่ระบบ').click()
       await expect(page.getByText('แอปนี้เปิดหน้าเข้าสู่ระบบของ Google ไม่ได้')).toBeVisible()
       await expect(google(page)).toHaveCount(0)
       await button(page, 'คัดลอกลิงก์').click()
@@ -328,12 +299,15 @@ for (const [app, agent] of [['Facebook', `${PHONE} Mobile/22B83 [FBAN/FBIOS;FBAV
   })
 }
 
+const MANY = Array.from({ length: 77 }, (_, i) => ({ ...TRIP, id: `t${i}`, tileId: `TH-${i + 10}` }))
 test('the title keeps to one line, with the button and without it', async ({ page, baseURL }) => {
-  await page.addInitScript(`localStorage.trips ??= ${JSON.stringify(JSON.stringify(Array.from({ length: 77 }, (_, i) => ({ ...TRIP, id: `t${i}`, tileId: `TH-${i + 10}` }))))}`)
+  await known(page, MANY)
+  await page.addInitScript(`localStorage.trips ??= ${JSON.stringify(JSON.stringify(MANY))}`)
   for (const width of [320, 390, 900, 1280]) {
     await page.setViewportSize({ width, height: 800 })
-    for (const url of [`${SITE}/`, `${baseURL}/`, `${SITE}/?demo`]) {
+    for (const [url, buttons] of [[`${SITE}/`, 1], [`${baseURL}/`, 0], [`${SITE}/?demo`, 0]] as const) {
       await page.goto(url)
+      await expect(page.locator('#account')).toHaveCount(buttons)
       expect((await heading(page).boundingBox())!.height, `${url} at ${width}`).toBeLessThan(40)
       expect(await page.evaluate('document.documentElement.scrollWidth')).toBe(width)
     }
@@ -341,12 +315,12 @@ test('the title keeps to one line, with the button and without it', async ({ pag
 })
 
 test('many companions of the newest trip do not lie over the button', async ({ page }) => {
-  await page.addInitScript(`localStorage.trips ??= ${JSON.stringify(JSON.stringify([{ ...TRIP, people: ['ก', 'ข', 'ค', 'ง', 'จ', 'ฉ'] }]))}`)
+  await known(page, [{ ...TRIP, people: ['ก', 'ข', 'ค', 'ง', 'จ', 'ฉ'] }])
   for (const width of [390, 768]) {
     await page.setViewportSize({ width, height: 844 })
     await open(page)
     await expect(page.getByText('+3')).toBeVisible()
-    await button(page, 'เข้าสู่ระบบ').click()
+    await button(page, 'บัญชีของ มิน').click()
     await expect(page).toHaveURL(`${SITE}/account`)
   }
 })
@@ -362,29 +336,26 @@ test('a browser without the newest functions of addresses can sign in', async ({
   await expect(page).toHaveURL(`${SITE}/account`)
 })
 
-test('the copy of what was typed goes when signing in does not start, and when the trip is saved', async ({ page }) => {
-  await open(page, '/add/TH-10')
-  await page.getByLabel('ชื่อทริป').fill('ทะเล')
-  await page.getByLabel('วันไป').fill('2025-01-23')
-  const toAccount = () => page.evaluate(`history.pushState({ depth: 1, from: '/add/TH-10' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
-  await toAccount()
+test('the copy of what was typed goes when signing in does not start, and when the person goes back', async ({ page }) => {
+  await open(page, '/account')
   await page.route('**/assets/account*.js', route => route.abort())
   await google(page).click()
   await expect(problem(page)).toHaveText('เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง หรือโหลดหน้านี้ใหม่')
   expect(await page.evaluate('sessionStorage.length')).toBe(0)
 
   await page.unroute('**/assets/account*.js')
+  await known(page)
+  await open(page, '/add/TH-10')
+  await page.getByLabel('ชื่อทริป').fill('ทะเล')
+  await to(page, '/account', '/add/TH-10')
   await page.route(`${PROJECT}/auth/v1/authorize?**`, route => route.fulfill({ status: 204 })) // the browser stays on the page
   const asked = page.waitForRequest(/authorize/)
   await google(page).click()
   await asked
-  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
-  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/add/TH-10'); dispatchEvent(new PopStateEvent('popstate'))`)
-  await pause(page)
-  await button(page, 'วางหมุด').click()
-  await expect(heading(page)).toHaveText('Trip Tracker')
-  await open(page, '/add/TH-10')
-  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('')
+  expect(await page.evaluate(`sessionStorage.getItem('account.typed')`)).toContain('ทะเล')
+  await button(page, 'ย้อนกลับ').click()
+  await expect(page.getByLabel('ชื่อทริป')).toHaveValue('ทะเล')
+  expect(await page.evaluate('sessionStorage.length')).toBe(0)
 })
 
 test('an address that begins with two slashes does not leave the page stuck', async ({ page }) => {
@@ -396,23 +367,32 @@ test('an address that begins with two slashes does not leave the page stuck', as
   await expect(problem(page)).toBeVisible()
 })
 
-test('an old error is gone when the screen is opened again, and the button tells that it works', async ({ page }) => {
-  await open(page, '/?error=access_denied')
+test('an old error is gone when the screen is opened again', async ({ page }) => {
+  await known(page)
+  await answerWith(page, '?error=access_denied')
+  await open(page, '/account')
+  await google(page).click()
   await expect(problem(page)).toBeVisible()
-  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
   await pause(page)
-  await button(page, 'เข้าสู่ระบบ').click()
+  await button(page, 'ย้อนกลับ').click()
+  await expect(page.locator('.sign-in')).toHaveCount(0)
+  await to(page, '/account')
   await expect(google(page)).toBeVisible()
   await expect(problem(page)).toHaveCount(0)
+})
+
+test('the button tells that it works, and takes the old error away', async ({ page }) => {
+  await open(page, '/?error=access_denied')
+  await expect(problem(page)).toBeVisible()
   let go = () => {}
   const gate = new Promise<void>(open => { go = open })
   await page.route('**/assets/account*.js', async route => {
     await gate
     await route.abort()
   })
-  await pause(page)
   await google(page).click()
   await expect(button(page, 'กำลังเปิดหน้าของ Google…')).toBeVisible()
+  await expect(problem(page)).toHaveCount(0)
   go()
   await expect(google(page)).toBeVisible()
 })
@@ -428,7 +408,7 @@ test('coming back from Google with the back button leaves nothing of the way the
   expect(await page.evaluate('sessionStorage.length')).toBe(0)
 })
 
-test('going on without signing in while the button still loads does not leave for Google later', async ({ page }) => {
+test('leaving the screen while the button still loads does not leave for Google later', async ({ page }) => {
   const asked = await answerWith(page, '?error=access_denied')
   await open(page, '/account')
   let go = () => {}
@@ -438,11 +418,11 @@ test('going on without signing in while the button still loads does not leave fo
     await route.continue()
   })
   await google(page).click()
-  await button(page, 'ใช้ต่อโดยไม่ล็อกอิน').click()
+  await to(page, '/i') // an invitation in the history of the tab: all else shows this screen
   const loaded = page.waitForResponse('**/assets/account*.js')
   go()
   await (await loaded).finished()
   await page.waitForTimeout(500)
   expect(asked).toEqual([])
-  await expect(page).toHaveURL(`${SITE}/`)
+  await expect(page).toHaveURL(`${SITE}/i`)
 })

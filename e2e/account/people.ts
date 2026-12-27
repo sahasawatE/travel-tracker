@@ -26,6 +26,23 @@ export async function signUp(name: string): Promise<Person> {
   const person = { id: session.user.id, name, home: '', session }
   return { ...person, home: (await call(person, 'GET', '/rest/v1/groups?select=id&private=eq.true'))[0].id }
 }
+/** As the administrator; one statement. */
+const sql = (text: string) => execFileSync('pnpm', ['exec', 'supabase', 'db', 'query', text], { stdio: 'ignore', env: { ...process.env, SUPABASE_TELEMETRY_DISABLED: '1' } })
+/** Somebody whom Google has brought and who has no account, see new_account in supabase/migrations. */
+export async function stranger(name: string): Promise<Person> {
+  const who = await signUp(name)
+  sql(`do $$ begin
+    delete from public.groups where owner = '${who.id}';
+    delete from public.profiles where id = '${who.id}';
+    update auth.users set raw_app_meta_data = '{"provider": "google"}' where id = '${who.id}';
+  end $$`)
+  return who
+}
+/** Makes who an owner of the app, whose links let people sign up. Gives what ends it. */
+export function ownApp(who: Person) {
+  sql(`insert into private.allowed_emails (email, may_invite) select email, true from auth.users where id = '${who.id}'`)
+  return () => sql(`delete from private.allowed_emails where email = (select email from auth.users where id = '${who.id}')`)
+}
 /** A group of the owner that the others have joined. */
 export async function share(owner: Person, name: string, color: string, ...others: Person[]): Promise<string> {
   const { id } = await call(owner, 'POST', '/rest/v1/rpc/create_group', { name, color })
@@ -44,10 +61,9 @@ export const titles = async (who: Person): Promise<string[]> => (await call(who,
 export function codeFor(who: Person, challenge: string): string {
   const code = randomUUID()
   if (!/^[\w-]{43}$/.test(challenge)) throw new Error('no challenge')
-  execFileSync('pnpm', ['exec', 'supabase', 'db', 'query', `insert into auth.flow_state
+  sql(`insert into auth.flow_state
     (id, user_id, auth_code, code_challenge_method, code_challenge, provider_type, authentication_method, created_at, updated_at, auth_code_issued_at, provider_access_token, provider_refresh_token, invite_token, referrer, email_optional)
-    values (gen_random_uuid(), '${who.id}', '${code}', 's256', '${challenge}', 'google', 'oauth', now(), now(), now(), '', '', '', '', false)`],
-  { stdio: 'ignore', env: { ...process.env, SUPABASE_TELEMETRY_DISABLED: '1' } })
+    values (gen_random_uuid(), '${who.id}', '${code}', 's256', '${challenge}', 'google', 'oauth', now(), now(), now(), '', '', '', '', false)`)
   return code
 }
 /** Google, where who is the person that signs in. Gives the codes sent back. meanwhile: what happens before the browser is sent back. */

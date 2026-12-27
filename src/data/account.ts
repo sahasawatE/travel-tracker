@@ -11,9 +11,9 @@ import { isTrip, type Trip } from './trips.ts'
 export type Me = { id: string; name: string }
 export type AccountTrip = Trip & { createdBy: string | null; updatedAt: string; sourceId: string } // sourceId: the id the device gave it before it was saved
 export type Book = { me: Me; groups: Group[]; trips: AccountTrip[]; unreadable: string[] } // unreadable: rows this version cannot show, as they came
-/** Why nothing came of it. offline: no answer, so a write may have arrived all the same. earlier: a trip is stored under this id, and this is another. half: the photos are gone, and then it had changed. partly: the photos may be gone, and then no answer came. many: the person has as many photos as they may.
+/** Why nothing came of it. offline: no answer, so a write may have arrived all the same. earlier: a trip is stored under this id, and this is another. half: the photos are gone, and then it had changed. partly: the photos may be gone, and then no answer came. many: the person has as many photos as they may. uninvited: signed in, but without an account, which only a link of the app's owner brings.
  * denied: this person may not. unfit: nobody may store this. refused: any other refusal, which says nothing about rights: the quota is used up (402), or something nobody has foreseen. It reads as offline where nothing better is known. */
-export type Failure = 'offline' | 'earlier' | 'changed' | 'half' | 'partly' | 'gone' | 'denied' | 'unfit' | 'refused' | 'signed-out' | 'full' | 'many'
+export type Failure = 'offline' | 'earlier' | 'changed' | 'half' | 'partly' | 'gone' | 'denied' | 'unfit' | 'refused' | 'signed-out' | 'full' | 'many' | 'uninvited'
 
 const LATER = 'ถ้าเน็ตหลุดไปนาน อาจต้องรอถึงหนึ่งนาที' // auth-js renews no session for a minute after its tries have failed
 /** What the person reads. Here, because nobody who is not signed in needs it. */
@@ -74,6 +74,7 @@ export const REFUSALS = {
   join: {
     offline: `ยังไม่รู้ว่าเข้ากลุ่มแล้วหรือไม่ ตรวจอินเทอร์เน็ตแล้วกดอีกครั้ง ${LATER}`,
     'signed-out': 'ยังไม่ได้เข้ากลุ่ม หมดเวลาเข้าสู่ระบบแล้ว กดเข้าร่วมกลุ่มเพื่อเข้าสู่ระบบอีกครั้ง',
+    uninvited: 'ลิงก์นี้ใช้ได้เฉพาะคนที่มีบัญชีแล้ว อีเมลนี้ยังไม่มีบัญชี ต้องสมัครผ่านลิงก์เชิญจากเจ้าของแอป',
   },
   look: {}, // every reason reads as no connection, and trying again is all there is to do
   move: {
@@ -118,7 +119,7 @@ export const onSignedOut = (listener: () => void) => void client.auth.onAuthStat
 type Row = Omit<Database['public']['Tables']['trips']['Row'], 'created_at'>
 type Answer<T> = { data: T | null; error: { code: string; message: string } | null; status: number }
 type Ask = <T>(request: () => { abortSignal: (signal: AbortSignal) => PromiseLike<Answer<T>> }) => Promise<T>
-const WORDS: unknown[] = ['offline', 'earlier', 'changed', 'half', 'partly', 'gone', 'denied', 'unfit', 'refused', 'signed-out', 'full', 'many'] satisfies Failure[]
+const WORDS: unknown[] = ['offline', 'earlier', 'changed', 'half', 'partly', 'gone', 'denied', 'unfit', 'refused', 'signed-out', 'full', 'many', 'uninvited'] satisfies Failure[]
 
 /** Does job in time or not at all, all of it as one person, and fails in one of the words. */
 export async function within<T>(job: (ask: Ask, me: string) => Promise<T>, limit = LIMIT): Promise<T> {
@@ -158,6 +159,7 @@ async function send<T>(request: () => { abortSignal: (signal: AbortSignal) => Pr
   }
   if (status === 401) throw 'signed-out'
   if (error.code === '23503' && error.message.startsWith('the files')) throw 'changed' // a photo has come since, see photo_deleted in supabase/migrations
+  if (error.code === 'not_invited') throw 'uninvited'
   if (error.code === 'too_many_photos') throw 'many'
   if (['group_full', 'too_many_groups', 'too_many_links', 'trip_photos_full'].includes(error.code)) throw 'full'
   if (error.code === 'invite_not_found' || error.code === 'NoSuchKey') throw 'gone' // the second: a file that is not there, or not for this person any more
@@ -494,7 +496,7 @@ export async function signIn(returnTo: string): Promise<void> {
   const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, queryParams: { prompt: 'select_account' } } }) // else a shared phone goes on with the last person
   if (error) throw 'offline'
 }
-export const NOT_LISTED = 'อีเมลนี้ยังไม่ได้รับอนุญาต ขอให้เจ้าของแอปเพิ่มอีเมลก่อน'
+export const NOT_LISTED = 'อีเมลนี้ยังไม่มีบัญชี ต้องสมัครผ่านลิงก์เชิญจากเจ้าของแอป'
 /** Ends a sign-in with what Google's answer brought, and gives the id of the person. Throws a failure, or what the person should read. */
 export async function arrive(code: string | null, error: string | null, description: string | null): Promise<string> {
   if (code === null) {

@@ -5,7 +5,7 @@ import type { Group } from './data/groups.ts'
 import { forDevice } from './data/move.ts'
 import * as photos from './data/photos.ts'
 import { accountPath, movePath } from './nav.ts'
-import { arrived, BOOK, follow, forget, never, NO_ANSWER, REFUSED, type Saved, set, state, TOLD, USER } from './useTrips.ts'
+import { arrived, BOOK, follow, forget, never, NO_ANSWER, REFUSED, type Saved, set, signOut, state, TOLD, USER } from './useTrips.ts'
 import { drop, load, pause, idsIn } from './uploads.ts'
 
 // What the page does with the account of the person signed in. Part of what only such a person needs; useTrips.ts keeps the state.
@@ -79,7 +79,7 @@ export async function reread() {
     if (late()) return
     for (const id of unsure.keys()) own.delete(id) // by the next look somebody else may have done it
     unsure.clear()
-    const why = wordOf(e), denied = why === 'denied', trouble = denied || why === 'signed-out' ? why : 'offline'
+    const why = wordOf(e), denied = why === 'denied', trouble = denied || why === 'signed-out' || why === 'uninvited' ? why : 'offline' // uninvited: App.tsx signs them out
     if (denied) forget(BOOK)
     set({ ...state, trouble, book: denied ? undefined : state.book })
   }
@@ -98,6 +98,10 @@ export async function ask<T, R>(job: (code: typeof account) => Promise<T>, what:
   } catch (e) {
     if (late()) return never
     const why = wordOf(e), refusals: Partial<Record<Failure, string>> = account.REFUSALS[what]
+    if (why === 'uninvited') { // the invitation itself says so
+      void signOut(refusals.uninvited)
+      return never
+    }
     if (why === 'signed-out') set({ ...state, trouble: why })
     if (why === 'denied') forget(BOOK) // it may hold what this person may not see any more
     if (why === 'earlier' || why === 'changed' || why === 'half' || why === 'gone' || why === 'denied') await reread()

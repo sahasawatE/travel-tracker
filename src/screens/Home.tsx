@@ -10,7 +10,7 @@ type Props = Filter & {
   shown: Trip[]
   tiles: Scene['tiles']
   waiting?: string // the trips are not known yet: nothing may look as if there were none
-  account?: { name?: string; onOpen: () => void } // name: of the person signed in
+  account?: { name: string; onOpen: () => void } // name: of the person signed in
   takesFile: boolean
   onAdd: () => void
   covered: boolean
@@ -30,7 +30,7 @@ export function Home({ shown, tiles, waiting, account, takesFile, onAdd, covered
         <h1 tabIndex={-1}>Trip Tracker</h1>
         <p role="status">{!waiting && <><span className="wide">{shown.length} ทริป ใน </span>{visitedCount(trips, visible)} จาก 77 จังหวัด</>}</p>
         {account && (
-          <button type="button" id="account" aria-label={account.name === undefined ? 'เข้าสู่ระบบ' : account.name ? `บัญชีของ ${account.name}` : 'บัญชี'} onClick={account.onOpen}>
+          <button type="button" id="account" aria-label={account.name ? `บัญชีของ ${account.name}` : 'บัญชี'} onClick={account.onOpen}>
             {account.name ? <Face name={account.name} /> : <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.5" /><path d="M3.5 21.5a8.5 8.5 0 0 1 17 0" /></svg>}
           </button>
         )}

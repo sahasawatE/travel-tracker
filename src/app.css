@@ -1542,7 +1542,8 @@ legend {
 }
 
 /* ---------- the zoom buttons belong to the map, but a small open tile leaves no room for them */
-main:has(> .province, > .trip, > .small, > .list, > .form) .zoom {
+main:has(> .province, > .trip, > .small, > .list, > .form) .zoom,
+.map[inert] .zoom {
   display: none;
 }
 

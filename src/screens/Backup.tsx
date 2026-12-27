@@ -29,7 +29,7 @@ export type BackupProps = {
   read: () => Contents | null
   onSaved: (trips: Trip[]) => void
   about?: string // the file of an account
-  // none in an account, which takes no file
+  // of the device: an account takes no file
   onImport?: (text: string) => Imported | string // why nothing was changed
   onAddCopies?: (copies: Trip[]) => string | null // likewise
 }
@@ -92,7 +92,7 @@ export function Backup({ demo, read, onSaved, about, onImport, onAddCopies }: Ba
   return (
     <section ref={section} className="backup" aria-labelledby="backup">
       <h2 id="backup" tabIndex={-1}>สำรองข้อมูล</h2>
-      <p className="muted">{onImport ? 'ทริปอยู่ในเครื่องนี้เท่านั้น ดาวน์โหลดไว้กันหาย' : about}</p>
+      <p className="muted">{about ?? 'ทริปอยู่ในเครื่องนี้เท่านั้น ดาวน์โหลดไว้กันหาย'}</p>
       <div className="actions">
         <button type="button" className="second" onClick={download}>ดาวน์โหลดทริป</button>
         {onImport && <button type="button" className="second" disabled={demo} onClick={() => input.current!.click()}>นำเข้าจากไฟล์</button>}

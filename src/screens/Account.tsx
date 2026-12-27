@@ -65,7 +65,7 @@ export function Account({ me, groups, trips, onDevice, onMove, backup, onSignOut
           </ul>
         </section>
         <Backup {...backup} />
-        <p className="muted">ถ้าจะนำไฟล์เข้าบัญชี ให้ออกจากระบบ นำเข้าไฟล์ แล้วเข้าสู่ระบบและย้ายขึ้นบัญชี</p>
+        <p className="muted">ทริปที่นำเข้าจะอยู่ในเครื่องนี้ก่อน ถ้าจะเก็บในบัญชี กด ย้ายขึ้นบัญชี ในหน้านี้</p>
         {unsent > 0 && <p id="unsent" className="muted">ยังมีรูปที่ยังไม่ได้อัปโหลด {unsent} รูป ถ้าออกจากระบบตอนนี้ รูปเหล่านี้จะไม่ถูกส่ง</p>}
         <button type="button" className="second" aria-describedby={unsent ? 'unsent' : undefined} onClick={onSignOut}>ออกจากระบบ</button>
       </div>

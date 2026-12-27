@@ -1,7 +1,8 @@
 import { type Browser, expect, type Page, test } from '@playwright/test'
-import { API, button, call, codeFor, device, front, google, heading, hold, keys, kept, open, pause, type Person, put, rpc, share, signUp, to } from './people.ts'
+import { API, button, call, codeFor, device, front, google, heading, hold, keys, kept, open, ownApp, pause, type Person, put, rpc, share, signUp, stranger, to } from './people.ts'
 
 // What a person meets who is sent a link into a group.
+const OTHERS = 'ลิงก์นี้ใช้ได้เฉพาะคนที่มีบัญชีแล้ว อีเมลนี้ยังไม่มีบัญชี ต้องสมัครผ่านลิงก์เชิญจากเจ้าของแอป' // told by a link that lets nobody sign up
 const DEAD = 'ลิงก์นี้ใช้ไม่ได้', JOIN = 'เข้าร่วมกลุ่ม', LATER = 'ไว้ทีหลัง'
 const path = (token: string) => `/i?openExternalBrowser=1#${token}`
 const alert = (page: Page) => page.locator('.invitation').getByRole('alert')
@@ -32,7 +33,8 @@ test('signed out: who invites, into what, how many are there, and what joining m
   page.on('console', m => seen.push(m.text()))
   await show(page)
   const text = page.locator('.invitation')
-  for (const words of ['สมาชิก 1 คน', 'ทริปเก่า', 'เข้าสู่ระบบด้วย Google', 'เจ้าของแอปเพิ่มอีเมล']) await expect(text).toContainText(words)
+  for (const words of ['สมาชิก 1 คน', 'ทริปเก่า', 'ต้องเข้าสู่ระบบด้วย Google ก่อน']) await expect(text).toContainText(words)
+  await expect(text).not.toContainText('อีเมล')
   await expect(text).not.toContainText('ทริปเก่าของแก๊ง')
   await expect(page).toHaveURL('/i')
   await expect(page).toHaveTitle('คำชวนเข้ากลุ่ม · Trip Tracker')
@@ -158,16 +160,15 @@ test('a link works for more than one person; whoever is removed cannot come back
 })
 
 // ---------- not listed
-test('Google says yes and the list says no: the invitation says what to do, and goes on once the address is listed', async ({ page }) => {
-  let listed = false
+test('Google says yes and the list says no: the invitation says what is missing, and goes on once there is a link of the owner of the app', async ({ page }) => {
+  let listed = false // or the owner has made a link: the server lets everybody in then
   await page.route(`${API}/auth/v1/authorize?**`, route => {
     const q = new URL(route.request().url()).searchParams, no = 'error=server_error&error_code=&error_description=email_not_allowed'
     return route.fulfill({ status: 302, headers: { location: q.get('redirect_to') + (listed ? `?code=${codeFor(ton, q.get('code_challenge')!)}` : `?${no}#${no}&sb=`) } })
   })
   await show(page)
   await button(page, JOIN).click()
-  await expect(alert(page)).toContainText('อีเมลนี้ยังไม่ได้รับอนุญาต')
-  await expect(page.locator('.invitation')).toContainText('คำชวนนี้ยังอยู่')
+  await expect(alert(page)).toHaveText(OTHERS)
   await expect(page).toHaveURL('/i')
   await expect(heading(page)).toHaveText('มินชวนคุณเข้ากลุ่มแก๊งดำน้ำ')
   expect(await members(gang)).toHaveLength(1)
@@ -190,6 +191,143 @@ test('cancelled at Google: told on the invitation, which stays', async ({ page }
   await expect(alert(page)).not.toContainText('เจ้าของแอป')
   await expect(button(page, JOIN)).toBeVisible()
 })
+
+// ---------- without an account
+const NONE = 'อีเมลนี้ยังไม่มีบัญชี ต้องสมัครผ่านลิงก์เชิญจากเจ้าของแอป', RPC = `${API}/rest/v1/rpc`
+const signedOut = async (page: Page) => {
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
+  await expect(page.locator('.sign-in').getByRole('alert')).toHaveText(NONE)
+  await expect.poll(() => keys(page)).toEqual([])
+}
+/** Until the reading has said that there is no account. */
+const refused = (page: Page) => page.waitForResponse(r => r.url().endsWith('/ensure_account') && r.status() === 403)
+
+test.describe('with a link of the owner of the app', () => {
+  let end: () => void, new_: Person
+  test.beforeEach(async () => {
+    end = ownApp(min)
+    new_ = await stranger('ใหม่')
+  })
+  test.afterEach(() => end())
+
+  test('somebody new presses, signs in, and has an account and the group; a second tab harms nothing', async ({ page }) => {
+    const other = await page.context().newPage()
+    await open(other)
+    await google(page, new_)
+    await show(page)
+    const join = await hold(page, `${RPC}/join_group`), heard = [refused(page), refused(other)]
+    await button(page, JOIN).click()
+    await Promise.all([join.asked, ...heard])
+    await expect(other.locator('.sign-in').getByRole('alert')).toHaveText(NONE)
+    await page.waitForTimeout(500)
+    await expect(page.locator('.invitation')).toContainText('กำลังเข้าร่วมกลุ่ม')
+    await expect(alert(page)).toHaveCount(0)
+    join.release()
+    await expect(page).toHaveURL(`/g/${gang}`)
+    await expect(page.getByText('เข้ากลุ่มแล้ว')).toBeVisible()
+    expect(await isIn(new_)).toBe(true)
+    await page.goBack()
+    await expect(button(page, 'บัญชีของ ใหม่')).toBeVisible()
+    await expect(page.locator('.groups label')).toHaveCount(2) // and a private one
+    await front(other)
+    await expect(button(other, 'บัญชีของ ใหม่')).toBeVisible()
+  })
+
+  test('the connection is lost while joining: it says so, a look at the account ends nothing, and pressing again works', async ({ page }) => {
+    await google(page, new_)
+    await page.route(`${RPC}/join_group`, route => route.abort())
+    await show(page)
+    await button(page, JOIN).click()
+    await expect(alert(page)).toContainText('กดอีกครั้ง')
+    const heard = refused(page)
+    await front(page)
+    await heard
+    await page.waitForTimeout(300)
+    await expect(alert(page)).toContainText('กดอีกครั้ง')
+    await page.unroute(`${RPC}/join_group`)
+    await button(page, JOIN).click()
+    await expect(heading(page)).toHaveText('แก๊งดำน้ำ')
+    expect(await isIn(new_)).toBe(true)
+  })
+
+  test('left while joining: joined all the same, and told', async ({ page }) => {
+    await google(page, new_)
+    await show(page)
+    const join = await hold(page, `${RPC}/join_group`), heard = refused(page)
+    await button(page, JOIN).click()
+    await Promise.all([join.asked, heard])
+    await to(page, '/')
+    await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
+    await page.waitForTimeout(300)
+    join.release()
+    await expect(page.locator('main > [role=status]')).toHaveText('เข้ากลุ่ม แก๊งดำน้ำ แล้ว')
+    await expect(button(page, 'บัญชีของ ใหม่')).toBeVisible()
+    expect(await isIn(new_)).toBe(true)
+  })
+
+  test('left while joining, and it fails: signed out', async ({ page }) => {
+    await google(page, new_)
+    await show(page)
+    const join = await hold(page, `${RPC}/join_group`), heard = refused(page)
+    await button(page, JOIN).click()
+    await Promise.all([join.asked, heard])
+    await to(page, '/')
+    await rpc(min, 'revoke_invites', { group_id: gang })
+    join.release()
+    await signedOut(page)
+  })
+
+  for (const way of [LATER, 'ย้อนกลับ', 'ไปที่แผนที่']) {
+    test(`signed in and not joined: signed out on the map, by ${way}`, async ({ browser }) => {
+      const page = await device(browser, new_)
+      await open(page)
+      await signedOut(page)
+      await page.evaluate(`localStorage['account.session'] = ${JSON.stringify(JSON.stringify(new_.session))}; localStorage['account.user'] = '${new_.id}'`)
+      if (way === 'ไปที่แผนที่') await open(page, path('x'.repeat(43)))
+      else await show(page)
+      await pause(page)
+      await button(page, way).click()
+      await expect(page).toHaveURL('/')
+      await signedOut(page)
+      await page.context().close()
+    })
+  }
+})
+
+test('without an account and with the link of somebody else: told on the invitation, signed out, and another person can take it', async ({ page }) => {
+  const new_ = await stranger('ใหม่')
+  await google(page, new_)
+  await show(page)
+  await button(page, JOIN).click()
+  await expect(alert(page)).toHaveText(OTHERS)
+  await expect(page).toHaveURL('/i')
+  await expect(heading(page)).toHaveText('มินชวนคุณเข้ากลุ่มแก๊งดำน้ำ')
+  await expect.poll(() => keys(page)).toEqual([])
+  expect(await members(gang)).toEqual([min.id])
+  await page.unroute(`${API}/auth/v1/authorize?**`)
+  await google(page, ton)
+  await button(page, JOIN).click()
+  await expect(page).toHaveURL(`/g/${gang}`)
+  expect(await isIn(ton)).toBe(true)
+})
+
+for (const from of ['/', '/p/TH-55', '/account', '/account/move']) {
+  test(`without an account and without a link: told, signed out, and the trips of the device stay: ${from}`, async ({ page }) => {
+    await page.addInitScript(`localStorage.trips ??= ${JSON.stringify(DEVICE)}`)
+    await google(page, await stranger('ใหม่'))
+    await open(page, from)
+    await button(page, 'เข้าสู่ระบบด้วย Google').click()
+    await expect(page.locator('.sign-in').getByRole('alert')).toHaveText(NONE)
+    await expect.poll(() => keys(page)).toEqual(['trips'])
+    await expect(page).toHaveURL(from === '/account' ? '/' : from)
+    expect(await page.evaluate('localStorage.trips')).toBe(DEVICE)
+    await page.unroute(`${API}/auth/v1/authorize?**`)
+    await google(page, ton) // another address of the same person, say
+    await button(page, 'เข้าสู่ระบบด้วย Google').click()
+    await expect(page.locator('.sign-in')).toHaveCount(0)
+    await expect.poll(() => keys(page)).toContain('account.book')
+  })
+}
 
 // ---------- only the person who pressed
 async function asksAgain(page: Page, who: Person) {
@@ -476,7 +614,7 @@ test('signing out takes the invitation out of the tab', async ({ browser }) => {
   await to(page, '/account')
   await pause(page)
   await button(page, 'ออกจากระบบ').click()
-  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
   expect(await kept(page)).not.toContain(token)
   await page.context().close()
 })

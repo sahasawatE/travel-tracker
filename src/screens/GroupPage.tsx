@@ -205,8 +205,8 @@ function Links({ group, members }: { group: string; members?: number }) {
   return (
     <section className="invite">
       <h2>ชวนเพื่อน</h2>
-      <p>ใครมีลิงก์และมีบัญชี เข้ากลุ่มได้ภายใน 7 วัน แล้วจะเห็นทุกทริปของกลุ่ม รวมทริปเก่า และเพิ่มทริปได้</p>
-      <p className="muted">คนที่ยังไม่มีบัญชี ต้องให้เจ้าของแอปเพิ่มอีเมลก่อน</p>
+      <p>ใครมีลิงก์ เข้ากลุ่มได้ภายใน 7 วัน แล้วจะเห็นทุกทริปของกลุ่ม รวมทริปเก่า และเพิ่มทริปได้</p>
+      <p className="muted">ลิงก์จากกลุ่มของเจ้าของแอปใช้สมัครได้ด้วย ลิงก์จากกลุ่มของคนอื่นใช้ได้เฉพาะคนที่มีบัญชีแล้ว</p>
       <div className="actions">
         <button type="button" className="second" aria-disabled={busy} onClick={() => give('copy')}>คัดลอกลิงก์</button>
         {'share' in navigator && <button type="button" className="primary" aria-disabled={busy} onClick={() => give('share')}>แชร์ลิงก์</button>}

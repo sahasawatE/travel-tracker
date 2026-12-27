@@ -180,8 +180,30 @@ test('the sign-in server asks the list before it makes an account, but not for o
   assert.equal((await call(null, 'POST', '/auth/v1/admin/users', { email: unlisted, email_confirm: true }, admin)).status, 200)
 })
 
+test('a stranger from Google gets the account and the group with a link of the owner of the app, once, however often they ask at once, and with no other link', async () => {
+  const host = await signUp('host'), stranger = await signUp('stranger')
+  const linkInto = async (who: Person) => (await rpc(who, 'create_invite', { group_id: (await rpc(who, 'create_group', { name: 'x', color: 'sky' })).body.id })).body
+  // as Google leaves them: see new_account
+  await sql(`delete from public.groups where owner = '${stranger.id}'`)
+  await sql(`delete from public.profiles where id = '${stranger.id}'`)
+  await sql(`update auth.users set raw_app_meta_data = '{"provider": "google"}' where id = '${stranger.id}'`)
+  await sql(`insert into private.allowed_emails (email, may_invite) select email, true from auth.users where id = '${host.id}'`)
+  try {
+    const [good, bad] = [await linkInto(host), await linkInto(owner)], no = { status: 403, code: 'not_invited' }
+    assert.deepEqual(outcome(await rpc(stranger, 'ensure_account')), no)
+    assert.deepEqual(outcome(await rpc(stranger, 'join_group', { token: bad })), no)
+    const joins = await Promise.all(Array.from({ length: 10 }, () => rpc(stranger, 'join_group', { token: good })))
+    assert.ok(joins.every(a => a.status === 200), JSON.stringify(joins))
+    assert.equal((await rpc(stranger, 'ensure_account')).status, 204)
+    assert.deepEqual((await call(stranger, 'GET', '/rest/v1/groups?select=name,private&order=private')).body, [{ name: 'x', private: false }, { name: 'ส่วนตัว', private: true }])
+    assert.equal((await rpc(stranger, 'join_group', { token: bad })).status, 200) // by now they have an account
+  } finally {
+    await sql(`delete from private.allowed_emails where may_invite`)
+  }
+})
+
 test('what is not for clients cannot be called', async () => {
-  for (const name of ['new_account', 'trip_changed', 'check_trip_limit', 'check_photo_limit', 'file_added', 'photo_deleted', 'may_change', 'photo_of', 'clean_name', 'is_member', 'delete_account'])
+  for (const name of ['new_account', 'lets_in', 'is_stranger', 'trip_changed', 'check_trip_limit', 'check_photo_limit', 'file_added', 'photo_deleted', 'may_change', 'photo_of', 'clean_name', 'is_member', 'delete_account'])
     assert.equal((await rpc(member, name, name === 'delete_account' ? { uid: owner.id } : {})).status, 404, name)
   assert.equal((await call(member, 'POST', '/rest/v1/rpc/delete_account', { uid: owner.id }, { 'Content-Profile': 'private' })).status, 406)
 })

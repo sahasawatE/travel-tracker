@@ -255,12 +255,6 @@ test('300 photos: it is said that those in groups the person has left count too'
   await page.context().close()
 })
 
-test('signed out, the form offers no photos and says why', async ({ page }) => {
-  await open(page, '/add/TH-50')
-  await expect(page.getByText('เพิ่มรูปได้เมื่อเข้าสู่ระบบ')).toBeVisible()
-  await expect(page.locator('input[type=file]')).toHaveCount(0)
-})
-
 test('an upload that failed is told on the map too, and can be given up', async ({ browser }) => {
   const page = await device(browser, min)
   await open(page)

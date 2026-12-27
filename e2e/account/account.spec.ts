@@ -73,8 +73,6 @@ test('a real sign-in leads back to the page, shows the account, leaves the trips
   await page.goto('/')
   await page.evaluate(`localStorage.trips = ${JSON.stringify(DEVICE)}`)
   await open(page, '/p/TH-55')
-  await expect(page.getByText('ยังไม่เคยไป')).toBeVisible()
-  await page.evaluate(`history.pushState({ depth: 1, from: '/p/TH-55' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
   const codes = await google(page, min)
   await button(page, 'เข้าสู่ระบบด้วย Google').click()
   await expect(page.getByRole('link', { name: /ทริปในบัญชี/ })).toBeVisible()
@@ -96,9 +94,8 @@ test('a real sign-in leads back to the page, shows the account, leaves the trips
   await expect(heading(page)).toHaveText('บัญชี')
   await expect(told).toBeVisible() // here always
   await button(page, 'ออกจากระบบ').click()
-  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
   await expect(page).toHaveURL('/')
-  await expect(page.getByText('ทริปในเครื่อง').first()).toBeVisible()
   await expect.poll(() => keys(page)).toEqual(['trips'])
   expect(await page.evaluate('localStorage.trips')).toBe(DEVICE)
   expect(await kept(page)).not.toContain('ทริปในบัญชี')
@@ -136,12 +133,12 @@ test('signing out in one tab signs the other out, with no trip left on it, and l
   await held.asked
   await pause(one)
   await button(one, 'ออกจากระบบ').click()
-  await expect(button(one, 'เข้าสู่ระบบ')).toBeVisible()
-  await expect(heading(two)).toHaveText('ไม่พบทริปนี้')
-  await expect(two).toHaveTitle('ไม่พบทริปนี้ · Trip Tracker')
+  await expect(button(one, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
+  await expect(button(two, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
+  await expect(two).toHaveTitle('เข้าสู่ระบบ · Trip Tracker')
   held.release()
   await two.waitForTimeout(500)
-  await expect(heading(two)).toHaveText('ไม่พบทริปนี้')
+  await expect(button(two, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
   await expect(two.getByText('ทริปลับ')).toHaveCount(0)
   for (const page of [one, two]) expect(await kept(page)).not.toContain('ทริปลับ')
   await expect.poll(() => keys(two)).toEqual(['trips'])
@@ -158,14 +155,14 @@ test('signing out works without a connection and while the answer to a save is o
   await page.route(`${API}/auth/**`, route => route.abort())
   await pause(page) // the button lies where the one to save was
   await button(page, 'ออกจากระบบ').click()
-  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
-  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/add/TH-55'); dispatchEvent(new PopStateEvent('popstate'))`) // the same form, of the device now
-  await expect(page.getByRole('radio')).toHaveCount(3)
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
+  await page.evaluate(`history.pushState({ depth: 1, from: '/' }, '', '/add/TH-55'); dispatchEvent(new PopStateEvent('popstate'))`) // the same form
+  await expect(title(page)).toHaveCount(0)
   held.release()
   await page.waitForTimeout(700)
   await expect(page).toHaveURL('/add/TH-55') // the late answer leads nowhere
   await expect(said(page)).toHaveText('')
-  await expect(title(page)).toHaveValue('')
+  await expect(title(page)).toHaveCount(0)
   await expect.poll(() => keys(page)).toEqual(['trips'])
   expect(await page.evaluate('localStorage.trips')).toBe(DEVICE)
   await page.context().close()
@@ -240,21 +237,6 @@ test('an expired session asks to sign in, keeps the form over the way to Google,
   await page.context().close()
 })
 
-test('what was typed on the device goes along into the account', async ({ page }) => {
-  await open(page, '/add/TH-10')
-  await fill(page, 'พิมพ์ก่อนล็อกอิน')
-  await choose(page, 'ครอบครัว')
-  await page.evaluate(`history.pushState({ depth: 1, from: '/add/TH-10' }, '', '/account'); dispatchEvent(new PopStateEvent('popstate'))`)
-  await google(page, min)
-  await button(page, 'เข้าสู่ระบบด้วย Google').click()
-  await expect(page.getByRole('radio', { name: 'ส่วนตัว' })).toBeChecked() // its group exists only on the device
-  await expect(title(page)).toHaveValue('พิมพ์ก่อนล็อกอิน')
-  await saveNew(page).click()
-  await expect(said(page)).toHaveText('วางทริป พิมพ์ก่อนล็อกอิน ที่กรุงเทพฯแล้ว')
-  expect(await titles(min)).toEqual(['พิมพ์ก่อนล็อกอิน'])
-  expect(await page.evaluate('localStorage.trips')).toBeUndefined()
-})
-
 test('whose session has expired sees the last copy, is told, and can sign out', async ({ browser }) => {
   await put(min, 'ฉบับล่าสุด')
   const page = await device(browser, min)
@@ -267,7 +249,7 @@ test('whose session has expired sees the last copy, is told, and can sign out', 
   await button(page, 'เข้าสู่ระบบอีกครั้ง').click()
   await pause(page)
   await button(page, 'ออกจากระบบ').click()
-  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
   await expect.poll(() => keys(page)).toEqual([])
   await page.context().close()
 })
@@ -1145,13 +1127,19 @@ test('signed in without the code file: a save says that reloading may help, and 
   await fill(page, 'ก่อนโหลดใหม่')
   await saveNew(page).click()
   await expect(failure(page)).toContainText('หรือโหลดหน้านี้ใหม่')
-  await page.unroute('**/assets/account*.js')
   await page.reload()
+  await expect(title(page)).toHaveValue('ก่อนโหลดใหม่')
+  await expect(page.locator('.save')).toBeVisible()
+  await page.waitForTimeout(300) // the code is missed once more
+  await page.unroute('**/assets/account*.js')
+  await page.reload() // what the first one kept outlasts the next
   await expect(title(page)).toHaveValue('ก่อนโหลดใหม่')
   await pause(page)
   await saveNew(page).click()
   await expect(said(page)).toHaveText('วางทริป ก่อนโหลดใหม่ ที่น่านแล้ว')
   expect(await titles(min)).toEqual(['ก่อนโหลดใหม่'])
+  await open(page, '/add/TH-55')
+  await expect(title(page)).toHaveValue('')
   await page.context().close()
 })
 
@@ -1170,11 +1158,12 @@ test('what a reload kept is gone with a sign-out', async ({ browser }) => {
   await to(page, '/account')
   await pause(page)
   await button(page, 'ออกจากระบบ').click()
-  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
   await page.reload()
-  await to(page, '/add/TH-55')
-  await expect(title(page)).toHaveValue('')
   expect(await kept(page)).not.toContain('ของมินที่พิมพ์ค้าง')
+  await page.evaluate(`localStorage['account.session'] = ${JSON.stringify(JSON.stringify(min.session))}; localStorage['account.user'] = '${min.id}'`)
+  await open(page, '/add/TH-55')
+  await expect(title(page)).toHaveValue('')
   await page.context().close()
 })
 
@@ -1215,7 +1204,7 @@ test('while trips and groups load, or cannot be loaded, nothing says that they a
   }
   await open(page, '/account')
   await button(page, 'ออกจากระบบ').click() // also from here
-  await expect(button(page, 'เข้าสู่ระบบ')).toBeVisible()
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
   await page.context().close()
 })
 
@@ -1298,7 +1287,7 @@ test('the name can be changed, a blank one is refused', async ({ browser }) => {
   await page.context().close()
 })
 
-test('the backup of an account can be read on a device without one', async ({ browser, page: signedOut }) => {
+test('the backup of an account can be read into the device of another person, and moved into their account', async ({ browser }) => {
   const friend = await signUp('ต้น')
   const groups = [await share(min, 'บ้านเรา', 'family'), await share(friend, 'แก๊งดำน้ำ', 'sky', min)]
   await put(min, 'หนึ่ง')
@@ -1312,13 +1301,19 @@ test('the backup of an account can be read on a device without one', async ({ br
   expect(file).toMatchObject({ app: 'trip-tracker', version: 1, unreadable: [] })
   expect(file.trips.map((t: Record<string, string>) => [t.title, t.group, t.groupName])).toEqual([['หนึ่ง', 'solo', 'ส่วนตัว'], ['สอง', 'family', 'บ้านเรา'], ['สาม', 'friends', 'แก๊งดำน้ำ']])
   expect(JSON.stringify(file)).not.toContain(min.id)
-  await open(signedOut)
-  await button(signedOut, 'นำเข้าทริปจากไฟล์').click()
-  const chooser = signedOut.waitForEvent('filechooser')
-  await button(signedOut, 'นำเข้าจากไฟล์').click()
+  const pim = await signUp('พิม'), other = await device(browser, pim)
+  await open(other, '/account')
+  const chooser = other.waitForEvent('filechooser')
+  await button(other, 'นำเข้าจากไฟล์').click()
   await (await chooser).setFiles(path)
-  await expect(signedOut.getByText('เพิ่ม 3 ทริป')).toBeVisible()
-  expect(await signedOut.evaluate('JSON.parse(localStorage.trips).map(t => t.groupName)')).toEqual(['ส่วนตัว', 'บ้านเรา', 'แก๊งดำน้ำ'])
+  await expect(other.getByText('เพิ่ม 3 ทริป')).toBeVisible()
+  expect(await other.evaluate('JSON.parse(localStorage.trips).map(t => t.groupName)')).toEqual(['ส่วนตัว', 'บ้านเรา', 'แก๊งดำน้ำ'])
+  await pause(other)
+  await button(other, 'ย้ายขึ้นบัญชี').click()
+  await button(other, 'ย้าย 3 ทริป').click()
+  await expect(other.locator('.result')).toContainText('ย้ายขึ้นบัญชีแล้ว 3 ทริป')
+  expect(await titles(pim)).toEqual(['สอง', 'สาม', 'หนึ่ง'])
+  await other.context().close()
   await page.context().close()
 })
 
@@ -1331,6 +1326,10 @@ test('hidden groups stay with their account, and an empty account has its own wo
   await button(page, 'บัญชีของ มิน').click()
   await pause(page)
   await button(page, 'ออกจากระบบ').click()
-  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(3)
+  await expect(button(page, 'เข้าสู่ระบบด้วย Google')).toBeVisible()
+  const tab = await page.context().newPage() // the first one is not loaded anew
+  await tab.goto('/manifest.webmanifest')
+  await tab.evaluate(`localStorage['account.session'] = ${JSON.stringify(JSON.stringify(min.session))}; localStorage['account.user'] = '${min.id}'`)
+  await expect(page.getByRole('checkbox', { name: /ส่วนตัว/ })).toBeChecked()
   await page.context().close()
 })

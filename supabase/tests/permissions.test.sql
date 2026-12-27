@@ -311,7 +311,7 @@ select matches(pg_temp.try('anon', sql), '^42501 permission denied for (function
   'select public.count_invites({fam})', $$select public.invited_to('live')$$, 'select public.delete_group({fam}, null, null)',
   'select private.is_member({fam})', 'select private.is_owner({fam})', 'select private.delete_account({member})']) sql;
 select is(pg_temp.try(who, format('select private.%s', f)), '42501 permission denied for function ' || split_part(f, '(', 1), format('%s cannot call %s', who, f))
-  from unnest(array['owner', 'member', 'outsider']) who, unnest(array['delete_account({member})', 'make_account({member})', 'new_account()', 'trip_changed()', 'check_trip_limit()', 'check_photo_limit()', 'file_added()', 'photo_deleted()', 'clean_names()', $$clean_name('x')$$, $$given_name('{}')$$]) f;
+  from unnest(array['owner', 'member', 'outsider']) who, unnest(array['delete_account({member})', 'make_account({member})', 'lets_in({fam})', 'is_stranger({member})', 'new_account()', 'trip_changed()', 'check_trip_limit()', 'check_photo_limit()', 'file_added()', 'photo_deleted()', 'clean_names()', $$clean_name('x')$$, $$given_name('{}')$$]) f;
 -- tables of the caller's own must not stand in for the real ones
 select is(pg_temp.ask('outsider', $$create temp table members as select {fam} as group_id, {outsider} as user_id; create temp table groups as select {fam} as id, {outsider} as owner, false as private;
   set local search_path = pg_temp, public; select private.is_member({fam}) or private.is_owner({fam}) or exists (select 1 from public.trips where group_id = {fam})$$), 'false', 'search_path: no way in');
@@ -399,6 +399,42 @@ select is(pg_temp.try(who, sql), '42501 permission denied for ' || what, format(
   ('owner', 'update private.allowed_emails set email = ''x@example.test''', 'table allowed_emails'), ('owner', 'delete from private.allowed_emails', 'table allowed_emails'), ('owner', 'select private.allow_listed(''{}'')', 'function allow_listed'),
   ('anon', 'select 1 from private.allowed_emails', 'schema private'), ('anon', 'select private.allow_listed(''{}'')', 'schema private')) v(who, sql, what);
 
+-- ---------- signing up by a link of the owner of the app
+insert into public.invites (group_id, token_hash, expires_at) values (pg_temp.id('other'), sha256('others'), now() + interval '1 minute');
+create function pg_temp.stranger(who text) returns void language sql as $$
+  insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data) values (md5(who)::uuid, who || '@example.test', '{"provider": "google"}', jsonb_build_object('full_name', who));
+  insert into ids values (who, md5(who)::uuid) on conflict do nothing
+$$;
+select pg_temp.stranger('stranger');
+insert into private.allowed_emails values ('listed@example.test');
+select pg_temp.stranger('listed');
+create function pg_temp.not_invited() returns text language sql as $$ select 'PGRST {"code":"not_invited","message":"not invited"}' $$;
+select is((select string_agg(name, ',') from public.profiles where id in (pg_temp.id('stranger'), pg_temp.id('listed'))), 'listed', 'by link: Google brings a sign-in only, who is listed gets the account at once');
+select is(pg_temp.try('stranger', 'select public.ensure_account()'), pg_temp.not_invited(), 'by link: a stranger gets no account by asking');
+select is(pg_temp.try('stranger', 'select public.join_group(''live'')'), pg_temp.not_invited(), 'by link: nor by a link while nobody may invite');
+select is(private.allow_listed(pg_temp.asks('new@example.test')), '{"error": {"http_code": 422, "message": "email_not_allowed"}}', 'by link: and new ones are kept out');
+insert into private.allowed_emails (email, may_invite) select email, true from auth.users where id = pg_temp.id('owner');
+select is(private.allow_listed(pg_temp.asks('new@example.test')), '{}', 'by link: open while a link of the owner of the app is alive');
+select is(private.allow_listed(event), '{"error": {"http_code": 422, "message": "email_not_allowed"}}', 'by link: closed all the same to ' || what) from (values
+  ('an address Google has not confirmed', pg_temp.asks('new@example.test', 'false')), ('one that was only typed', pg_temp.asks('new@example.test', 'true', 'email')), ('no address', pg_temp.asks(null)), ('an empty one', pg_temp.asks('')),
+  ('one that only looks listed in lower case', pg_temp.asks(U&'\212Aim@example.test', sent => 'kim@example.test')), ('nothing', null)) v(what, event);
+select is(pg_temp.ask('stranger', format('select concat_ws('','', %s)', string_agg(format('(select count(*) from public.%I)', t), ', '))), '0,0,0,0,0', 'by link: a stranger reads nothing') from unnest(array['profiles', 'groups', 'members', 'trips', 'photos']) t;
+select matches(pg_temp.try('stranger', sql), '^(42501|23503)', 'by link: a stranger may not: ' || sql) from unnest(array[$$select public.create_group('x', 'sky')$$, 'select public.create_invite({fam})',
+  $$insert into public.trips (source_id, group_id, created_by, title, tile_id, start_on, end_on, people, stops, note) values ('s', {fam}, {stranger}, 't', 'TH-10', '2026-01-01', '2026-01-02', '{}', '{}', '')$$]) sql;
+select is(pg_temp.try('stranger', 'select public.ensure_account()'), pg_temp.not_invited(), 'by link: a stranger still gets no account by asking');
+select is(pg_temp.try('stranger', format('select public.join_group(%L)', t)), answer, 'by link: a stranger is refused with ' || t) from (values ('others', pg_temp.not_invited()),
+  ('expired', 'PGRST {"code":"invite_not_found","message":"invite not found"}'), ('wrong', 'PGRST {"code":"invite_not_found","message":"invite not found"}')) v(t, answer);
+select is(pg_temp.ask('stranger', $$select public.join_group('live'); select public.join_group('live'); select public.ensure_account(); select (select name from public.profiles where id = {stranger}) || '/' || string_agg(name, ',' order by name) from public.groups$$), 'stranger/fam,ส่วนตัว', 'by link: the account and the group come together, once');
+select is(pg_temp.ask('member', $$select public.join_group('others') = {other}$$), 'true', 'by link: who has an account uses the links of everybody');
+delete from public.invites where group_id in (select id from public.groups where owner = pg_temp.id('owner'));
+select is(private.allow_listed(pg_temp.asks('new@example.test')), '{"error": {"http_code": 422, "message": "email_not_allowed"}}', 'by link: closed again once the links are revoked, those of others do not count');
+select is_empty(format('select private.delete_account(%L)', pg_temp.id('stranger')), 'by link: a stranger can be deleted');
+do $$ begin perform private.delete_account(pg_temp.id('listed')); end $$;
+delete from ids where key in ('stranger', 'listed');
+delete from public.invites where token_hash = sha256('others');
+insert into public.invites (group_id, token_hash, expires_at) values (pg_temp.id('fam'), sha256('live'), now() + interval '1 minute');
+delete from private.allowed_emails where may_invite or email = 'listed@example.test';
+
 -- ---------- photos: whoever reads the trip sees them, whoever may change it adds and removes them
 insert into ids select k, gen_random_uuid() from unnest(array['p_owner', 'p_member', 'p_removed', 'p_other', 'p_private', 'p_new']) k;
 create function pg_temp.photo(trip text, by_whom text, extra text default '', id text default 'p_new') returns text language sql as $$
@@ -433,6 +469,8 @@ select is((select format('%s %s', count(*), count(owner) + count(owner_id)) from
 select matches(pg_temp.try('member', pg_temp.upload(pg_temp.file('p_member')) || $$ on conflict (bucket_id, name) do update set metadata = '{}'$$), '^42', 'files: none is written over');
 select is(pg_temp.try('member', 'update storage.objects set name = name'), '0', 'files: none is renamed');
 select is(pg_temp.ask(who, pg_temp.as_server('get_authenticated', 'select count(*) from storage.objects')), n, 'files: loaded by who sees the trip: ' || who) from (values ('owner', '8'), ('member', '6'), ('second', '6'), ('outsider', '2'), ('removed', '0'), ('anon', '0')) v(who, n);
+-- The CDN of the hosted project asks for this before every load, and gives no file without it. The name comes without "storage.", and there is no CDN here.
+select is(pg_temp.ask(who, replace(pg_temp.as_server('get_authenticated_info', 'select count(*) from storage.objects'), 'storage.object.', 'object.')), n, 'files: found by the CDN for who sees the trip: ' || who) from (values ('owner', '8'), ('member', '6'), ('second', '6'), ('outsider', '2'), ('removed', '0'), ('anon', '0')) v(who, n);
 select is(pg_temp.ask('owner', pg_temp.as_server(what, 'select count(*) from storage.objects')), '0', 'files: no ' || what) from unnest(array['list', 'list_v2', 'sign', 'sign_many', 'copy', 'move', 'info_authenticated', 'delete']) what;
 select is(pg_temp.ask('owner', 'select count(*) from storage.objects'), '0', 'files: and nothing outside of the storage server');
 select is(pg_temp.try(who, pg_temp.as_server('delete_many', format('delete from storage.objects where name like %L', pg_temp.id(trip) || '/%'))), case may when '1' then '2' else '0' end, format('files: %s removes from %s: %s', who, trip, may)) from rights;
@@ -496,7 +534,7 @@ select results_eq($$select v collate "C" from (select concat_ws(' | ', schemanam
     'public.photos | who reads the trip | PERMISSIVE | SELECT | {authenticated} | using (EXISTS ( SELECT 1 FROM trips t WHERE (t.id = photos.trip_id)))',
     'storage.objects | photos: who has added the row | PERMISSIVE | INSERT | {authenticated} | check ((bucket_id = ''photos''::text) AND (EXISTS ( SELECT 1 FROM photos p WHERE ((p.id = private.photo_of(objects.name)) AND (p.uploaded_by = ( SELECT auth.uid() AS uid)) AND private.may_change(p.trip_id)))))',
     'storage.objects | photos: who may change the trip | PERMISSIVE | DELETE | {authenticated} | using ((bucket_id = ''photos''::text) AND (EXISTS ( SELECT 1 FROM photos p WHERE ((p.id = private.photo_of(objects.name)) AND private.may_change(p.trip_id)))))',
-    'storage.objects | photos: who reads the trip | PERMISSIVE | SELECT | {authenticated} | using ((bucket_id = ''photos''::text) AND storage.allow_any_operation(ARRAY[''object.get_authenticated''::text, ''object.delete_many''::text]) AND (private.photo_of(name) IS NOT NULL))',
+    'storage.objects | photos: who reads the trip | PERMISSIVE | SELECT | {authenticated} | using ((bucket_id = ''photos''::text) AND storage.allow_any_operation(ARRAY[''object.get_authenticated''::text, ''object.get_authenticated_info''::text, ''object.delete_many''::text]) AND (private.photo_of(name) IS NOT NULL))',
     'public.profiles | own and those of shared groups | PERMISSIVE | SELECT | {authenticated} | using ((id = ( SELECT auth.uid() AS uid)) OR (EXISTS ( SELECT 1 FROM members m WHERE (m.user_id = profiles.id))))',
     'public.profiles | own name | PERMISSIVE | UPDATE | {authenticated} | using (id = ( SELECT auth.uid() AS uid)) | check (id = ( SELECT auth.uid() AS uid))',
     'public.trips | creator or owner changes | PERMISSIVE | UPDATE | {authenticated} | using (((created_by = ( SELECT auth.uid() AS uid)) AND private.is_member(group_id)) OR private.is_owner(group_id)) | check (((created_by = ( SELECT auth.uid() AS uid)) AND private.is_member(group_id)) OR private.is_owner(group_id))',

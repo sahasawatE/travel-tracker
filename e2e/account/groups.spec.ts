@@ -638,7 +638,7 @@ test('every press makes another link, all of them work, the number is told, and 
   const page = await show(browser, min, gang)
   await expect(links(page)).toContainText('ลิงก์ที่ยังใช้ได้ 1 ลิงก์')
   const invite = page.locator('.invite')
-  for (const words of ['ใครมีลิงก์และมีบัญชี', '7 วัน', 'ทริปเก่า', 'ต้องให้เจ้าของแอปเพิ่มอีเมลก่อน']) await expect(invite).toContainText(words)
+  for (const words of ['ใครมีลิงก์', '7 วัน', 'ทริปเก่า', 'ลิงก์จากกลุ่มของเจ้าของแอปใช้สมัครได้ด้วย', 'ใช้ได้เฉพาะคนที่มีบัญชีแล้ว']) await expect(invite).toContainText(words)
   await copy(page).click()
   await expect(said(page).filter({ hasText: 'คัดลอกลิงก์แล้ว' })).toBeVisible()
   const first = await clipboard(page)

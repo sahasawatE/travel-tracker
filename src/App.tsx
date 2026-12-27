@@ -9,7 +9,7 @@ import { type Insets, NO_INSETS, type Size } from './map/camera.ts'
 import { type MapHandle, MapView } from './map/MapView.tsx'
 import type { Drop } from './map/motion.ts'
 import type { Scene } from './map/render.ts'
-import { accountPath, addPath, back, backTo, cameFrom, current, editPath, editPlacePath, focusScreen, go, invitePath, isList, leaveForMap, tilePath, toBackup, tripPath, usePath } from './nav.ts'
+import { accountPath, addPath, backTo, cameFrom, current, editPath, editPlacePath, focusScreen, go, invitePath, isList, leaveForMap, tilePath, toBackup, tripPath, usePath } from './nav.ts'
 import { ChoosePlace, TripForm } from './screens/AddTrip.tsx'
 import type { BackupProps } from './screens/Backup.tsx'
 import { Home } from './screens/Home.tsx'
@@ -22,6 +22,7 @@ import { type Editing, type Join, keepTyped, NO_CODE, PROJECT, retry, type Sent,
 
 const HIDDEN = 'ทริปนี้ซ่อนอยู่'
 const NO_GROUP = 'เปิดทริปนี้ไม่ได้' // the trip is stored, but its group does not exist
+const NONE: never[] = []
 const missing = (path: string) => (path.startsWith('/t/') ? 'ไม่พบทริปนี้' : 'ไม่พบจังหวัดนี้')
 
 /** Something in the form differs from the trip it began with. */
@@ -64,11 +65,18 @@ export default function App({ groups = LOCAL_GROUPS }: { groups?: Group[] }) {
 }
 
 function Main({ local, moved }: { local: Group[]; moved: boolean }) {
-  const data = useTrips(local), { source, trips: stored, groups, me, waiting, trouble, typed, code } = data
+  const data = useTrips(local), { source, groups, me, waiting, trouble, typed, code } = data
   const expired = trouble === 'signed-out'
+  const at = usePath(), invited = PROJECT && at === invitePath
+  const locked = PROJECT && (source === 'device' || trouble === 'uninvited') // nobody with an account: they may sign in or look at an invitation, and see nothing of what the device keeps
+  const path = locked && !invited ? accountPath : at, stored = locked ? NONE : data.trips
+  const outside = trouble === 'uninvited' && !invited && !data.joining && !data.followed
+  useEffect(() => {
+    if (outside) void signOut(code!.NOT_LISTED)
+  }, [outside, code])
   const all = useMemo(() => new Set(groups.map(g => g.id)), [groups])
   const trips = useMemo(() => stored.filter(t => all.has(t.group)), [stored, all]) // what the screens show: each has a group with a name and a colour
-  const [reminded, setReminded] = useState(false), [knows, setKnows] = useState(false) // where the moved trips are
+  const [reminded, setReminded] = useState(false)
   const [draft, setDraft] = useState<Draft>(typed?.draft ?? EMPTY) // kept until it is saved, whatever screen comes in between
   const [edits, setEdits] = useState<Editing[]>(typed?.edits ?? []) // one for each trip, likewise kept until it is saved
   const [sent, setSent] = useState<Sent | undefined>(typed?.sent)
@@ -88,7 +96,6 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   const [hidden, setHidden] = useState<string[]>([]) // not the ones shown: a group that comes new is on
   const visible = useMemo(() => new Set([...all].filter(id => !hidden.includes(id))), [all, hidden])
   const unhide = (id: string) => setHidden(ids => ids.filter(x => x !== id))
-  const path = usePath()
   useEffect(() => {
     const keep = () => {
       const worked = edits.filter(changed) // an untouched one would bring old content back
@@ -132,7 +139,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   }), [tiles, tile, lifted, choosing, adding, group?.color, label])
   const stray = !editing && stored.some(t => !all.has(t.group) && (isEdited(t) || path === tripPath(t.id)))
   const lost = !tile && !choosing && /^\/([pt]|add)\//.test(path)
-  const invited = PROJECT && path === invitePath, onAccount = PROJECT && /^\/(account(\/move)?|g\/.+)$/.test(path), unready = (onAccount || invited) && (!code || !!data.arriving || onAccount && !!waiting)
+  const onAccount = PROJECT && /^\/(account(\/move)?|g\/.+)$/.test(path), unready = (onAccount || invited) && (!code || !!data.arriving || onAccount && !!waiting)
   useLayoutEffect(() => {
     const map = root.current!.querySelector('.map')!, free = root.current!.querySelector(tile ? '.free' : '.home .free')!
     const measure = () => {
@@ -150,7 +157,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   }, [path, tile, visible])
 
   const name = editing ? 'แก้ไขทริป' : adding ? 'เพิ่มทริป' : isList(path) ? 'รายการ'
-    : trip ? (visible.has(trip.group) ? trip.title : HIDDEN) : tile ? placeName(tile) : stray ? NO_GROUP : lost && !waiting ? missing(path) : onAccount ? (source !== 'account' || expired ? 'เข้าสู่ระบบ' : code?.titleOf(path, groups) ?? '') : invited ? 'คำชวนเข้ากลุ่ม' : ''
+    : trip ? (visible.has(trip.group) ? trip.title : HIDDEN) : tile ? placeName(tile) : stray ? NO_GROUP : lost && !waiting ? missing(path) : onAccount ? (locked || expired ? 'เข้าสู่ระบบ' : code?.titleOf(path, groups) ?? '') : invited ? 'คำชวนเข้ากลุ่ม' : ''
   useEffect(() => {
     document.title = name ? `${name} · Trip Tracker` : 'Trip Tracker'
   }, [name])
@@ -322,7 +329,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
     }),
   }
   const toAccount = () => go(accountPath, '#account')
-  const onSignIn = (join?: Join) => signIn(path === accountPath ? cameFrom() : path, { draft, edits, sent, join })
+  const onSignIn = (join?: Join) => signIn(at === accountPath ? cameFrom() : at, { draft, edits, sent, join })
   const onSignOut = () => leaveForMap(signOut)
   const toSignIn = expired ? () => go(accountPath, '#sign-in') : undefined
   const lateText = late && <>ทริป <bdi>{late.title}</bdi> {late.text}</>
@@ -337,8 +344,8 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
   const note = lateHere ? lateText : sent?.used && stands && <>ทริป <bdi>{stands.title}</bdi> บันทึกแล้ว วางหมุดอีกครั้งเฉพาะถ้าเป็นคนละทริป</>
 
   let screen // stays empty on home
-  if (onAccount && (source !== 'account' || expired)) {
-    screen = <SignIn expired={expired} problem={data.problem} onSkip={back} onSignOut={onSignOut} onSignIn={onSignIn} />
+  if (onAccount && (locked || expired)) {
+    screen = <SignIn expired={expired} problem={trouble === 'uninvited' ? code!.NOT_LISTED : data.problem} onSignOut={onSignOut} onSignIn={onSignIn} />
   } else if (unready || waiting && (lost || isList(path) || (data.arriving && path !== '/'))) screen = (
     <SmallSheet title={invited ? name : 'ทริปในบัญชี'} text={trouble && !code ? NO_CODE : !invited && waiting || (trouble ? 'โหลดหน้านี้ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่' : 'กำลังโหลด')}>
       {again}
@@ -356,7 +363,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
     screen = editing
       ? <TripForm key={`${restarts} ${editedId}`} {...{ trips, seen, group, waiting, me, onClose, onPlace }} groups={isMine(editing.seen) ? groups : groups.filter(g => g.id === editing.seen.group)} onSignIn={toSignIn} tileId={formTile} draft={editing.draft} onSave={() => onSaveEdit(editing)}
           onRestart={editing.left ? onRestart : undefined} onChange={change => changeEdit(e => ({ ...e, draft: change(e.draft) }))} />
-      : <TripForm {...{ trips, draft, groups, group, waiting, saving, onSave, me, onClose, onPlace }} note={note} lost={me && code && <code.PhotoLoss />} photos={me && code ? <code.PhotoField /> : PROJECT && source === 'device' && <p className="muted">เพิ่มรูปได้เมื่อเข้าสู่ระบบ ทริปในเครื่องนี้เก็บรูปไม่ได้</p>} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
+      : <TripForm {...{ trips, draft, groups, group, waiting, saving, onSave, me, onClose, onPlace }} note={note} lost={me && code && <code.PhotoLoss />} photos={me && code && <code.PhotoField />} onSignIn={toSignIn} tileId={formTile} onChange={change => setDraft(d => change({ ...d, group: groupId }))} /> // the group it shows is chosen from now on
   } else if (isList(path)) screen = <TripList {...filter} {...{ shown, backup }} />
   else if (trip && visible.has(trip.group)) {
     const mayChange = isMine(trip) || groupOf(trip, groups).owner === me!.id
@@ -377,7 +384,7 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
     <main ref={root} {...handlers}>
       {screen}
       {!tile && (
-        <Home {...filter} {...{ shown, tiles, waiting }} covered={!!screen} onAdd={() => onAdd()} takesFile={!!onImport} more={me && code && <code.NewGroupChip />} account={PROJECT ? { name: source === 'account' ? me?.name ?? '' : undefined, onOpen: toAccount } : undefined}>
+        <Home {...filter} {...{ shown, tiles, waiting }} covered={!!screen} onAdd={() => onAdd()} takesFile={!!onImport} more={me && code && <code.NewGroupChip />} account={PROJECT ? { name: me?.name ?? '', onOpen: toAccount } : undefined}>
           {data.notice && <p className="notice">{data.notice}</p>}
           {stored.length > trips.length && <p className="notice">มี {stored.length - trips.length} ทริปที่ไม่แสดง เพราะกลุ่มของทริปไม่มีแล้ว ทริปยังเก็บอยู่ในเครื่องนี้</p>}
           {data.forgets && !reminded && (
@@ -388,12 +395,11 @@ function Main({ local, moved }: { local: Group[]; moved: boolean }) {
           {trouble && source === 'account' ? !expired && <Notice text={waiting ?? `${code ? 'เชื่อมต่อไม่ได้' : NO_CODE} กำลังแสดงข้อมูลล่าสุดที่โหลดไว้`} action="ลองใหม่" onAction={() => toTitle(retry)} />
             : waiting && <p className="notice" role="status">{waiting}</p>}
           {source === 'account' && code && <code.Notices {...{ data, toSignIn, toTitle }} />}
-          {PROJECT && source === 'device' && !!data.moved && !knows && <Notice text={`${data.moved} ทริปจากเครื่องนี้ย้ายขึ้นบัญชีแล้ว เข้าสู่ระบบเพื่อดู`} action="เข้าสู่ระบบ" onAction={toAccount} onClose={() => toTitle(() => setKnows(true))} />}
         </Home>
       )}
       {data.shut && code && <code.Shut names={data.shut} toTitle={toTitle} />}
       <p className="aside" role="status"><span key={said.n}>{said.text}</span></p>
-      <MapView ref={map} scene={scene} onTapTile={onTapTile} drop={drop} {...place} />
+      <MapView ref={map} inert={locked} scene={scene} onTapTile={onTapTile} drop={drop} {...place} />
     </main>
   )
 }
